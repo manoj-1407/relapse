@@ -23,6 +23,9 @@ function createClient(connectionString: string, max: number): Client {
 }
 
 async function applyMigrations(client: Client): Promise<void> {
+  const [role] = await client`SELECT current_user AS name`;
+  if (role?.name !== 'relapse_migrator') throw new Error('DATABASE_MIGRATION_URL must authenticate as relapse_migrator.');
+
   await client`CREATE TABLE IF NOT EXISTS schema_migrations (
     version integer PRIMARY KEY,
     name text NOT NULL,
@@ -35,8 +38,11 @@ async function applyMigrations(client: Client): Promise<void> {
 
   for (const name of files) {
     const version = Number(name.match(/^\\d+/)?.[0]);
-    const applied = await client`SELECT version FROM schema_migrations WHERE version = ${version}`;
-    if (applied.length) continue;
+    const applied = await client`SELECT version, name FROM schema_migrations WHERE version = ${version}`;
+    if (applied.length) {
+      if (applied[0]?.name !== name) throw new Error(`Migration version ${version} was already applied as a different file.`);
+      continue;
+    }
 
     const source = await readFile(resolve(migrationDirectory, name), 'utf8');
     await client.begin(async (tx) => {
@@ -51,7 +57,7 @@ async function applyMigrations(client: Client): Promise<void> {
     const [user] = await tx`SELECT id FROM app_users WHERE id = ${DEMO_USER_ID}`;
     const [workspace] = await tx`SELECT id FROM workspaces WHERE id = ${DEMO_WORKSPACE_ID}`;
     const [membership] = await tx`SELECT workspace_id FROM workspace_memberships WHERE workspace_id = ${DEMO_WORKSPACE_ID} AND user_id = ${DEMO_USER_ID} AND status = 'active'`;
-    if (!user || !workspace || !membership) throw new Error('Demo tenant bootstrap is incomplete. Apply migration 002_demo_workspace.sql with the migration role.');
+    if (!user || !workspace || !membership) throw new Error('Demo tenant bootstrap is incomplete. Apply all database migrations.');
   });
 }
 

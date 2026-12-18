@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Relapse } from '../src/agent.js';
 import { Database } from '../src/database.js';
+import { Ledger } from '../src/ledger.js';
+import type { MemoryBackend } from '../src/memory.js';
 import type { Decision, Incident } from '../src/types.js';
 import { emptyMetrics } from '../src/metrics.js';
 
@@ -68,6 +71,20 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', (
     expect(outcomes.some((row) => row.action === 'increase_pool' && row.outcome === 'worked')).toBe(true);
     const crossService = await database.listCrossServiceOutcomes(incident.signatureId, incident.serviceId);
     expect(crossService.some((row) => row.serviceId === 'payments-gateway' && row.action === 'raise_pool_size' && row.outcome === 'worked')).toBe(true);
+
+    const memory: MemoryBackend = {
+      kind: 'offline',
+      online: false,
+      ensureBank: async () => {},
+      retain: async () => {},
+      recall: async () => [],
+      reflect: async () => ({ text: '', basedOn: [] }),
+      list: async () => [],
+    };
+    const agent = new Relapse({ bank: 'test-bank', memory, ledger: new Ledger(), database });
+    const transferred = await agent.decide(incident, { useMemory: true });
+    expect(transferred.source).toBe('transfer');
+    expect(transferred.action).toBe('raise_pool_size');
   });
 
   it('imports Hindsight history idempotently before switching exact reads to PostgreSQL', async () => {

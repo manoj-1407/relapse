@@ -122,8 +122,14 @@ export class Database {
 
   async ping(): Promise<boolean> {
     if (!this.ready) return false;
-    await this.client`SELECT 1`;
-    return true;
+    try {
+      await this.client`SELECT 1`;
+      this.error = null;
+      return true;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+      return false;
+    }
   }
 
   async listOutcomes(serviceId: string, signatureId: string): Promise<RecalledMemory[]> {

@@ -15,6 +15,11 @@ export interface RecallOptions {
   budget?: 'low' | 'mid' | 'high';
 }
 
+export interface ListOptions {
+  tags?: string[];
+  offset?: number;
+}
+
 export interface MemoryBackend {
   readonly kind: 'hindsight' | 'offline';
   readonly online: boolean;
@@ -22,7 +27,7 @@ export interface MemoryBackend {
   retain(bankId: string, text: string, opts?: RetainOptions): Promise<void>;
   recall(bankId: string, query: string, opts?: RecallOptions): Promise<RecalledMemory[]>;
   reflect(bankId: string, query: string, context?: string): Promise<{ text: string; basedOn: string[] }>;
-  list(bankId: string, limit?: number): Promise<RecalledMemory[]>;
+  list(bankId: string, limit?: number, opts?: ListOptions): Promise<RecalledMemory[]>;
 }
 
 const OUTCOME_RE = /the action ([a-z_]+) (worked|failed)/i;
@@ -143,9 +148,14 @@ class HindsightMemory implements MemoryBackend {
     return { text: res.text ?? '', basedOn };
   }
 
-  async list(bankId: string, limit = 200): Promise<RecalledMemory[]> {
+  async list(bankId: string, limit = 200, opts: ListOptions = {}): Promise<RecalledMemory[]> {
     await this.ensureBank(bankId);
-    const res = (await this.client.listMemories(bankId, { limit } as never)) as { items?: unknown[] };
+    const res = (await this.client.listMemories(bankId, {
+      limit,
+      offset: opts.offset ?? 0,
+      tags: opts.tags,
+      tagsMatch: opts.tags?.length ? 'all_strict' : undefined,
+    } as never)) as { items?: unknown[] };
     return (res.items ?? []).map(toRecalled);
   }
 }
@@ -223,8 +233,10 @@ export class OfflineMemory implements MemoryBackend {
     return { text: lines.join(' '), basedOn: rows.slice(-5).map((r) => r.text) };
   }
 
-  async list(bankId: string, limit = 200): Promise<RecalledMemory[]> {
-    return this.rows(bankId).slice(-limit).reverse().map((r) => toRecalled({ text: r.text, metadata: { ...r.metadata, tags: r.tags } }));
+  async list(bankId: string, limit = 200, opts: ListOptions = {}): Promise<RecalledMemory[]> {
+    const rows = this.rows(bankId).filter((row) => !opts.tags?.length || opts.tags.every((tag) => row.tags.includes(tag)));
+    const offset = Math.max(0, opts.offset ?? 0);
+    return [...rows].reverse().slice(offset, offset + limit).map((r) => toRecalled({ text: r.text, metadata: { ...r.metadata, tags: r.tags } }));
   }
 }
 

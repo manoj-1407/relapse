@@ -28,6 +28,7 @@ export class Context {
       if (savedSession) this.session.restore(savedSession);
     } catch (error) {
       console.error('[postgres] initialization failed', error instanceof Error ? error.message : String(error));
+      throw error;
     }
   }
 

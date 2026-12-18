@@ -93,7 +93,7 @@ export async function streamIncident(
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
-    buffer += decoder.decode(value, { stream: true }).replace(/\\r\\n/g, '\\n')
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
 
     let sep = buffer.indexOf('\n\n')
     while (sep >= 0) {
@@ -138,9 +138,9 @@ export async function streamIncident(
       }
     }
   }
-  buffer += decoder.decode().replace(/\\r\\n/g, '\\n')
+  buffer += decoder.decode().replace(/\r\n/g, '\n')
   if (buffer.trim()) {
-    const lines = buffer.split('\\n')
+    const lines = buffer.split('\n')
     const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim()
     const data = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('')
     if (event === 'error' && data) {

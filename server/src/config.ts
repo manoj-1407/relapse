@@ -31,8 +31,8 @@ export const config = {
   llm: {
     apiKey: process.env.LLM_API_KEY || process.env.OPENAI_API_KEY || process.env.GEMINI_API_KEY || '',
     baseUrl: process.env.LLM_BASE_URL || (geminiOnly ? 'https://generativelanguage.googleapis.com/v1beta/openai/' : 'https://api.groq.com/openai/v1'),
-    model: process.env.LLM_MODEL || (geminiOnly ? 'gemini-2.5-flash' : 'openai/gpt-oss-120b'),
-    fallbackModel: process.env.LLM_FALLBACK_MODEL || (geminiOnly ? 'gemini-2.0-flash-lite' : 'qwen/qwen3-32b'),
+    model: process.env.LLM_MODEL || (geminiOnly ? 'gemini-3.5-flash-lite' : 'openai/gpt-oss-120b'),
+    fallbackModel: process.env.LLM_FALLBACK_MODEL || (geminiOnly ? 'gemini-3.8-flash' : 'qwen/qwen3-32b'),
   },
 
   forcedOffline,

@@ -97,6 +97,17 @@ describe('Relapse.decide (memory agent)', () => {
     expect(d.confidence).toBeGreaterThan(0.9);
   });
 
+  it('transfers a fix recalled from Hindsight for another service', async () => {
+    const { agent, memory } = fresh();
+    await memory.retain('test-bank', "On payments-gateway v2, for 'db-pool-exhaustion', the action kill_long_transactions worked.", {
+      tags: ['service:payments-gateway', 'sig:db-pool-exhaustion', 'kind:outcome'],
+      metadata: { kind: 'outcome', service: 'payments-gateway', signature: 'db-pool-exhaustion', version: 'v2', action: 'kill_long_transactions', outcome: 'worked' },
+    });
+    const decision = await agent.decide(INC, { useMemory: true });
+    expect(decision.source).toBe('transfer');
+    expect(decision.action).toBe('kill_long_transactions');
+  });
+
   it('transfers a fix another service proved on the same signature+version', async () => {
     const { agent, ledger } = fresh();
     ledger.add({ serviceId: 'payments-gateway', signatureId: INC.signatureId, version: 'v2', action: 'kill_long_transactions', outcome: 'worked', at: 't1' });

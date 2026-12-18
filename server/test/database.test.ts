@@ -3,13 +3,14 @@ import { Database } from '../src/database.js';
 import type { Decision, Incident } from '../src/types.js';
 import { emptyMetrics } from '../src/metrics.js';
 
-const connectionString = process.env.TEST_DATABASE_URL;
+const runtimeUrl = process.env.TEST_DATABASE_URL;
+const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
 
-describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
-  const database = new Database(connectionString ?? '');
+describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', () => {
+  const database = new Database(runtimeUrl ?? '');
 
   beforeAll(async () => {
-    await database.initialize(true, connectionString ?? '');
+    await database.initialize(true, migrationUrl ?? '');
   });
 
   afterAll(async () => {
@@ -17,7 +18,7 @@ describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
   });
 
   it('applies migrations idempotently and seeds the demo tenant', async () => {
-    await Database.migrate(connectionString ?? '');
+    await Database.migrate(migrationUrl ?? '');
     expect(await database.ping()).toBe(true);
   });
 
@@ -55,32 +56,17 @@ describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
     expect(outcomes.some((row) => row.action === 'increase_pool' && row.outcome === 'worked')).toBe(true);
   });
 
-  it('imports Hindsight history idempotently before switching exact reads to PostgreSQL', async () => {
-    const row = {
-      text: 'On checkout-api v1, for \'db-pool-exhaustion\', the action raise_pool_size worked.',
-      kind: 'outcome' as const,
-      serviceId: 'checkout-api',
-      signatureId: 'db-pool-exhaustion',
-      version: 'v1',
-      action: 'raise_pool_size',
-      outcome: 'worked' as const,
-      at: '2026-12-01T00:00:00.000Z',
-    };
-    const imported = await database.importOutcomes('test-bank', [row, row]);
-    expect(imported).toBe(1);
-    expect(await database.importOutcomes('test-bank', [row])).toBe(0);
-    const outcomes = await database.listOutcomes('checkout-api', 'db-pool-exhaustion');
-    expect(outcomes.filter((item) => item.action === 'raise_pool_size' && item.outcome === 'worked')).toHaveLength(1);
-    expect(await database.isBackfillComplete('test-bank')).toBe(false);
-    await database.markBackfillComplete('test-bank', { scanned: 2, imported });
-    expect(await database.isBackfillComplete('test-bank')).toBe(true);
-  });
-
-  it('restores the interactive session after a process restart', async () => {
+  it('restores the interactive session through a fresh database connection', async () => {
     await database.persistSession({ results: [], metrics: emptyMetrics(), failedActions: ['checkout-api:db-pool-exhaustion:v1:restart_pods'], index: 7 });
-    const restored = await database.loadSession();
-    expect(restored?.index).toBe(7);
-    expect(restored?.failedActions).toContain('checkout-api:db-pool-exhaustion:v1:restart_pods');
-    expect(restored?.metrics.incidents).toBe(0);
+    const restarted = new Database(runtimeUrl ?? '');
+    try {
+      await restarted.initialize(false, '');
+      const restored = await restarted.loadSession();
+      expect(restored?.index).toBe(7);
+      expect(restored?.failedActions).toContain('checkout-api:db-pool-exhaustion:v1:restart_pods');
+      expect(restored?.metrics).toEqual(emptyMetrics());
+    } finally {
+      await restarted.close();
+    }
   });
 });

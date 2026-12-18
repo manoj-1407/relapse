@@ -16,7 +16,8 @@
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
     "smoke": "node scripts/smoke.mjs",
     "test:e2e": "playwright test",
-    "test:postgres": "npm run test:postgres -w server"
+    "test:postgres": "npm run test:postgres -w server",
+    "migrate": "npm run migrate -w server"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

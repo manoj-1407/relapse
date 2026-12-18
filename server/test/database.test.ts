@@ -55,6 +55,26 @@ describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
     expect(outcomes.some((row) => row.action === 'increase_pool' && row.outcome === 'worked')).toBe(true);
   });
 
+  it('imports Hindsight history idempotently before switching exact reads to PostgreSQL', async () => {
+    const row = {
+      text: 'On checkout-api v1, for \'db-pool-exhaustion\', the action raise_pool_size worked.',
+      kind: 'outcome' as const,
+      serviceId: 'checkout-api',
+      signatureId: 'db-pool-exhaustion',
+      version: 'v1',
+      action: 'raise_pool_size',
+      outcome: 'worked' as const,
+      at: '2026-12-01T00:00:00.000Z',
+    };
+    const imported = await database.importOutcomes('test-bank', [row, row]);
+    expect(imported).toBe(1);
+    const outcomes = await database.listOutcomes('checkout-api', 'db-pool-exhaustion');
+    expect(outcomes.filter((item) => item.action === 'raise_pool_size' && item.outcome === 'worked')).toHaveLength(1);
+    expect(await database.isBackfillComplete('test-bank')).toBe(false);
+    await database.markBackfillComplete('test-bank', { scanned: 2, imported });
+    expect(await database.isBackfillComplete('test-bank')).toBe(true);
+  });
+
   it('restores the interactive session after a process restart', async () => {
     await database.persistSession({ results: [], metrics: emptyMetrics(), failedActions: ['checkout-api:db-pool-exhaustion:v1:restart_pods'], index: 7 });
     const restored = await database.loadSession();

@@ -212,7 +212,7 @@ export class Database {
         )
         VALUES (
           ${DEMO_WORKSPACE_ID}, 'agent', 'simulation.outcome_recorded',
-          'incident', ${created.id}, ${JSON.stringify({ action: decision.action, outcome })}
+          'incident', ${created.id}, ${JSON.stringify({ action: decision.action, outcome })}::jsonb
         )
       `;
 

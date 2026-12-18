@@ -124,15 +124,6 @@ describe('HTTP API', () => {
     expect(res.statusCode).toBe(422);
   });
 
-  it('rate limits excessive API mutations', async () => {
-    let last;
-    for (let i = 0; i < 31; i++) {
-      last = await app.inject({ method: 'POST', url: '/api/postmortem', payload: { serviceId: 'checkout-api', text: `Rate limit test note number ${i}.` } });
-    }
-    expect(last?.statusCode).toBe(429);
-    expect(last?.headers['retry-after']).toBe('60');
-  });
-
   it('POST /api/reset clears the session', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/reset', payload: {} });
     expect(res.statusCode).toBe(200);
@@ -140,5 +131,14 @@ describe('HTTP API', () => {
     const session = (await app.inject({ method: 'GET', url: '/api/session' })).json();
     expect(session.results).toEqual([]);
     expect(session.metrics.incidents).toBe(0);
+  });
+
+  it('rate limits excessive API mutations', async () => {
+    let last;
+    for (let i = 0; i < 31; i++) {
+      last = await app.inject({ method: 'POST', url: '/api/postmortem', payload: { serviceId: 'checkout-api', text: `Rate limit test note number ${i}.` } });
+    }
+    expect(last?.statusCode).toBe(429);
+    expect(last?.headers['retry-after']).toBe('60');
   });
 });

@@ -25,6 +25,12 @@ describe('HTTP API', () => {
     expect(res.json().ok).toBe(true);
   });
 
+  it('GET /api/ready reports readiness when PostgreSQL is disabled', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/ready' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ready: true, database: false });
+  });
+
 
   it('GET /api/version exposes deployment metadata', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/version' });

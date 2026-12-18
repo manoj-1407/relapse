@@ -9,6 +9,7 @@ import { config } from './config.js';
 import type { Context } from './context.js';
 import { runIncident, runScenario } from './engine.js';
 import { buildGraph } from './graph.js';
+import type { LedgerRow } from './ledger.js';
 import { memoryMode } from './memory.js';
 import { SCENARIOS, scenarioById } from './scenarios.js';
 import type { IncidentSpec } from './scenarios.js';
@@ -159,7 +160,32 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     return { mode: memoryMode(), bank: ctx.bank, ledger: ctx.ledger.all(), memories, error };
   });
 
-  app.get('/api/graph', async () => buildGraph(ctx.ledger.all()));
+  app.get('/api/graph', async () => {
+    let persisted: LedgerRow[] = [];
+    try {
+      const memories = await ctx.memory.list(ctx.bank, 200);
+      persisted = memories
+        .filter((row) => row.kind === 'outcome' && row.serviceId && row.signatureId && row.version && row.action && row.outcome)
+        .map((row, index) => ({
+          id: `hindsight_${index}`,
+          serviceId: row.serviceId as string,
+          signatureId: row.signatureId as string,
+          version: row.version as string,
+          action: row.action as string,
+          outcome: row.outcome as 'worked' | 'failed',
+          at: row.at ?? '',
+        }));
+    } catch {
+      persisted = [];
+    }
+
+    const rows = new Map<string, LedgerRow>();
+    for (const row of [...persisted, ...ctx.ledger.all()]) {
+      const key = [row.serviceId, row.signatureId, row.version, row.action, row.outcome, row.at].join(':');
+      rows.set(key, row);
+    }
+    return buildGraph([...rows.values()]);
+  });
 
   app.get('/api/session', async () => ({ results: ctx.session.results, metrics: ctx.session.metrics }));
 

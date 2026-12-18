@@ -71,6 +71,11 @@ describe('HTTP API', () => {
     expect(res2.statusCode).toBe(422);
   });
 
+  it('POST /api/incident rejects a signature unsupported by the selected service', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/incident', payload: { serviceId: 'payments-gateway', signatureId: 'cert-expiry', version: 'v1' } });
+    expect(res.statusCode).toBe(422);
+  });
+
   it('GET /api/graph reflects the recorded outcomes', async () => {
     const body = (await app.inject({ method: 'GET', url: '/api/graph' })).json();
     expect(body.nodes.length).toBeGreaterThan(0);
@@ -117,6 +122,15 @@ describe('HTTP API', () => {
   it('POST /api/scenario rejects an unknown id', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/scenario', payload: { id: 'nope' } });
     expect(res.statusCode).toBe(422);
+  });
+
+  it('rate limits excessive API mutations', async () => {
+    let last;
+    for (let i = 0; i < 31; i++) {
+      last = await app.inject({ method: 'POST', url: '/api/postmortem', payload: { serviceId: 'checkout-api', text: `Rate limit test note number ${i}.` } });
+    }
+    expect(last?.statusCode).toBe(429);
+    expect(last?.headers['retry-after']).toBe('60');
   });
 
   it('POST /api/reset clears the session', async () => {

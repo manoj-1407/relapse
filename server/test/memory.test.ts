@@ -106,6 +106,18 @@ describe('OfflineMemory', () => {
     expect(all[0]!.text).toContain('pool size must track');
   });
 
+  it('filters and paginates retained outcomes by exact tags', async () => {
+    const mem = await seeded();
+    const first = await mem.list('bank', 1, { tags: ['sig:db-pool-exhaustion', 'kind:outcome'] });
+    const second = await mem.list('bank', 1, { tags: ['sig:db-pool-exhaustion', 'kind:outcome'], offset: 1 });
+
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(first[0]!.kind).toBe('outcome');
+    expect(second[0]!.kind).toBe('outcome');
+    expect(first[0]!.text).not.toBe(second[0]!.text);
+  });
+
   it('reflects honestly when empty and summarises once trained', async () => {
     const empty = new OfflineMemory();
     expect((await empty.reflect('bank', 'what did we learn')).text).toContain('No incidents remembered yet');

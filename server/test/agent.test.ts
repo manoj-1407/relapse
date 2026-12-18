@@ -105,7 +105,7 @@ describe('Relapse.decide (memory agent)', () => {
   it('reconstructs exact policy from persistent memory after a process restart', async () => {
     const memory = new OfflineMemory();
     const first = new Relapse({ bank: 'test-bank', memory, ledger: new Ledger() });
-    await first.record(INC, 'kill_long_transactions', 'worked');
+    await first.record(INC, { incident: INC, action: 'kill_long_transactions', reason: 'verified', source: 'policy', confidence: 0.9, banned: [], proven: [], stale: [], transfer: [], recalled: [], notes: [], tokens: 0, latencyMs: 1, memoryUsed: true, trace: [] }, 'worked');
 
     const restarted = new Relapse({ bank: 'test-bank', memory, ledger: new Ledger() });
     const decision = await restarted.decide(INC, { useMemory: true });
@@ -132,7 +132,7 @@ describe('Relapse.decide (memory agent)', () => {
 
   it('reuses a proven fix with zero model tokens', async () => {
     const { agent } = fresh();
-    await agent.record(INC, 'kill_long_transactions', 'worked');
+    await agent.record(INC, { incident: INC, action: 'kill_long_transactions', reason: 'verified', source: 'policy', confidence: 0.9, banned: [], proven: [], stale: [], transfer: [], recalled: [], notes: [], tokens: 0, latencyMs: 1, memoryUsed: true, trace: [] }, 'worked');
 
     const d = await agent.decide(INC, { useMemory: true });
     expect(d.source).toBe('memory');
@@ -189,7 +189,7 @@ describe('Relapse.decide (memory agent)', () => {
 describe('Relapse.record / teach', () => {
   it('records an outcome to both the ledger and memory', async () => {
     const { agent, ledger, memory } = fresh();
-    await agent.record(INC, 'raise_pool_size', 'failed');
+    await agent.record(INC, { incident: INC, action: 'raise_pool_size', reason: 'verified', source: 'policy', confidence: 0.9, banned: [], proven: [], stale: [], transfer: [], recalled: [], notes: [], tokens: 0, latencyMs: 1, memoryUsed: true, trace: [] }, 'failed');
 
     expect(ledger.size).toBe(1);
     expect(ledger.history(INC.serviceId, INC.signatureId)).toHaveLength(1);
@@ -208,8 +208,8 @@ describe('Relapse.record / teach', () => {
 
   it('summarises lessons via reflect', async () => {
     const { agent } = fresh();
-    await agent.record(INC, 'raise_pool_size', 'failed');
-    await agent.record({ ...INC, signatureId: 'oom-kill', serviceId: 'search-indexer' }, 'raise_memory_limit', 'worked');
+    await agent.record(INC, { incident: INC, action: 'raise_pool_size', reason: 'verified', source: 'policy', confidence: 0.9, banned: [], proven: [], stale: [], transfer: [], recalled: [], notes: [], tokens: 0, latencyMs: 1, memoryUsed: true, trace: [] }, 'failed');
+    await agent.record({ ...INC, signatureId: 'oom-kill', serviceId: 'search-indexer' }, { incident: { ...INC, signatureId: 'oom-kill', serviceId: 'search-indexer' }, action: 'raise_memory_limit', reason: 'verified', source: 'policy', confidence: 0.9, banned: [], proven: [], stale: [], transfer: [], recalled: [], notes: [], tokens: 0, latencyMs: 1, memoryUsed: true, trace: [] }, 'worked');
     const { text } = await agent.lessons();
     expect(text).toContain('2 remembered outcomes');
   });

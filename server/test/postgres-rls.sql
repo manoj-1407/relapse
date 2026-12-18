@@ -1,21 +1,25 @@
-CREATE ROLE relapse_app NOLOGIN;
+
 GRANT USAGE ON SCHEMA public TO relapse_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO relapse_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO relapse_app;
 
 INSERT INTO app_users (id, email, display_name)
 VALUES
   ('00000000-0000-4000-8000-000000000001', 'one@example.test', 'One'),
-  ('00000000-0000-4000-8000-000000000002', 'two@example.test', 'Two');
+  ('00000000-0000-4000-8000-000000000002', 'two@example.test', 'Two')
+ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO workspaces (id, slug, name)
 VALUES
   ('10000000-0000-4000-8000-000000000001', 'one', 'Workspace One'),
-  ('10000000-0000-4000-8000-000000000002', 'two', 'Workspace Two');
+  ('10000000-0000-4000-8000-000000000002', 'two', 'Workspace Two')
+ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO workspace_memberships (workspace_id, user_id, role)
 VALUES
   ('10000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'owner'),
-  ('10000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'owner');
+  ('10000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'owner')
+ON CONFLICT (workspace_id, user_id) DO NOTHING;
 
 INSERT INTO incidents (id, workspace_id, service_id, signature_id, service_version, severity, fingerprint)
 VALUES
@@ -67,15 +71,15 @@ VALUES
   ('a0000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'system', 'created', 'test', '{"workspace":"one"}'),
   ('a0000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'system', 'created', 'test', '{"workspace":"two"}');
 
-INSERT INTO interactive_sessions (workspace_id, session_key, results, metrics, failed_actions, next_index)
-VALUES
-  ('10000000-0000-4000-8000-000000000001', 'test-one', '[]', '{}', '[]', 0),
-  ('10000000-0000-4000-8000-000000000002', 'test-two', '[]', '{}', '[]', 0);
-
 INSERT INTO outbox_events (id, workspace_id, aggregate_type, aggregate_id, event_type, payload)
 VALUES
   ('b0000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'incident', '20000000-0000-4000-8000-000000000001', 'created', '{}'),
   ('b0000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'incident', '20000000-0000-4000-8000-000000000002', 'created', '{}');
+
+INSERT INTO interactive_sessions (id, workspace_id, session_key, results, metrics, failed_actions, next_index)
+VALUES
+  ('c0000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'session-one', '[]', '{}', '[]', 0),
+  ('c0000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'session-two', '[]', '{}', '[]', 0);
 
 SET ROLE relapse_app;
 BEGIN;

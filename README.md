@@ -218,7 +218,7 @@ relapse/
 
 ## 10. Tech stack
 
-**Backend** Fastify 5 · TypeScript · `@vectorize-io/hindsight-client` · `openai` SDK (Groq default: `openai/gpt-oss-120b` / Gemini 2.5 Flash when GEMINI_API_KEY is used alone) · vitest 5
+**Backend** Fastify 5 · TypeScript · `@vectorize-io/hindsight-client` · `openai` SDK (Groq default: `openai/gpt-oss-120b` / Gemini 3.5 Flash-Lite with Gemini 3.8 Flash fallback when GEMINI_API_KEY is used alone) · vitest 5
 **Frontend** React 19 · Vite · Tailwind v4 · d3-force · lucide-react
 **Memory** Hindsight (Vectorize) — `createBank / retain / recall / reflect`
 

@@ -48,6 +48,7 @@ export function ReflectPanel({ refreshKey = 0, onRefreshed }: { refreshKey?: num
           <p className="text-[13.5px] leading-relaxed">{lesson?.text || 'No reflection available yet — fire an incident first.'}</p>
         </blockquote>
       )}
+      {lesson?.error && <p className="mt-3 text-[12px] text-[var(--warn)]">{lesson.error}</p>}
       {lesson?.basedOn && lesson.basedOn.length > 0 && (
         <div className="mt-4">
           <div className="mb-2 text-[11px] uppercase tracking-wider text-faint">

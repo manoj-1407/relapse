@@ -1,4 +1,5 @@
 import { Relapse } from './agent.js';
+import { config } from './config.js';
 import { Ledger } from './ledger.js';
 import type { MemoryBackend } from './memory.js';
 import { getMemory } from './memory.js';
@@ -18,10 +19,10 @@ export class Context {
   }
 
   private static newBank(): string {
-    return `relapse-${Date.now().toString(36)}`;
+    return config.bankId;
   }
 
-  /** Wipe the local ledger + session and start a fresh memory bank. */
+  /** Reset the local session while keeping the persistent Hindsight bank. */
   reset(): void {
     this.ledger.clear();
     this.session.reset();

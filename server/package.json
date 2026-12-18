@@ -16,7 +16,8 @@
     "@vectorize-io/hindsight-client": "^1.0.0",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.0",
-    "openai": "^6.0.0"
+    "openai": "^6.0.0",
+    "pg": "^8.16.3"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",

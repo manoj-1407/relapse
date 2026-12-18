@@ -58,7 +58,7 @@ Hindsight is not a wrapper around the LLM here — it is the **long-term memory 
 
 | Hindsight primitive | Where Relapse uses it | Why it matters |
 | --- | --- | --- |
-| **`createBank`** | `HindsightMemory.ensureBank()` creates a named bank with a **mission** and a **disposition** (`skepticism: 4, literalism: 5, empathy: 2`) — the personality of a senior SRE who trusts evidence over vibes. | Gives the memory a consistent point of view across the whole fleet. |
+| **`createBank`** | `HindsightMemory.ensureBank()` creates a named bank with a **background** and a **disposition** (`skepticism: 4, literalism: 5, empathy: 2`) — the personality of a senior SRE who trusts evidence over vibes. | Gives the memory a consistent point of view across the whole fleet. |
 | **`retain`** | `Relapse.record()` retains **every verified outcome** with structured `tags` (`service:*`, `sig:*`, `kind:outcome`) and `metadata` (`{ version, action, outcome, at }`). `Relapse.teach()` retains human postmortem notes as `kind:note`. | Structured tags narrow recall by service, signature, and memory kind; metadata carries the version and outcome used by the agent's policy checks. |
 | **`recall`** | Before each decision, `Relapse.decide()` recalls by `sig:*` + `service:*` to build the banned / proven / stale sets, and recalls `kind:note` to inject the team's postmortems into the prompt. | This is the moment memory changes behaviour: a fix proven to fail is **excluded from the model's options**, not merely suggested against. |
 | **`reflect`** | `Relapse.lessons()` (the console's *On-call journal*) asks Hindsight to summarise *"which fixes keep failing, and on which versions."* | Turns a pile of raw outcomes into an actual **lesson** a human can read. |
@@ -70,7 +70,7 @@ Hindsight is not a wrapper around the LLM here — it is the **long-term memory 
 
 ### Belt and braces: a deterministic ledger
 
-Semantic recall can be fuzzy, and a miss here means a human gets paged. So alongside Hindsight, every outcome is mirrored into an exact, append-only **in-process `Ledger`**. During the current server process, that ledger provides deterministic bans even if semantic recall ranks an outcome poorly. It is not durable across restarts. Hindsight is the long-term store; after a restart, the agent depends on Hindsight recall, which is semantic retrieval rather than a formal exact-query guarantee. A strict no-repeat guarantee across restarts requires a durable transactional ledger (for example, PostgreSQL), which this demo does not currently implement.
+Semantic recall can be fuzzy, and a miss here means a human gets paged. So alongside Hindsight, every outcome is mirrored into an exact, append-only **in-process `Ledger`**. During the current server process, that ledger provides deterministic bans even if semantic recall ranks an outcome poorly. It is not durable across restarts. Hindsight is the long-term store; the bank ID remains stable across restarts. The local exact ledger is still process-local, so strict durable no-repeat enforcement across restarts requires a transactional database such as PostgreSQL. A strict no-repeat guarantee across restarts requires a durable transactional ledger (for example, PostgreSQL), which this demo does not currently implement.
 
 > Turn Hindsight off and the agent measurably degenerates to the stateless baseline. That is the proof the memory is central, not cosmetic — see §6.
 
@@ -147,7 +147,7 @@ The whole product is a single Fastify server that serves the API **and** the bui
 - **Render (recommended, free):** push to GitHub → Render dashboard → **New → Blueprint** → pick the repo. [render.yaml](./render.yaml) sets the build/start commands and turns on offline mode. You get a public URL in a couple of minutes.
 - **Any Docker host (Koyeb, Fly.io, Railway, …):** the [Dockerfile](./Dockerfile) builds the SPA and serves it on `$PORT`.
 
-To run with real Hindsight + an LLM in the cloud, add `HINDSIGHT_API_KEY` and `LLM_API_KEY` as environment variables and drop `RELAPSE_OFFLINE`.
+To run with real Hindsight + an LLM in the cloud, add `HINDSIGHT_API_KEY` and `GEMINI_API_KEY` as environment variables. Set `HINDSIGHT_BANK_ID` to a stable bank ID if you need to select a specific existing bank; the default is `relapse-mxsj2vbs`. Set `RELAPSE_OFFLINE=1` only to force offline mode.
 
 ---
 

@@ -33,11 +33,11 @@ async function applyMigrations(client: Client): Promise<void> {
   )`;
 
   const files = (await readdir(migrationDirectory))
-    .filter((name) => /^\\d+_[a-z0-9_-]+\\.sql$/i.test(name))
+    .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
     .sort();
 
   for (const name of files) {
-    const version = Number(name.match(/^\\d+/)?.[0]);
+    const version = Number(name.match(/^\d+/)?.[0]);
     const applied = await client`SELECT version, name FROM schema_migrations WHERE version = ${version}`;
     if (applied.length) {
       if (applied[0]?.name !== name) throw new Error(`Migration version ${version} was already applied as a different file.`);

@@ -2,8 +2,17 @@ import { spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const port = Number(process.env.BENCHMARK_PORT ?? 8897);
-const rounds = Math.min(20, Math.max(1, Number(process.env.BENCHMARK_ROUNDS ?? 5)));
+function boundedInteger(value, fallback, min, max, name) {
+  if (value === undefined || value === '') return fallback;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}.`);
+  }
+  return parsed;
+}
+
+const port = boundedInteger(process.env.BENCHMARK_PORT, 8897, 1024, 65535, 'BENCHMARK_PORT');
+const rounds = boundedInteger(process.env.BENCHMARK_ROUNDS, 5, 1, 20, 'BENCHMARK_ROUNDS');
 const output = process.env.BENCHMARK_OUTPUT;
 const base = `http://127.0.0.1:${port}`;
 const server = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {

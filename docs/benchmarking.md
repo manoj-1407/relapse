@@ -13,7 +13,7 @@ The runner starts the API with `RELAPSE_OFFLINE=1`, loads every registered scena
 BENCHMARK_ROUNDS=10 BENCHMARK_OUTPUT=benchmark.json npm run benchmark
 ```
 
-`BENCHMARK_ROUNDS` is bounded to 1–20. Each round creates fresh scenario memory banks through the scenario runner. Stateless and memory-backed paths receive the same incident timeline.
+`BENCHMARK_ROUNDS` must be an integer from 1–20; invalid values fail instead of silently producing an empty report. Each round creates fresh scenario memory banks through the scenario runner. Stateless and memory-backed paths receive the same incident timeline.
 
 ## Interpretation
 

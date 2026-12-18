@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const keys = ['GEMINI_API_KEY', 'LLM_API_KEY', 'OPENAI_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_FALLBACK_MODEL', 'RELAPSE_OFFLINE'];
+const keys = ['GEMINI_API_KEY', 'LLM_API_KEY', 'OPENAI_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_FALLBACK_MODEL', 'RELAPSE_OFFLINE', 'RELAPSE_DB_ENABLED', 'DATABASE_URL', 'DATABASE_MIGRATION_URL', 'RELAPSE_DB_MIGRATE'];
 const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 
 afterEach(() => {
@@ -13,6 +13,27 @@ afterEach(() => {
 });
 
 describe('LLM provider configuration', () => {
+  it('rejects an enabled database without a runtime connection string', async () => {
+    process.env.RELAPSE_OFFLINE = '0';
+    process.env.RELAPSE_DB_ENABLED = '1';
+    process.env.DATABASE_URL = '';
+    process.env.RELAPSE_DB_MIGRATE = '0';
+    vi.resetModules();
+
+    await expect(import('../src/config.js')).rejects.toThrow('DATABASE_URL is required when RELAPSE_DB_ENABLED=1.');
+  });
+
+  it('requires a separate migration connection for startup migrations', async () => {
+    process.env.RELAPSE_OFFLINE = '0';
+    process.env.RELAPSE_DB_ENABLED = '1';
+    process.env.DATABASE_URL = 'postgres://runtime.invalid/relapse';
+    process.env.DATABASE_MIGRATION_URL = '';
+    process.env.RELAPSE_DB_MIGRATE = '1';
+    vi.resetModules();
+
+    await expect(import('../src/config.js')).rejects.toThrow('RELAPSE_DB_MIGRATE=1 requires RELAPSE_DB_ENABLED=1 and DATABASE_MIGRATION_URL.');
+  });
+
   it('selects Gemini defaults when only GEMINI_API_KEY is configured', async () => {
     process.env.GEMINI_API_KEY = 'gemini-test-key';
     process.env.LLM_API_KEY = '';

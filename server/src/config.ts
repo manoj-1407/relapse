@@ -17,6 +17,14 @@ for (const candidate of [
 const flag = (value: string | undefined) => value === '1' || value === 'true' || value === 'yes';
 
 const forcedOffline = flag(process.env.RELAPSE_OFFLINE);
+const databaseEnabled = !forcedOffline && flag(process.env.RELAPSE_DB_ENABLED);
+const databaseUrl = databaseEnabled ? process.env.DATABASE_URL ?? '' : '';
+const migrationUrl = process.env.DATABASE_MIGRATION_URL ?? '';
+const migrateOnStart = flag(process.env.RELAPSE_DB_MIGRATE);
+
+if (databaseEnabled && !databaseUrl) throw new Error('DATABASE_URL is required when RELAPSE_DB_ENABLED=1.');
+if (migrateOnStart && (!databaseEnabled || !migrationUrl)) throw new Error('RELAPSE_DB_MIGRATE=1 requires RELAPSE_DB_ENABLED=1 and DATABASE_MIGRATION_URL.');
+
 const geminiOnly = Boolean(process.env.GEMINI_API_KEY && !process.env.LLM_API_KEY && !process.env.OPENAI_API_KEY);
 
 export const config = {
@@ -39,10 +47,10 @@ export const config = {
   forcedOffline,
 
   database: {
-    enabled: !forcedOffline && flag(process.env.RELAPSE_DB_ENABLED) && Boolean(process.env.DATABASE_URL),
-    url: !forcedOffline && flag(process.env.RELAPSE_DB_ENABLED) ? process.env.DATABASE_URL ?? '' : '',
-    migrationUrl: process.env.DATABASE_MIGRATION_URL ?? '',
-    migrateOnStart: flag(process.env.RELAPSE_DB_MIGRATE),
+    enabled: databaseEnabled,
+    url: databaseUrl,
+    migrationUrl,
+    migrateOnStart,
   },
 
   /** Hindsight is used only when a key is present and offline mode is off. */

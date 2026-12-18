@@ -48,6 +48,7 @@ export function ReflectPanel({ refreshKey = 0, onRefreshed }: { refreshKey?: num
           <p className="text-[13.5px] leading-relaxed">{lesson?.text || 'No reflection available yet — fire an incident first.'}</p>
         </blockquote>
       )}
+      {lesson?.error && <p className="mt-3 text-[12px] text-[var(--warn)]">{lesson.error}</p>}
       {lesson?.basedOn && lesson.basedOn.length > 0 && (
         <div className="mt-4">
           <div className="mb-2 text-[11px] uppercase tracking-wider text-faint">
@@ -136,13 +137,17 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
 export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
   const [snap, setSnap] = useState<MemorySnapshot | null>(null)
   const [busy, setBusy] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const memoryRows = snap?.memories.filter((row) => row.kind === 'outcome') ?? []
+  const rows = memoryRows.length ? memoryRows : snap?.ledger ?? []
 
   const load = useCallback(async () => {
     setBusy(true)
     try {
       setSnap(await api.memory())
-    } catch {
-      /* ignore */
+      setLoadError(null)
+    } catch (e: unknown) {
+      setLoadError(e instanceof Error ? e.message : 'Could not load the memory bank.')
     } finally {
       setBusy(false)
     }
@@ -155,7 +160,7 @@ export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
   return (
     <Panel
       title="Memory bank inspector"
-      subtitle={snap ? `Bank ${snap.bank} · ${snap.ledger.length} retained outcomes` : 'Reading bank…'}
+      subtitle={snap ? `Bank ${snap.bank} · ${rows.length} retained outcomes` : 'Reading bank…'}
       icon={<BookOpen size={15} />}
       actions={
         <div className="flex items-center gap-2">
@@ -166,11 +171,16 @@ export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
         </div>
       }
     >
-      {!snap ? (
+      {!snap && loadError ? (
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-[12.5px] text-[var(--warn)]">{loadError}</p>
+          <button type="button" className="btn btn-sm" onClick={load}>Retry</button>
+        </div>
+      ) : !snap ? (
         <SkeletonText lines={6} />
       ) : snap.error ? (
         <p className="text-[12.5px] text-[var(--warn)]">{snap.error}</p>
-      ) : snap.ledger.length === 0 ? (
+      ) : rows.length === 0 ? (
         <p className="text-[12.5px] text-dim">Nothing retained yet. Fire an incident and the agent will start writing memory.</p>
       ) : (
         <div className="scroll-x max-h-[440px] overflow-y-auto">
@@ -186,16 +196,16 @@ export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
               </tr>
             </thead>
             <tbody>
-              {[...snap.ledger].reverse().map((row) => (
-                <tr key={row.id} className="border-t border-[var(--stroke)]">
-                  <td className="py-1.5 pr-3 font-medium">{row.serviceId}</td>
-                  <td className="py-1.5 pr-3 text-muted">{row.signatureId}</td>
-                  <td className="num py-1.5 pr-3 text-dim">{row.version}</td>
-                  <td className="num py-1.5 pr-3">{row.action}</td>
+              {[...rows].reverse().map((row, index) => (
+                <tr key={`${row.at ?? index}-${row.serviceId ?? ''}-${row.action ?? ''}-${index}`} className="border-t border-[var(--stroke)]">
+                  <td className="py-1.5 pr-3 font-medium">{row.serviceId || ('text' in row ? row.text : '—')}</td>
+                  <td className="py-1.5 pr-3 text-muted">{row.signatureId ?? '—'}</td>
+                  <td className="num py-1.5 pr-3 text-dim">{row.version ?? '—'}</td>
+                  <td className="num py-1.5 pr-3">{row.action ?? '—'}</td>
                   <td className="py-1.5 pr-3">
-                    <Pill tone={row.outcome === 'worked' ? 'ok' : 'bad'}>{row.outcome}</Pill>
+                    <Pill tone={row.outcome === 'worked' ? 'ok' : row.outcome === 'failed' ? 'bad' : 'muted'}>{row.outcome ?? ('kind' in row ? row.kind : 'unknown')}</Pill>
                   </td>
-                  <td className="py-1.5 pr-3 text-right text-faint">{relTime(row.at)}</td>
+                  <td className="py-1.5 pr-3 text-right text-faint">{row.at ? relTime(row.at) : '—'}</td>
                 </tr>
               ))}
             </tbody>

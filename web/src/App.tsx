@@ -1,11 +1,52 @@
-import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle } from 'lucide-react'
+import { Component, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
+import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { AppProvider, useApp } from './lib/app-context'
 import { Background } from './components/Background'
 import { Nav, type View } from './components/Nav'
 import { Hero } from './components/landing/Hero'
 import { Sections } from './components/landing/Sections'
 import { ConsoleView } from './components/console/ConsoleView'
+
+interface BoundaryState {
+  error: Error | null
+}
+
+class ErrorBoundary extends Component<{ children: ReactNode }, BoundaryState> {
+  state: BoundaryState = { error: null }
+
+  static getDerivedStateFromError(error: Error): BoundaryState {
+    return { error }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('[ui] application render failed', error, info.componentStack)
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <main className="grid min-h-screen place-items-center px-6 py-12">
+          <div className="glass-2 w-full max-w-lg rounded-2xl p-6">
+            <AlertTriangle className="mb-3 text-[var(--warn)]" size={22} />
+            <h1 className="text-xl font-semibold">The application encountered an error</h1>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              Your current work may still be saved on the server. Reload the application to restore the interface.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary mt-5"
+              onClick={() => window.location.reload()}
+            >
+              <RefreshCw size={14} /> Reload application
+            </button>
+          </div>
+        </main>
+      )
+    }
+
+    return this.props.children
+  }
+}
 
 function Shell() {
   const { error, loading } = useApp()
@@ -19,7 +60,6 @@ function Shell() {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [])
 
-  // Land at the top whenever the top-level view changes.
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' })
   }, [view])
@@ -48,8 +88,6 @@ function Shell() {
 }
 
 function ErrorBanner({ message, loading }: { message: string; loading: boolean }) {
-  // The landing page is fully static and the console degrades gracefully, so a
-  // missing API is a notice, not a wall.
   if (loading) return null
   return (
     <div className="fixed bottom-4 left-1/2 z-50 w-[min(92vw,560px)] -translate-x-1/2">
@@ -60,7 +98,7 @@ function ErrorBanner({ message, loading }: { message: string; loading: boolean }
         <div className="min-w-0">
           <p className="text-[12.5px] font-semibold">The API is not reachable</p>
           <p className="mt-0.5 text-[11.5px] leading-snug text-dim">
-            {message} — start the server with <span className="num">npm run dev</span> at the repo root, then reload.
+            {message}. Check the service status and retry from the application.
           </p>
         </div>
       </div>
@@ -70,8 +108,10 @@ function ErrorBanner({ message, loading }: { message: string; loading: boolean }
 
 export default function App() {
   return (
-    <AppProvider>
-      <Shell />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <Shell />
+      </AppProvider>
+    </ErrorBoundary>
   )
 }

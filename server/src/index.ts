@@ -6,6 +6,7 @@ import { buildServer } from './server.js';
 
 async function main(): Promise<void> {
   const ctx = new Context();
+  await ctx.initialize();
   const app = await buildServer(ctx);
 
   try {
@@ -23,4 +24,7 @@ async function main(): Promise<void> {
   });
 }
 
-void main();
+void main().catch((error: unknown) => {
+  console.error('startup failed:', error);
+  process.exitCode = 1;
+});

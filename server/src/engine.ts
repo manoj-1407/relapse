@@ -63,7 +63,7 @@ export async function runIncident(rt: Runtime, spec: IncidentSpec, useMemory: bo
   const memoryDown = decision.trace.some((t) => t.kind === 'guard');
   if (useMemory && !memoryDown && verdict !== 'paged') {
     const outcome: Outcome = verdict === 'ok' ? 'worked' : 'failed';
-    await rt.agent.record(incident, decision.action, outcome);
+    await rt.agent.record(incident, decision, outcome);
   }
 
   return {

@@ -1,0 +1,65 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Database } from '../src/database.js';
+import type { Decision, Incident } from '../src/types.js';
+import { emptyMetrics } from '../src/metrics.js';
+
+const connectionString = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
+  const database = new Database(connectionString ?? '');
+
+  beforeAll(async () => {
+    await database.initialize(true, connectionString ?? '');
+  });
+
+  afterAll(async () => {
+    await database.close();
+  });
+
+  it('applies migrations idempotently and seeds the demo tenant', async () => {
+    await Database.migrate(connectionString ?? '');
+    expect(await database.ping()).toBe(true);
+  });
+
+  it('persists verified outcomes and reads exact service history', async () => {
+    const incident: Incident = {
+      serviceId: 'checkout-api',
+      signatureId: 'db-pool-exhaustion',
+      version: 'v1',
+      symptom: 'Database connection pool exhausted',
+    };
+    const decision: Decision = {
+      incident,
+      action: 'restart_pods',
+      reason: 'Test outcome',
+      source: 'policy',
+      confidence: 0.9,
+      banned: [],
+      proven: [],
+      stale: [],
+      transfer: [],
+      recalled: [],
+      notes: [],
+      tokens: 0,
+      latencyMs: 2,
+      memoryUsed: true,
+      trace: [],
+    };
+
+    await database.persistOutcome(incident, decision, 'failed');
+    await database.persistOutcome(incident, { ...decision, action: 'increase_pool' }, 'worked');
+
+    const outcomes = await database.listOutcomes(incident.serviceId, incident.signatureId);
+    expect(outcomes.length).toBeGreaterThanOrEqual(2);
+    expect(outcomes.some((row) => row.action === 'restart_pods' && row.outcome === 'failed')).toBe(true);
+    expect(outcomes.some((row) => row.action === 'increase_pool' && row.outcome === 'worked')).toBe(true);
+  });
+
+  it('restores the interactive session after a process restart', async () => {
+    await database.persistSession({ results: [], metrics: emptyMetrics(), failedActions: ['checkout-api:db-pool-exhaustion:v1:restart_pods'], index: 7 });
+    const restored = await database.loadSession();
+    expect(restored?.index).toBe(7);
+    expect(restored?.failedActions).toContain('checkout-api:db-pool-exhaustion:v1:restart_pods');
+    expect(restored?.metrics.incidents).toBe(0);
+  });
+});

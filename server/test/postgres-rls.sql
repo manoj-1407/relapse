@@ -67,6 +67,11 @@ VALUES
   ('a0000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'system', 'created', 'test', '{"workspace":"one"}'),
   ('a0000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'system', 'created', 'test', '{"workspace":"two"}');
 
+INSERT INTO interactive_sessions (workspace_id, session_key, results, metrics, failed_actions, next_index)
+VALUES
+  ('10000000-0000-4000-8000-000000000001', 'test-one', '[]', '{}', '[]', 0),
+  ('10000000-0000-4000-8000-000000000002', 'test-two', '[]', '{}', '[]', 0);
+
 INSERT INTO outbox_events (id, workspace_id, aggregate_type, aggregate_id, event_type, payload)
 VALUES
   ('b0000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'incident', '20000000-0000-4000-8000-000000000001', 'created', '{}'),
@@ -86,7 +91,7 @@ DECLARE
     'workspaces', 'workspace_memberships', 'incidents', 'incident_events',
     'agent_decisions', 'remediation_outcomes', 'approvals', 'workflows',
     'workflow_runs', 'integrations', 'idempotency_records', 'audit_events',
-    'outbox_events'
+    'outbox_events', 'interactive_sessions'
   ];
 BEGIN
   SELECT count(*) INTO visible_users FROM app_users;

@@ -38,6 +38,13 @@ export const config = {
 
   forcedOffline,
 
+  database: {
+    enabled: !forcedOffline && flag(process.env.RELAPSE_DB_ENABLED) && Boolean(process.env.DATABASE_URL),
+    url: !forcedOffline && flag(process.env.RELAPSE_DB_ENABLED) ? process.env.DATABASE_URL ?? '' : '',
+    migrationUrl: process.env.DATABASE_MIGRATION_URL ?? '',
+    migrateOnStart: flag(process.env.RELAPSE_DB_MIGRATE),
+  },
+
   /** Hindsight is used only when a key is present and offline mode is off. */
   get memoryOnline(): boolean {
     return !forcedOffline && this.hindsight.apiKey.length > 0;

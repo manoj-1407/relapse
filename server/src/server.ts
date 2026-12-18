@@ -35,6 +35,9 @@ function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
 export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
   const requests = new Map<string, number[]>();
+  app.addHook('onClose', async () => {
+    await ctx.database?.close();
+  });
   app.addHook('onRequest', async (request, reply) => {
     if (request.method !== 'POST' || !request.url.startsWith('/api/')) return;
     const now = Date.now();
@@ -53,7 +56,12 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
   const offline = !config.memoryOnline && !config.llmOnline;
 
-  app.get('/api/health', async () => ({ ok: true, uptime: process.uptime() }));
+  app.get('/api/health', async () => ({ ok: true, uptime: process.uptime(), database: ctx.database?.ready ?? false }));
+
+  app.get('/api/ready', async (_req, reply) => {
+    if (config.database.url && !ctx.database?.ready) return reply.code(503).send({ ready: false, database: false });
+    return { ready: true, database: ctx.database?.ready ?? false };
+  });
 
   app.get('/api/version', async () => ({
     commit: process.env.RENDER_GIT_COMMIT ?? process.env.GITHUB_SHA ?? 'unknown',
@@ -71,6 +79,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     ledgerSize: ctx.ledger.size,
     versions: VERSIONS,
     forcedOffline: config.forcedOffline,
+    database: { configured: Boolean(process.env.DATABASE_URL), enabled: config.database.enabled, online: ctx.database?.ready ?? false, error: ctx.database?.error ?? null },
   }));
 
   app.get('/api/catalog', async () => ({ services: SERVICES, actions: ACTIONS, signatures: SIGNATURES, versions: VERSIONS }));
@@ -90,6 +99,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
     ctx.session.index += 1;
     ctx.session.add(on);
+    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
 
     return { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode() };
   });
@@ -123,6 +133,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
       ctx.session.index += 1;
       ctx.session.add(on);
+      if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
       send('done', { metrics: ctx.session.metrics });
     } catch (err) {
       send('error', { message: err instanceof Error ? err.message : String(err) });
@@ -215,6 +226,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
   app.post('/api/reset', async () => {
     ctx.reset();
+    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
     return { ok: true, bank: ctx.bank };
   });
 

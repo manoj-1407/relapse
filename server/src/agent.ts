@@ -1,4 +1,5 @@
 import { ACTION_BY_ID, MAX_STRIKES, SERVICE_BY_ID, SIGNATURE_BY_ID, allowedActions } from './catalog.js';
+import type { Database } from './database.js';
 import { config } from './config.js';
 import type { Ledger, LedgerRow } from './ledger.js';
 import { chooseAction } from './llm.js';
@@ -57,17 +58,20 @@ export interface RelapseDeps {
   bank: string;
   memory: MemoryBackend;
   ledger: Ledger;
+  database?: Database;
 }
 
 export class Relapse {
   private bank: string;
   private memory: MemoryBackend;
   private ledger: Ledger;
+  private database?: Database;
 
   constructor(deps: RelapseDeps) {
     this.bank = deps.bank;
     this.memory = deps.memory;
     this.ledger = deps.ledger;
+    this.database = deps.database;
   }
 
   private allowedMap(signatureId: string): Record<string, string> {
@@ -134,27 +138,37 @@ export class Relapse {
     let recalled: RecalledMemory[] = [];
     let notes: string[] = [];
     try {
-      const outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] });
-      notes = (await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] })).slice(0, 4).map((n) => n.text);
-      const durableOutcomes: RecalledMemory[] = [];
-      const pageSize = 1000;
-      const maxRows = 10_000;
-      let scannedRows = 0;
-      for (let offset = 0; offset < maxRows; offset += pageSize) {
-        const page = await this.memory.list(this.bank, pageSize, {
-          tags: [sigTag, 'kind:outcome'],
-          offset,
-        });
-        scannedRows += page.length;
-        durableOutcomes.push(...page.filter((row) => row.kind === 'outcome' && row.signatureId === inc.signatureId));
-        if (page.length < pageSize) break;
+      let outcomeHits: RecalledMemory[] = [];
+      try {
+        outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] });
+        notes = (await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] })).slice(0, 4).map((n) => n.text);
+      } catch (error) {
+        if (!this.database?.ready) throw error;
+        console.error('[hindsight] semantic recall unavailable; continuing with PostgreSQL exact history');
       }
-      if (scannedRows === maxRows) {
-        const overflow = await this.memory.list(this.bank, 1, {
-          tags: [sigTag, 'kind:outcome'],
-          offset: maxRows,
-        });
-        if (overflow.length) throw new Error('Outcome history exceeds the 10,000-record safety limit. Refusing to decide from incomplete history.');
+      let durableOutcomes: RecalledMemory[] = [];
+      if (this.database?.ready) {
+        durableOutcomes = await this.database.listOutcomes(inc.serviceId, inc.signatureId);
+      } else {
+        const pageSize = 1000;
+        const maxRows = 10_000;
+        let scannedRows = 0;
+        for (let offset = 0; offset < maxRows; offset += pageSize) {
+          const page = await this.memory.list(this.bank, pageSize, {
+            tags: [sigTag, 'kind:outcome'],
+            offset,
+          });
+          scannedRows += page.length;
+          durableOutcomes.push(...page.filter((row) => row.kind === 'outcome' && row.signatureId === inc.signatureId));
+          if (page.length < pageSize) break;
+        }
+        if (scannedRows === maxRows) {
+          const overflow = await this.memory.list(this.bank, 1, {
+            tags: [sigTag, 'kind:outcome'],
+            offset: maxRows,
+          });
+          if (overflow.length) throw new Error('Outcome history exceeds the 10,000-record safety limit. Refusing to decide from incomplete history.');
+        }
       }
       const unique = new Map<string, RecalledMemory>();
       for (const row of [...outcomeHits, ...durableOutcomes]) {
@@ -249,7 +263,12 @@ export class Relapse {
   }
 
   /** Persist a verified outcome to Hindsight and the exact ledger. */
-  async record(inc: Incident, action: string, outcome: Outcome): Promise<void> {
+  async record(inc: Incident, decision: Decision | string, outcome: Outcome): Promise<void> {
+    const action = typeof decision === 'string' ? decision : decision.action;
+    if (this.database?.ready) {
+      if (typeof decision === 'string') throw new Error('A complete decision is required for PostgreSQL persistence');
+      await this.database.persistOutcome(inc, decision, outcome);
+    }
     const now = new Date();
     const at = now.toISOString();
     const text = `On ${inc.serviceId} ${inc.version}, for '${inc.signatureId}' (${inc.symptom}), the action ${action} ${outcome}.`;

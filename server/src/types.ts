@@ -69,6 +69,7 @@ export interface RecalledMemory {
   version?: string;
   outcome?: Outcome;
   serviceId?: string;
+  at?: string;
 }
 
 export interface Decision {

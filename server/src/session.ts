@@ -9,6 +9,13 @@ export class Session {
   failed = new Set<string>();
   index = 0;
 
+  restore(state: { results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number }): void {
+    this.results = state.results;
+    this.metrics = state.metrics;
+    this.failed = new Set(state.failedActions);
+    this.index = state.index;
+  }
+
   add(result: IncidentResult): void {
     this.results.push(result);
     accumulate(this.metrics, result);

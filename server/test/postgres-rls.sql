@@ -1,4 +1,9 @@
 CREATE ROLE relapse_app NOLOGIN;
+CREATE ROLE relapse_migrator NOLOGIN;
+GRANT USAGE ON SCHEMA public TO relapse_migrator;
+GRANT CREATE ON SCHEMA public TO relapse_migrator;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO relapse_migrator;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO relapse_migrator;
 GRANT USAGE ON SCHEMA public TO relapse_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO relapse_app;
 

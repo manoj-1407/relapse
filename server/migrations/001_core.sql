@@ -1,9 +1,3 @@
-CREATE OR REPLACE FUNCTION app_is_migration_role() RETURNS boolean
-LANGUAGE sql STABLE
-AS $$
-  SELECT current_user = 'relapse_migrator' AND session_user = 'relapse_migrator'
-$$;
-
 CREATE TABLE IF NOT EXISTS app_users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email text NOT NULL UNIQUE,
@@ -229,12 +223,6 @@ CREATE TABLE IF NOT EXISTS outbox_events (
 
 CREATE INDEX IF NOT EXISTS outbox_pending_idx ON outbox_events (available_at, created_at) WHERE status IN ('pending', 'failed');
 
-CREATE FUNCTION app_is_migration_role() RETURNS boolean
-LANGUAGE sql STABLE
-AS $
-  SELECT current_user = 'relapse_migrator'
-$;
-
 CREATE FUNCTION app_current_workspace_id() RETURNS uuid
 LANGUAGE sql STABLE
 AS $$
@@ -276,64 +264,64 @@ ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
 ALTER TABLE outbox_events FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY workspace_scope ON workspaces
-  USING (app_is_migration_role() OR id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR id = app_current_workspace_id());
+  USING (id = app_current_workspace_id())
+  WITH CHECK (id = app_current_workspace_id());
 
 CREATE POLICY membership_scope ON workspace_memberships
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY incidents_scope ON incidents
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY incident_events_scope ON incident_events
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY decisions_scope ON agent_decisions
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY outcomes_scope ON remediation_outcomes
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY approvals_scope ON approvals
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY workflows_scope ON workflows
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY workflow_runs_scope ON workflow_runs
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY integrations_scope ON integrations
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY idempotency_scope ON idempotency_records
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY audit_events_read_scope ON audit_events
   FOR SELECT
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id());
 
 CREATE POLICY audit_events_insert_scope ON audit_events
   FOR INSERT
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY outbox_events_scope ON outbox_events
-  USING (app_is_migration_role() OR workspace_id = app_current_workspace_id())
-  WITH CHECK (app_is_migration_role() OR workspace_id = app_current_workspace_id());
+  USING (workspace_id = app_current_workspace_id())
+  WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY users_self_scope ON app_users
-  USING (app_is_migration_role() OR id = app_current_user_id())
-  WITH CHECK (app_is_migration_role() OR id = app_current_user_id());
+  USING (id = app_current_user_id())
+  WITH CHECK (id = app_current_user_id());
 
 ALTER TABLE app_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app_users FORCE ROW LEVEL SECURITY;

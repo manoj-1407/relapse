@@ -55,14 +55,16 @@ The schema and runtime repository are implemented, but production activation rem
 
 ## Runtime persistence implementation
 
-The server can use PostgreSQL as the exact outcome store while Hindsight remains the semantic memory layer. Runtime database access is enabled when `DATABASE_URL` is present and `RELAPSE_OFFLINE` is not enabled.
+The server can use PostgreSQL as the exact outcome store while Hindsight remains the semantic memory layer. Runtime database access is disabled by default and requires `RELAPSE_DB_ENABLED=1`, `DATABASE_URL`, and `RELAPSE_OFFLINE` unset.
 
 The application uses a bounded connection pool and wraps tenant-owned reads and writes in transactions that set `app.workspace_id` and `app.user_id` with transaction-local settings. Verified demo outcomes are written transactionally to incidents, decisions, outcomes, incident events, audit events and the outbox. Exact outcome history is read from PostgreSQL before the agent chooses an action; Hindsight remains responsible for semantic recall and postmortem notes.
 
-Apply migrations with a dedicated migration-role connection:
+Create two database roles before rollout. `relapse_migrator` must own the schema objects and have migration DDL privileges. `relapse_app` must not own tables, be a member of `relapse_migrator`, or have `BYPASSRLS`; grant it only the required DML and sequence privileges. Configure a separate connection string for each role.
+
+Apply migrations with the dedicated migration-role connection:
 
 ```sh
-DATABASE_MIGRATION_URL=postgres://... npm run migrate
+DATABASE_MIGRATION_URL=postgres://relapse_migrator:... npm run migrate
 ```
 
-For controlled startup migrations, set `DATABASE_MIGRATION_URL` and `RELAPSE_DB_MIGRATE=1`. The runtime connection remains `DATABASE_URL`. Do not use the migration owner as the long-lived application role. The current demo workspace is a single shared demonstration tenant; this does not implement end-user authentication or multi-tenant SaaS access control.
+For controlled startup migrations, set `DATABASE_MIGRATION_URL` and `RELAPSE_DB_MIGRATE=1`; this is not enabled by default. Set `RELAPSE_DB_ENABLED=1` only after migrations are applied and the runtime role is validated. The runtime connection remains `DATABASE_URL`. The current demo workspace is a single shared tenant without end-user authentication. It is not a secure multi-tenant SaaS deployment, and the public simulation outcomes are synthetic rather than independently verified production incidents.

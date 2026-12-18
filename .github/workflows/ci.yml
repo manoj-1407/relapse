@@ -86,6 +86,10 @@ jobs:
       - name: Create runtime test database
         run: |
           createdb -O relapse_migrator relapse_runtime_test
+      - name: Apply runtime database migrations
+        run: npm run migrate -w server
+        env:
+          DATABASE_MIGRATION_URL: postgres://relapse_migrator:migrator-test@localhost:5432/relapse_runtime_test
           PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_runtime_test -c "GRANT CONNECT ON DATABASE relapse_runtime_test TO relapse_app;"
           PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_runtime_test -c "GRANT USAGE ON SCHEMA public TO relapse_app;"
           PGPASSWORD=migrator-test psql -v ON_ERROR_STOP=1 -h localhost -U relapse_migrator -d relapse_runtime_test -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO relapse_app;"

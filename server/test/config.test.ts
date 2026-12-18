@@ -27,8 +27,8 @@ describe('LLM provider configuration', () => {
 
     expect(config.llm.apiKey).toBe('gemini-test-key');
     expect(config.llm.baseUrl).toBe('https://generativelanguage.googleapis.com/v1beta/openai/');
-    expect(config.llm.model).toBe('gemini-2.5-flash');
-    expect(config.llm.fallbackModel).toBe('gemini-2.0-flash-lite');
+    expect(config.llm.model).toBe('gemini-3.5-flash-lite');
+    expect(config.llm.fallbackModel).toBe('gemini-3.8-flash');
     expect(config.llmOnline).toBe(true);
   });
 });

@@ -1,0 +1,217 @@
+import postgres from 'postgres';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Decision, Incident, Outcome, RecalledMemory } from './types.js';
+import { SIGNATURE_BY_ID } from './catalog.js';
+
+export const DEMO_WORKSPACE_ID = '10000000-0000-4000-8000-000000000001';
+export const DEMO_USER_ID = '00000000-0000-4000-8000-000000000001';
+
+type Client = ReturnType<typeof postgres>;
+
+const migrationDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
+
+function createClient(connectionString: string, max: number): Client {
+  return postgres(connectionString, {
+    max,
+    idle_timeout: 20,
+    connect_timeout: 10,
+    max_lifetime: 1800,
+    prepare: false,
+  });
+}
+
+async function applyMigrations(client: Client): Promise<void> {
+  await client`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version integer PRIMARY KEY,
+    name text NOT NULL,
+    applied_at timestamptz NOT NULL DEFAULT now()
+  )`;
+
+  const files = (await readdir(migrationDirectory))
+    .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
+    .sort();
+
+  for (const name of files) {
+    const version = Number(name.match(/^\d+/)?.[0]);
+    const applied = await client`SELECT version FROM schema_migrations WHERE version = ${version}`;
+    if (applied.length) continue;
+
+    const source = await readFile(resolve(migrationDirectory, name), 'utf8');
+    await client.begin(async (tx) => {
+      await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
+      await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
+      await tx.unsafe(source);
+      await tx`INSERT INTO schema_migrations (version, name) VALUES (${version}, ${name})`;
+    });
+  }
+}
+
+export class Database {
+  private readonly client: Client;
+  ready = false;
+  error: string | null = null;
+
+  constructor(connectionString: string) {
+    this.client = createClient(connectionString, 10);
+  }
+
+  static async migrate(connectionString: string): Promise<void> {
+    const client = createClient(connectionString, 1);
+    try {
+      await applyMigrations(client);
+    } finally {
+      await client.end({ timeout: 5 });
+    }
+  }
+
+  async initialize(migrateOnStart: boolean, migrationUrl: string): Promise<void> {
+    try {
+      await this.client`SELECT 1`;
+      if (migrateOnStart) {
+        if (!migrationUrl) throw new Error('DATABASE_MIGRATION_URL is required when RELAPSE_DB_MIGRATE=1');
+        await Database.migrate(migrationUrl);
+      }
+
+      const [schema] = await this.client`SELECT to_regclass('public.schema_migrations') AS name`;
+      if (!schema?.name) throw new Error('PostgreSQL schema is not initialized. Run the migration command with a migration-role connection.');
+      const [tenant] = await this.withTenant((tx) => tx`
+        SELECT w.id
+        FROM workspaces w
+        JOIN workspace_memberships m ON m.workspace_id = w.id
+        WHERE w.id = ${DEMO_WORKSPACE_ID}
+          AND m.user_id = ${DEMO_USER_ID}
+          AND m.status = 'active'
+        LIMIT 1
+      `);
+      if (!tenant) throw new Error('Relapse demo workspace is missing. Apply all database migrations.');
+      this.ready = true;
+      this.error = null;
+    } catch (error) {
+      this.ready = false;
+      this.error = error instanceof Error ? error.message : String(error);
+      throw error;
+    }
+  }
+
+  async ping(): Promise<boolean> {
+    if (!this.ready) return false;
+    await this.client`SELECT 1`;
+    return true;
+  }
+
+  async listOutcomes(serviceId: string, signatureId: string): Promise<RecalledMemory[]> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    return this.withTenant(async (tx) => {
+      const rows = await tx`
+        SELECT i.service_id, i.signature_id, i.service_version, o.action_id, o.outcome, o.verified_at
+        FROM remediation_outcomes o
+        JOIN incidents i
+          ON i.workspace_id = o.workspace_id
+         AND i.id = o.incident_id
+        WHERE i.service_id = ${serviceId}
+          AND i.signature_id = ${signatureId}
+          AND o.outcome IN ('worked', 'failed')
+        ORDER BY o.verified_at ASC
+        LIMIT 10000
+      `;
+      return rows.map((row) => ({
+        text: `On ${row.service_id} ${row.service_version}, for '${row.signature_id}', the action ${row.action_id} ${row.outcome}.`,
+        kind: 'outcome',
+        serviceId: row.service_id,
+        signatureId: row.signature_id,
+        version: row.service_version,
+        action: row.action_id,
+        outcome: row.outcome as Outcome,
+        at: new Date(row.verified_at).toISOString(),
+      }));
+    });
+  }
+
+  async persistOutcome(incident: Incident, decision: Decision, outcome: Outcome): Promise<void> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    const severity = SIGNATURE_BY_ID.get(incident.signatureId)?.severity ?? 'sev3';
+    await this.withTenant(async (tx) => {
+      const [created] = await tx`
+        INSERT INTO incidents (
+          workspace_id, source, service_id, signature_id, service_version,
+          severity, fingerprint, summary, raw_payload
+        )
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, 'simulation', ${incident.serviceId}, ${incident.signatureId},
+          ${incident.version}, ${severity},
+          ${[incident.serviceId, incident.signatureId, incident.version].join(':')},
+          ${incident.symptom},
+          ${JSON.stringify({ simulated: true })}
+        )
+        RETURNING id
+      `;
+
+      const [storedDecision] = await tx`
+        INSERT INTO agent_decisions (
+          workspace_id, incident_id, agent_version, chosen_action, decision_source,
+          rationale, confidence, model, input_tokens, latency_ms, evidence
+        )
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, ${created.id}, 'relapse-demo-v1', ${decision.action},
+          ${decision.source}, ${decision.reason}, ${decision.confidence}, ${decision.model ?? null},
+          ${decision.tokens}, ${decision.latencyMs}, ${JSON.stringify({ trace: decision.trace, recalled: decision.recalled })}
+        )
+        RETURNING id
+      `;
+
+      await tx`
+        INSERT INTO remediation_outcomes (
+          workspace_id, incident_id, decision_id, action_id, outcome,
+          verification_method, evidence
+        )
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, ${created.id}, ${storedDecision.id}, ${decision.action},
+          ${outcome}, 'automated', ${JSON.stringify({ simulated: true, source: 'demo-engine' })}
+        )
+      `;
+
+      await tx`
+        INSERT INTO incident_events (workspace_id, incident_id, event_type, payload)
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, ${created.id}, 'outcome_recorded',
+          ${JSON.stringify({ simulated: true, action: decision.action, outcome })}
+        )
+      `;
+
+      await tx`
+        INSERT INTO audit_events (
+          workspace_id, actor_type, action, resource_type, resource_id, event
+        )
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, 'agent', 'simulation.outcome_recorded',
+          'incident', ${created.id}, ${JSON.stringify({ action: decision.action, outcome })}
+        )
+      `;
+
+      await tx`
+        INSERT INTO outbox_events (
+          workspace_id, aggregate_type, aggregate_id, event_type, payload
+        )
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, 'incident', ${created.id}, 'simulation.outcome_recorded',
+          ${JSON.stringify({ action: decision.action, outcome })}
+        )
+      `;
+    });
+  }
+
+  private async withTenant<T>(work: (tx: Parameters<Parameters<Client['begin']>[0]>[0]) => Promise<T>): Promise<T> {
+    return this.client.begin(async (tx) => {
+      await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
+      await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
+      return work(tx);
+    });
+  }
+
+  async close(): Promise<void> {
+    this.ready = false;
+    await this.client.end({ timeout: 5 });
+  }
+}

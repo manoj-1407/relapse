@@ -73,6 +73,12 @@ export class Database {
     }
   }
 
+  async ensureSchema(): Promise<void> {
+    await this.client`SELECT 1`;
+    const [schema] = await this.client`SELECT to_regclass('public.schema_migrations') AS name`;
+    if (!schema?.name) throw new Error('PostgreSQL schema is not initialized. Apply migrations with the migration role.');
+  }
+
   async initialize(migrateOnStart: boolean, migrationUrl: string): Promise<void> {
     try {
       await this.client`SELECT 1`;

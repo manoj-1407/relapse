@@ -16,7 +16,7 @@ const STAGES = [
   { key: 'on', label: 'Decide' },
 ]
 
-export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; onReset: () => void }) {
+export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; onReset: () => Promise<void> }) {
   const { catalog } = useApp()
   const [serviceId, setServiceId] = useState('checkout-api')
   const [signatureId, setSignatureId] = useState('db-pool-exhaustion')
@@ -115,15 +115,19 @@ export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; o
             type="button"
             className="btn btn-sm btn-ghost"
             disabled={busy}
-            onClick={() => {
+            onClick={async () => {
               if (busy) return
               setError(null)
-              setHistory([])
-              setMetrics(null)
-              setOff(null)
-              setOn(null)
-              setStage('idle')
-              onReset()
+              try {
+                await onReset()
+                setHistory([])
+                setMetrics(null)
+                setOff(null)
+                setOn(null)
+                setStage('idle')
+              } catch (e: unknown) {
+                setError(e instanceof Error ? e.message : String(e))
+              }
             }}
           >
             <RotateCcw size={13} /> Reset session

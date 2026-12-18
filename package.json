@@ -17,7 +17,8 @@
     "smoke": "node scripts/smoke.mjs",
     "test:e2e": "playwright test",
     "test:postgres": "npm run test:postgres -w server",
-    "migrate": "npm run migrate -w server"
+    "migrate": "npm run migrate -w server",
+    "benchmark": "node scripts/benchmark.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

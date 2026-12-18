@@ -55,6 +55,17 @@ describe('Hindsight recall normalization', () => {
     expect(recalled.outcome).toBe('worked');
   });
 
+  it('normalizes timestamps and fact types from paginated Hindsight memory records', () => {
+    const recalled = toRecalled({
+      text: outcomeText,
+      fact_type: 'experience',
+      date: '2026-12-17T10:30:00.000Z',
+    });
+
+    expect(recalled.kind).toBe('outcome');
+    expect(recalled.at).toBe('2026-12-17T10:30:00.000Z');
+  });
+
   it('supports tag objects returned by the memory API', () => {
     const recalled = toRecalled({
       text: 'A paraphrased memory.',

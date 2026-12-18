@@ -2,7 +2,7 @@ import postgres, { type TransactionSql } from 'postgres';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Decision, Incident, Outcome, RecalledMemory } from './types.js';
+import type { Decision, Incident, IncidentResult, Metrics, Outcome, RecalledMemory } from './types.js';
 import { SIGNATURE_BY_ID } from './catalog.js';
 
 export const DEMO_WORKSPACE_ID = '10000000-0000-4000-8000-000000000001';
@@ -208,6 +208,47 @@ export class Database {
       await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
       await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
       return work(tx);
+    });
+  }
+
+  async loadSession(): Promise<{ results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number } | null> {
+    if (!this.ready) return null;
+    return this.withTenant(async (tx) => {
+      const [row] = await tx`
+        SELECT results, metrics, failed_actions, next_index
+        FROM interactive_sessions
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND session_key = 'public-demo'
+        LIMIT 1
+      `;
+      if (!row) return null;
+      return {
+        results: row.results as IncidentResult[],
+        metrics: row.metrics as Metrics,
+        failedActions: row.failed_actions as string[],
+        index: row.next_index as number,
+      };
+    });
+  }
+
+  async persistSession(state: { results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number }): Promise<void> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    await this.withTenant(async (tx) => {
+      await tx`
+        INSERT INTO interactive_sessions (
+          workspace_id, session_key, results, metrics, failed_actions, next_index, updated_at
+        )
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, 'public-demo', ${JSON.stringify(state.results.slice(-500))},
+          ${JSON.stringify(state.metrics)}, ${JSON.stringify(state.failedActions)}, ${state.index}, now()
+        )
+        ON CONFLICT (workspace_id, session_key) DO UPDATE SET
+          results = EXCLUDED.results,
+          metrics = EXCLUDED.metrics,
+          failed_actions = EXCLUDED.failed_actions,
+          next_index = EXCLUDED.next_index,
+          updated_at = now()
+      `;
     });
   }
 

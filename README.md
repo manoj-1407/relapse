@@ -157,7 +157,7 @@ PostgreSQL persistence is optional and stays off until explicitly configured. Ap
 ## 6. What memory unlocks (features)
 
 - **Version-aware forgetting** — a fix that worked on v1 is *stale* on v2 by default; stale fixes are de-prioritised, not trusted.
-- **Ban-by-evidence** — a failed fix found in the exact in-process ledger or recalled from Hindsight is removed from the model's options for that version. The in-process ledger is not durable across restarts.
+- **Ban-by-evidence** — a failed fix found in PostgreSQL exact history (when enabled), the in-process ledger, or Hindsight recall is removed from the model's options for that version. The in-process ledger is only a fast mirror; PostgreSQL is the durable exact store when configured.
 - **Zero-token reuse** — proven fixes are applied without an LLM call.
 - **Cross-service knowledge transfer** — a fix proven on a signature+version elsewhere in the fleet can be reused when relevant history is recalled.
 - **Human postmortems as first-class memory** — `teach` writes a note; the agent recalls it into the next decision.

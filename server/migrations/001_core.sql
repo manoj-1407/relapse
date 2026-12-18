@@ -43,10 +43,12 @@ CREATE TABLE IF NOT EXISTS incidents (
   created_by uuid REFERENCES app_users(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (workspace_id, id),
-  UNIQUE (workspace_id, source, external_id)
+  UNIQUE (workspace_id, id)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS incidents_external_id_unique_idx
+  ON incidents (workspace_id, source, external_id)
+  WHERE external_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS incidents_workspace_status_idx ON incidents (workspace_id, status, opened_at DESC);
 CREATE INDEX IF NOT EXISTS incidents_workspace_fingerprint_idx ON incidents (workspace_id, fingerprint, opened_at DESC);
 
@@ -60,7 +62,6 @@ CREATE TABLE IF NOT EXISTS incident_events (
   created_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (workspace_id, incident_id) REFERENCES incidents(workspace_id, id) ON DELETE CASCADE
 );
-
 CREATE INDEX IF NOT EXISTS incident_events_timeline_idx ON incident_events (workspace_id, incident_id, created_at);
 
 CREATE TABLE IF NOT EXISTS agent_decisions (
@@ -81,7 +82,6 @@ CREATE TABLE IF NOT EXISTS agent_decisions (
   FOREIGN KEY (workspace_id, incident_id) REFERENCES incidents(workspace_id, id) ON DELETE CASCADE,
   UNIQUE (workspace_id, id)
 );
-
 CREATE INDEX IF NOT EXISTS agent_decisions_incident_idx ON agent_decisions (workspace_id, incident_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS remediation_outcomes (
@@ -100,7 +100,6 @@ CREATE TABLE IF NOT EXISTS remediation_outcomes (
   FOREIGN KEY (workspace_id, decision_id) REFERENCES agent_decisions(workspace_id, id) ON DELETE RESTRICT,
   UNIQUE (workspace_id, id)
 );
-
 CREATE INDEX IF NOT EXISTS remediation_outcomes_lookup_idx ON remediation_outcomes (workspace_id, action_id, outcome, verified_at DESC);
 
 CREATE TABLE IF NOT EXISTS approvals (
@@ -120,7 +119,6 @@ CREATE TABLE IF NOT EXISTS approvals (
   FOREIGN KEY (workspace_id, decision_id) REFERENCES agent_decisions(workspace_id, id) ON DELETE SET NULL (decision_id),
   UNIQUE (workspace_id, id)
 );
-
 CREATE INDEX IF NOT EXISTS approvals_pending_idx ON approvals (workspace_id, status, created_at) WHERE status = 'pending';
 
 CREATE TABLE IF NOT EXISTS workflows (
@@ -156,7 +154,6 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
   UNIQUE (workspace_id, idempotency_key),
   UNIQUE (workspace_id, id)
 );
-
 CREATE INDEX IF NOT EXISTS workflow_runs_queue_idx ON workflow_runs (status, created_at) WHERE status IN ('queued', 'running');
 
 CREATE TABLE IF NOT EXISTS integrations (
@@ -202,7 +199,6 @@ CREATE TABLE IF NOT EXISTS audit_events (
   event jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-
 CREATE INDEX IF NOT EXISTS audit_events_timeline_idx ON audit_events (workspace_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS audit_events_resource_idx ON audit_events (workspace_id, resource_type, resource_id, created_at DESC);
 
@@ -220,7 +216,6 @@ CREATE TABLE IF NOT EXISTS outbox_events (
   last_error text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-
 CREATE INDEX IF NOT EXISTS outbox_pending_idx ON outbox_events (available_at, created_at) WHERE status IN ('pending', 'failed');
 
 CREATE FUNCTION app_current_workspace_id() RETURNS uuid
@@ -248,6 +243,7 @@ ALTER TABLE integrations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE idempotency_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE outbox_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_users ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE workspaces FORCE ROW LEVEL SECURITY;
 ALTER TABLE workspace_memberships FORCE ROW LEVEL SECURITY;
@@ -262,66 +258,20 @@ ALTER TABLE integrations FORCE ROW LEVEL SECURITY;
 ALTER TABLE idempotency_records FORCE ROW LEVEL SECURITY;
 ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
 ALTER TABLE outbox_events FORCE ROW LEVEL SECURITY;
-
-CREATE POLICY workspace_scope ON workspaces
-  USING (id = app_current_workspace_id())
-  WITH CHECK (id = app_current_workspace_id());
-
-CREATE POLICY membership_scope ON workspace_memberships
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY incidents_scope ON incidents
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY incident_events_scope ON incident_events
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY decisions_scope ON agent_decisions
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY outcomes_scope ON remediation_outcomes
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY approvals_scope ON approvals
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY workflows_scope ON workflows
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY workflow_runs_scope ON workflow_runs
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY integrations_scope ON integrations
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY idempotency_scope ON idempotency_records
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY audit_events_read_scope ON audit_events
-  FOR SELECT
-  USING (workspace_id = app_current_workspace_id());
-
-CREATE POLICY audit_events_insert_scope ON audit_events
-  FOR INSERT
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY outbox_events_scope ON outbox_events
-  USING (workspace_id = app_current_workspace_id())
-  WITH CHECK (workspace_id = app_current_workspace_id());
-
-CREATE POLICY users_self_scope ON app_users
-  USING (id = app_current_user_id())
-  WITH CHECK (id = app_current_user_id());
-
-ALTER TABLE app_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app_users FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY workspace_scope ON workspaces USING (id = app_current_workspace_id()) WITH CHECK (id = app_current_workspace_id());
+CREATE POLICY membership_scope ON workspace_memberships USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY incidents_scope ON incidents USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY incident_events_scope ON incident_events USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY decisions_scope ON agent_decisions USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY outcomes_scope ON remediation_outcomes USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY approvals_scope ON approvals USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY workflows_scope ON workflows USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY workflow_runs_scope ON workflow_runs USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY integrations_scope ON integrations USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY idempotency_scope ON idempotency_records USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY audit_events_read_scope ON audit_events FOR SELECT USING (workspace_id = app_current_workspace_id());
+CREATE POLICY audit_events_insert_scope ON audit_events FOR INSERT WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY outbox_events_scope ON outbox_events USING (workspace_id = app_current_workspace_id()) WITH CHECK (workspace_id = app_current_workspace_id());
+CREATE POLICY users_self_scope ON app_users USING (id = app_current_user_id()) WITH CHECK (id = app_current_user_id());

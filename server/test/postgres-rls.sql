@@ -1,14 +1,8 @@
-CREATE ROLE relapse_app NOLOGIN;
-CREATE ROLE relapse_migrator NOLOGIN;
-GRANT USAGE ON SCHEMA public TO relapse_migrator;
-GRANT CREATE ON SCHEMA public TO relapse_migrator;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO relapse_migrator;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO relapse_migrator;
-GRANT relapse_migrator TO postgres;
+
 GRANT USAGE ON SCHEMA public TO relapse_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO relapse_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO relapse_app;
 
-SET ROLE relapse_migrator;
 INSERT INTO app_users (id, email, display_name)
 VALUES
   ('00000000-0000-4000-8000-000000000001', 'one@example.test', 'One'),
@@ -26,8 +20,6 @@ VALUES
   ('10000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'owner'),
   ('10000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'owner')
 ON CONFLICT (workspace_id, user_id) DO NOTHING;
-
-RESET ROLE;
 
 RESET ROLE;
 

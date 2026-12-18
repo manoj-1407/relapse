@@ -91,6 +91,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
     ctx.session.index += 1;
     ctx.session.add(on);
+    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
 
     return { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode() };
   });
@@ -124,6 +125,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
       ctx.session.index += 1;
       ctx.session.add(on);
+      if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
       send('done', { metrics: ctx.session.metrics });
     } catch (err) {
       send('error', { message: err instanceof Error ? err.message : String(err) });
@@ -216,6 +218,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
   app.post('/api/reset', async () => {
     ctx.reset();
+    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
     return { ok: true, bank: ctx.bank };
   });
 

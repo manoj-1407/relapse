@@ -16,7 +16,7 @@ describe('Postgres connection configuration', () => {
     expect(postgres).toBeNull();
   });
 
-  it('exports the connection manager when a database URL is present', async () => {
+  it('exports the database facade when DATABASE_URL is set', async () => {
     process.env.DATABASE_URL = 'postgresql://user:pass@localhost:5432/relapse';
     vi.resetModules();
     const { postgres, Postgres } = await import('../src/postgres.js');

@@ -28,33 +28,51 @@ export interface MemoryBackend {
 const OUTCOME_RE = /the action ([a-z_]+) (worked|failed)/i;
 
 /** Pull a RecalledMemory out of whatever Hindsight returns for a result row. */
-function toRecalled(row: unknown): RecalledMemory {
+function normalizeTags(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (typeof item === 'string') return [item];
+    if (!item || typeof item !== 'object') return [];
+    const tag = item as Record<string, unknown>;
+    const candidate = tag.tag ?? tag.name ?? tag.value;
+    return typeof candidate === 'string' ? [candidate] : [];
+  });
+}
+
+export function toRecalled(row: unknown): RecalledMemory {
   const r = (row ?? {}) as Record<string, unknown>;
   const text = typeof r.text === 'string' ? r.text : String(r.content ?? '');
-  const meta = (r.metadata ?? {}) as Record<string, unknown>;
-  const tags = Array.isArray(r.tags) ? r.tags : Array.isArray(meta.tags) ? meta.tags : [];
+  const meta = (r.metadata ?? r.meta ?? {}) as Record<string, unknown>;
+  const tags = normalizeTags(r.tags).length ? normalizeTags(r.tags) : normalizeTags(meta.tags);
+  const tagValue = (prefix: string) => tags.find((tag) => tag.startsWith(prefix))?.slice(prefix.length);
   const kind = (meta.kind as RecalledMemory['kind']) ??
-    (tags.includes('kind:note') ? 'note' : 'outcome');
+    (tagValue('kind:') as RecalledMemory['kind'] | undefined) ??
+    'outcome';
   const match = OUTCOME_RE.exec(text);
   return {
     text,
     kind,
+    tags,
     score: typeof r.score === 'number' ? r.score : undefined,
-    action: (meta.action as string) ?? match?.[1],
-    version: meta.version as string | undefined,
-    outcome: (meta.outcome as Outcome) ?? (match?.[2]?.toLowerCase() as Outcome | undefined),
-    serviceId: meta.service as string | undefined,
+    action: (meta.action as string) ?? tagValue('action:') ?? match?.[1],
+    version: (meta.version as string) ?? tagValue('version:'),
+    outcome: (meta.outcome as Outcome) ?? (tagValue('outcome:') as Outcome | undefined) ?? (match?.[2]?.toLowerCase() as Outcome | undefined),
+    serviceId: (meta.service as string) ?? tagValue('service:'),
+    signatureId: (meta.signature as string) ?? tagValue('sig:'),
     at: typeof meta.at === 'string' ? meta.at : typeof r.timestamp === 'string' ? r.timestamp : undefined,
   };
 }
 
-function matchesTags(mem: RecalledMemory, tags: string[]): boolean {
+export function matchesTags(mem: RecalledMemory, tags: string[]): boolean {
   if (!tags.length) return true;
-  // Re-derive tags from the text/metadata we have on hand.
-  const hay = `${mem.text} ${mem.action ?? ''} ${mem.version ?? ''} ${mem.serviceId ?? ''} ${mem.kind}`;
-  return tags.every((t) => {
-    const [key, value] = t.split(':');
+  const returnedTags = mem.tags ?? [];
+  const hay = `${mem.text} ${mem.action ?? ''} ${mem.version ?? ''} ${mem.serviceId ?? ''} ${mem.signatureId ?? ''} ${mem.kind}`;
+  return tags.every((tag) => {
+    if (returnedTags.includes(tag)) return true;
+    const [key, value] = tag.split(':');
     if (key === 'kind') return mem.kind === value;
+    if (key === 'service') return mem.serviceId === value || hay.includes(value ?? '');
+    if (key === 'sig') return mem.signatureId === value || hay.includes(value ?? '');
     return hay.includes(value ?? '');
   });
 }

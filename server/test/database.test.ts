@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Database } from '../src/database.js';
 import type { Decision, Incident } from '../src/types.js';
+import { emptyMetrics } from '../src/metrics.js';
 
 const connectionString = process.env.TEST_DATABASE_URL;
 
@@ -52,5 +53,13 @@ describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
     expect(outcomes.length).toBeGreaterThanOrEqual(2);
     expect(outcomes.some((row) => row.action === 'restart_pods' && row.outcome === 'failed')).toBe(true);
     expect(outcomes.some((row) => row.action === 'increase_pool' && row.outcome === 'worked')).toBe(true);
+  });
+
+  it('restores the interactive session after a process restart', async () => {
+    await database.persistSession({ results: [], metrics: emptyMetrics(), failedActions: ['checkout-api:db-pool-exhaustion:v1:restart_pods'], index: 7 });
+    const restored = await database.loadSession();
+    expect(restored?.index).toBe(7);
+    expect(restored?.failedActions).toContain('checkout-api:db-pool-exhaustion:v1:restart_pods');
+    expect(restored?.metrics.incidents).toBe(0);
   });
 });

@@ -148,6 +148,7 @@ export class Database {
         )
         RETURNING id
       `;
+      if (!created) throw new Error('Incident insert returned no row');
 
       const [storedDecision] = await tx`
         INSERT INTO agent_decisions (
@@ -161,6 +162,7 @@ export class Database {
         )
         RETURNING id
       `;
+      if (!storedDecision) throw new Error('Decision insert returned no row');
 
       await tx`
         INSERT INTO remediation_outcomes (
@@ -204,11 +206,12 @@ export class Database {
   }
 
   private async withTenant<T>(work: (tx: TransactionSql) => Promise<T>): Promise<T> {
-    return this.client.begin(async (tx) => {
+    const result = await this.client.begin(async (tx) => {
       await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
       await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
       return work(tx);
     });
+    return result as unknown as T;
   }
 
   async loadSession(): Promise<{ results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number } | null> {

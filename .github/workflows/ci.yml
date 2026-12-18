@@ -73,6 +73,7 @@ jobs:
         run: |
           PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_test -c "CREATE ROLE relapse_migrator LOGIN PASSWORD 'migrator-test';"
           PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_test -c "CREATE ROLE relapse_app LOGIN PASSWORD 'app-test';"
+          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_test -c "GRANT CREATE ON SCHEMA public TO relapse_migrator;"
       - name: Apply PostgreSQL schema and migrations
         run: |
           PGPASSWORD=migrator-test psql -v ON_ERROR_STOP=1 -h localhost -U relapse_migrator -d relapse_test -f server/migrations/001_core.sql

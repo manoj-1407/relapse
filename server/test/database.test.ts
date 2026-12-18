@@ -3,13 +3,14 @@ import { Database } from '../src/database.js';
 import type { Decision, Incident } from '../src/types.js';
 import { emptyMetrics } from '../src/metrics.js';
 
-const connectionString = process.env.TEST_DATABASE_URL;
+const runtimeUrl = process.env.TEST_DATABASE_URL;
+const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
 
-describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
-  const database = new Database(connectionString ?? '');
+describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', () => {
+  const database = new Database(runtimeUrl ?? '');
 
   beforeAll(async () => {
-    await database.initialize(true, connectionString ?? '');
+    await database.initialize(true, migrationUrl ?? '');
   });
 
   afterAll(async () => {
@@ -17,7 +18,7 @@ describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
   });
 
   it('applies migrations idempotently and seeds the demo tenant', async () => {
-    await Database.migrate(connectionString ?? '');
+    await Database.migrate(migrationUrl ?? '');
     expect(await database.ping()).toBe(true);
   });
 

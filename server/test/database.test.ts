@@ -4,7 +4,7 @@ import type { Decision, Incident } from '../src/types.js';
 import { emptyMetrics } from '../src/metrics.js';
 
 const runtimeUrl = process.env.TEST_DATABASE_URL;
-const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL; 
+const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
 
 describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', () => {
   const database = new Database(runtimeUrl ?? '');
@@ -56,11 +56,17 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', (
     expect(outcomes.some((row) => row.action === 'increase_pool' && row.outcome === 'worked')).toBe(true);
   });
 
-  it('restores the interactive session after a process restart', async () => {
+  it('restores the interactive session through a fresh database connection', async () => {
     await database.persistSession({ results: [], metrics: emptyMetrics(), failedActions: ['checkout-api:db-pool-exhaustion:v1:restart_pods'], index: 7 });
-    const restored = await database.loadSession();
-    expect(restored?.index).toBe(7);
-    expect(restored?.failedActions).toContain('checkout-api:db-pool-exhaustion:v1:restart_pods');
-    expect(restored?.metrics.incidents).toBe(0);
+    const restarted = new Database(runtimeUrl ?? '');
+    try {
+      await restarted.initialize(false, '');
+      const restored = await restarted.loadSession();
+      expect(restored?.index).toBe(7);
+      expect(restored?.failedActions).toContain('checkout-api:db-pool-exhaustion:v1:restart_pods');
+      expect(restored?.metrics).toEqual(emptyMetrics());
+    } finally {
+      await restarted.close();
+    }
   });
 });

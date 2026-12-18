@@ -39,8 +39,8 @@ export const config = {
   forcedOffline,
 
   database: {
-    enabled: !forcedOffline && flag(process.env.RELAPSE_DB_ENABLED) && Boolean(process.env.DATABASE_URL),
-    url: !forcedOffline && flag(process.env.RELAPSE_DB_ENABLED) ? process.env.DATABASE_URL ?? '' : '',
+    enabled: flag(process.env.RELAPSE_DB_ENABLED),
+    url: forcedOffline || !flag(process.env.RELAPSE_DB_ENABLED) ? '' : process.env.DATABASE_URL ?? '',
     migrationUrl: process.env.DATABASE_MIGRATION_URL ?? '',
     migrateOnStart: flag(process.env.RELAPSE_DB_MIGRATE),
   },

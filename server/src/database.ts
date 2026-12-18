@@ -1,4 +1,4 @@
-import postgres from 'postgres';
+import postgres, { type TransactionSql } from 'postgres';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -202,7 +202,7 @@ export class Database {
     });
   }
 
-  private async withTenant<T>(work: (tx: Parameters<Parameters<Client['begin']>[0]>[0]) => Promise<T>): Promise<T> {
+  private async withTenant<T>(work: (tx: TransactionSql) => Promise<T>): Promise<T> {
     return this.client.begin(async (tx) => {
       await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
       await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;

@@ -24,23 +24,29 @@ function createClient(connectionString: string, max: number): Client {
 }
 
 async function applyMigrations(client: Client): Promise<void> {
-  await client`CREATE TABLE IF NOT EXISTS schema_migrations (
-    version integer PRIMARY KEY,
-    name text NOT NULL,
-    applied_at timestamptz NOT NULL DEFAULT now()
-  )`;
+  await client.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(741923810)`;
+    await tx`CREATE TABLE IF NOT EXISTS schema_migrations (
+      version integer PRIMARY KEY,
+      name text NOT NULL,
+      applied_at timestamptz NOT NULL DEFAULT now()
+    )`;
+  });
 
   const files = (await readdir(migrationDirectory))
     .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
-    .sort();
+    .sort((a, b) => Number(a.match(/^\d+/)?.[0]) - Number(b.match(/^\d+/)?.[0]));
 
   for (const name of files) {
     const version = Number(name.match(/^\d+/)?.[0]);
     const source = await readFile(resolve(migrationDirectory, name), 'utf8');
     await client.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(741923810)`;
-      const applied = await tx`SELECT version FROM schema_migrations WHERE version = ${version}`;
-      if (applied.length) return;
+      const applied = await tx`SELECT name FROM schema_migrations WHERE version = ${version}`;
+      if (applied.length) {
+        if (applied[0]?.name !== name) throw new Error(`Migration version ${version} was already applied as a different file.`);
+        return;
+      }
       await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
       await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
       await tx.unsafe(source);
@@ -77,6 +83,30 @@ export class Database {
 
       const [schema] = await this.client`SELECT to_regclass('public.schema_migrations') AS name`;
       if (!schema?.name) throw new Error('PostgreSQL schema is not initialized. Run the migration command with a migration-role connection.');
+      const [runtimeRole] = await this.client`
+        SELECT r.rolsuper, r.rolbypassrls,
+          EXISTS (
+            SELECT 1
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relrowsecurity
+              AND c.relowner = r.oid
+          ) AS owns_rls_tables
+        FROM pg_roles r
+        WHERE r.rolname = current_user
+      `;
+      if (!runtimeRole || runtimeRole.rolsuper || runtimeRole.rolbypassrls || runtimeRole.owns_rls_tables) {
+        throw new Error('DATABASE_URL must use a non-owner, non-superuser role without BYPASSRLS.');
+      }
+      const [appRole] = await this.client`
+        SELECT rolcanlogin, rolsuper, rolbypassrls
+        FROM pg_roles
+        WHERE rolname = 'relapse_app'
+      `;
+      if (!appRole || appRole.rolcanlogin || appRole.rolsuper || appRole.rolbypassrls) {
+        throw new Error('The relapse_app role must exist, be NOLOGIN, and have NOBYPASSRLS.');
+      }
       const [tenant] = await this.withTenant((tx) => tx`
         SELECT w.id
         FROM workspaces w
@@ -98,8 +128,14 @@ export class Database {
 
   async ping(): Promise<boolean> {
     if (!this.ready) return false;
-    await this.client`SELECT 1`;
-    return true;
+    try {
+      await this.client`SELECT 1`;
+      this.error = null;
+      return true;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+      return false;
+    }
   }
 
   async listOutcomes(serviceId: string, signatureId: string): Promise<RecalledMemory[]> {
@@ -118,6 +154,35 @@ export class Database {
         LIMIT 10001
       `;
       if (rows.length > 10000) throw new Error('PostgreSQL outcome history exceeds the 10,000-record safety limit.');
+      return rows.map((row) => ({
+        text: `On ${row.service_id} ${row.service_version}, for '${row.signature_id}', the action ${row.action_id} ${row.outcome}.`,
+        kind: 'outcome',
+        serviceId: row.service_id,
+        signatureId: row.signature_id,
+        version: row.service_version,
+        action: row.action_id,
+        outcome: row.outcome as Outcome,
+        at: new Date(row.verified_at).toISOString(),
+      }));
+    });
+  }
+
+  async listCrossServiceOutcomes(signatureId: string, excludeServiceId: string): Promise<RecalledMemory[]> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    return this.withTenant(async (tx) => {
+      const rows = await tx`
+        SELECT i.service_id, i.signature_id, i.service_version, o.action_id, o.outcome, o.verified_at
+        FROM remediation_outcomes o
+        JOIN incidents i
+          ON i.workspace_id = o.workspace_id
+         AND i.id = o.incident_id
+        WHERE i.signature_id = ${signatureId}
+          AND i.service_id <> ${excludeServiceId}
+          AND o.outcome IN ('worked', 'failed')
+        ORDER BY o.verified_at ASC, o.created_at ASC, o.id ASC
+        LIMIT 10001
+      `;
+      if (rows.length > 10000) throw new Error('PostgreSQL cross-service outcome history exceeds the 10,000-record safety limit.');
       return rows.map((row) => ({
         text: `On ${row.service_id} ${row.service_version}, for '${row.signature_id}', the action ${row.action_id} ${row.outcome}.`,
         kind: 'outcome',
@@ -366,12 +431,14 @@ export class Database {
   }
 
   private async withTenant<T>(work: (tx: TransactionSql) => Promise<T>): Promise<T> {
-    const result = await this.client.begin(async (tx) => {
+    return this.client.begin(async (tx) => {
+      await tx.unsafe('SET LOCAL ROLE relapse_app');
+      const [role] = await tx`SELECT current_user AS name`;
+      if (role?.name !== 'relapse_app') throw new Error('PostgreSQL transaction did not assume the restricted relapse_app role.');
       await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
       await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
       return work(tx);
-    });
-    return result as unknown as T;
+    }) as unknown as Promise<T>;
   }
 
   async loadSession(): Promise<{ results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number } | null> {

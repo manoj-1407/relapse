@@ -1,15 +1,19 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Relapse } from '../src/agent.js';
 import { Database } from '../src/database.js';
+import { Ledger } from '../src/ledger.js';
+import type { MemoryBackend } from '../src/memory.js';
 import type { Decision, Incident } from '../src/types.js';
 import { emptyMetrics } from '../src/metrics.js';
 
-const connectionString = process.env.TEST_DATABASE_URL;
+const runtimeUrl = process.env.TEST_DATABASE_URL;
+const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
 
-describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
-  const database = new Database(connectionString ?? '');
+describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', () => {
+  const database = new Database(runtimeUrl ?? '');
 
   beforeAll(async () => {
-    await database.initialize(true, connectionString ?? '');
+    await database.initialize(true, migrationUrl ?? '');
   });
 
   afterAll(async () => {
@@ -17,8 +21,17 @@ describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
   });
 
   it('applies migrations idempotently and seeds the demo tenant', async () => {
-    await Database.migrate(connectionString ?? '');
+    await Database.migrate(migrationUrl ?? '');
     expect(await database.ping()).toBe(true);
+  });
+
+  it('rejects the privileged migration connection as a runtime connection', async () => {
+    const privileged = new Database(migrationUrl ?? '');
+    try {
+      await expect(privileged.initialize(false, '')).rejects.toThrow('DATABASE_URL must use a non-owner, non-superuser role without BYPASSRLS.');
+    } finally {
+      await privileged.close();
+    }
   });
 
   it('persists verified outcomes and reads exact service history', async () => {
@@ -49,10 +62,29 @@ describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
     await database.persistOutcome(incident, decision, 'failed');
     await database.persistOutcome(incident, { ...decision, action: 'increase_pool' }, 'worked');
 
+    const crossIncident = { ...incident, serviceId: 'payments-gateway' };
+    await database.persistOutcome(crossIncident, { ...decision, incident: crossIncident, action: 'raise_pool_size' }, 'worked');
+
     const outcomes = await database.listOutcomes(incident.serviceId, incident.signatureId);
     expect(outcomes.length).toBeGreaterThanOrEqual(2);
     expect(outcomes.some((row) => row.action === 'restart_pods' && row.outcome === 'failed')).toBe(true);
     expect(outcomes.some((row) => row.action === 'increase_pool' && row.outcome === 'worked')).toBe(true);
+    const crossService = await database.listCrossServiceOutcomes(incident.signatureId, incident.serviceId);
+    expect(crossService.some((row) => row.serviceId === 'payments-gateway' && row.action === 'raise_pool_size' && row.outcome === 'worked')).toBe(true);
+
+    const memory: MemoryBackend = {
+      kind: 'hindsight',
+      online: true,
+      ensureBank: async () => {},
+      retain: async () => {},
+      recall: async () => { throw new Error('Simulated Hindsight outage'); },
+      reflect: async () => ({ text: '', basedOn: [] }),
+      list: async () => [],
+    };
+    const agent = new Relapse({ bank: 'test-bank', memory, ledger: new Ledger(), database });
+    const transferred = await agent.decide(incident, { useMemory: true });
+    expect(transferred.source).toBe('transfer');
+    expect(transferred.action).toBe('raise_pool_size');
   });
 
   it('imports Hindsight history idempotently before switching exact reads to PostgreSQL', async () => {

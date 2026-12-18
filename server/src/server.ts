@@ -59,7 +59,8 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   app.get('/api/health', async () => ({ ok: true, uptime: process.uptime(), database: ctx.database?.ready ?? false }));
 
   app.get('/api/ready', async (_req, reply) => {
-    if (config.database.url && !ctx.database?.ready) return reply.code(503).send({ ready: false, database: false });
+    const databaseReady = !config.database.url || Boolean(await ctx.database?.ping());
+    if (!databaseReady) return reply.code(503).send({ ready: false, database: false });
     return { ready: true, database: ctx.database?.ready ?? false };
   });
 
@@ -79,7 +80,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     ledgerSize: ctx.ledger.size,
     versions: VERSIONS,
     forcedOffline: config.forcedOffline,
-    database: { configured: Boolean(process.env.DATABASE_URL), enabled: config.database.enabled, online: ctx.database?.ready ?? false, error: ctx.database?.error ?? null },
+    database: { configured: Boolean(process.env.DATABASE_URL), enabled: config.database.enabled, online: Boolean(ctx.database?.ready && !ctx.database.error), error: ctx.database?.error ? 'unavailable' : null },
   }));
 
   app.get('/api/catalog', async () => ({ services: SERVICES, actions: ACTIONS, signatures: SIGNATURES, versions: VERSIONS }));

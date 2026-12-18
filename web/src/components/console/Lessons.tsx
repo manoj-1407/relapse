@@ -136,6 +136,8 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
 export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
   const [snap, setSnap] = useState<MemorySnapshot | null>(null)
   const [busy, setBusy] = useState(false)
+  const memoryRows = snap?.memories.filter((row) => row.kind === 'outcome') ?? []
+  const rows = memoryRows.length ? memoryRows : snap?.ledger ?? []
 
   const load = useCallback(async () => {
     setBusy(true)
@@ -155,7 +157,7 @@ export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
   return (
     <Panel
       title="Memory bank inspector"
-      subtitle={snap ? `Bank ${snap.bank} · ${snap.ledger.length} retained outcomes` : 'Reading bank…'}
+      subtitle={snap ? `Bank ${snap.bank} · ${rows.length} retained outcomes` : 'Reading bank…'}
       icon={<BookOpen size={15} />}
       actions={
         <div className="flex items-center gap-2">
@@ -170,7 +172,7 @@ export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
         <SkeletonText lines={6} />
       ) : snap.error ? (
         <p className="text-[12.5px] text-[var(--warn)]">{snap.error}</p>
-      ) : snap.ledger.length === 0 ? (
+      ) : rows.length === 0 ? (
         <p className="text-[12.5px] text-dim">Nothing retained yet. Fire an incident and the agent will start writing memory.</p>
       ) : (
         <div className="scroll-x max-h-[440px] overflow-y-auto">
@@ -186,16 +188,16 @@ export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
               </tr>
             </thead>
             <tbody>
-              {[...snap.ledger].reverse().map((row) => (
-                <tr key={row.id} className="border-t border-[var(--stroke)]">
-                  <td className="py-1.5 pr-3 font-medium">{row.serviceId}</td>
-                  <td className="py-1.5 pr-3 text-muted">{row.signatureId}</td>
-                  <td className="num py-1.5 pr-3 text-dim">{row.version}</td>
-                  <td className="num py-1.5 pr-3">{row.action}</td>
+              {[...rows].reverse().map((row, index) => (
+                <tr key={`${row.at ?? index}-${row.serviceId ?? ''}-${row.action ?? ''}-${index}`} className="border-t border-[var(--stroke)]">
+                  <td className="py-1.5 pr-3 font-medium">{row.serviceId || ('text' in row ? row.text : '—')}</td>
+                  <td className="py-1.5 pr-3 text-muted">{row.signatureId ?? '—'}</td>
+                  <td className="num py-1.5 pr-3 text-dim">{row.version ?? '—'}</td>
+                  <td className="num py-1.5 pr-3">{row.action ?? '—'}</td>
                   <td className="py-1.5 pr-3">
-                    <Pill tone={row.outcome === 'worked' ? 'ok' : 'bad'}>{row.outcome}</Pill>
+                    <Pill tone={row.outcome === 'worked' ? 'ok' : row.outcome === 'failed' ? 'bad' : 'muted'}>{row.outcome ?? row.kind ?? 'unknown'}</Pill>
                   </td>
-                  <td className="py-1.5 pr-3 text-right text-faint">{relTime(row.at)}</td>
+                  <td className="py-1.5 pr-3 text-right text-faint">{row.at ? relTime(row.at) : '—'}</td>
                 </tr>
               ))}
             </tbody>

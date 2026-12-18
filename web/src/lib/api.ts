@@ -50,8 +50,6 @@ export const api = {
   reset: () => post<{ ok: boolean; bank: string }>('/api/reset', {}),
 }
 
-/* ── Live incident stream (SSE over POST) ──────────────────────────────────── */
-
 export interface StreamHandlers {
   onStage?: (stage: { stage: string; label: string }) => void
   onOff?: (result: IncidentResponse['off']) => void
@@ -60,10 +58,6 @@ export interface StreamHandlers {
   onError?: (payload: { message: string }) => void
 }
 
-/**
- * The backend streams Server-Sent Events, but EventSource cannot issue a POST.
- * So we read the response body ourselves and parse the SSE frames by hand.
- */
 export async function streamIncident(
   spec: IncidentSpec,
   handlers: StreamHandlers,
@@ -89,64 +83,66 @@ export async function streamIncident(
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  let completed = false
 
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+  const handleFrame = (frame: string) => {
+    let event = 'message'
+    let data = ''
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim()
+      else if (line.startsWith('data:')) data += line.slice(5).trim()
+    }
+    if (!data) return
 
-    let sep = buffer.indexOf('\n\n')
-    while (sep >= 0) {
-      const frame = buffer.slice(0, sep)
-      buffer = buffer.slice(sep + 2)
-      sep = buffer.indexOf('\n\n')
+    let payload: unknown
+    try {
+      payload = JSON.parse(data)
+    } catch {
+      throw new Error('The incident stream returned invalid data.')
+    }
 
-      let event = 'message'
-      let data = ''
-      for (const line of frame.split('\n')) {
-        if (line.startsWith('event:')) event = line.slice(6).trim()
-        else if (line.startsWith('data:')) data += line.slice(5).trim()
+    switch (event) {
+      case 'stage':
+        handlers.onStage?.(payload as { stage: string; label: string })
+        break
+      case 'off':
+        handlers.onOff?.(payload as IncidentResponse['off'])
+        break
+      case 'on':
+        handlers.onOn?.(payload as IncidentResponse['on'])
+        break
+      case 'done':
+        completed = true
+        handlers.onDone?.(payload as { metrics: Metrics })
+        break
+      case 'error': {
+        const error = payload as { message: string }
+        handlers.onError?.(error)
+        throw new Error(error.message || 'Incident processing failed.')
       }
-      if (!data) continue
-
-      let payload: unknown
-      try {
-        payload = JSON.parse(data)
-      } catch {
-        continue
-      }
-      switch (event) {
-        case 'stage':
-          handlers.onStage?.(payload as { stage: string; label: string })
-          break
-        case 'off':
-          handlers.onOff?.(payload as IncidentResponse['off'])
-          break
-        case 'on':
-          handlers.onOn?.(payload as IncidentResponse['on'])
-          break
-        case 'done':
-          handlers.onDone?.(payload as { metrics: Metrics })
-          break
-        case 'error': {
-          const error = payload as { message: string }
-          handlers.onError?.(error)
-          throw new Error(error.message)
-        }
-        default:
-          break
-      }
+      default:
+        break
     }
   }
-  buffer += decoder.decode().replace(/\r\n/g, '\n')
-  if (buffer.trim()) {
-    const lines = buffer.split('\n')
-    const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim()
-    const data = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('')
-    if (event === 'error' && data) {
-      const payload = JSON.parse(data) as { message: string }
-      handlers.onError?.(payload)
-      throw new Error(payload.message)
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+
+      let sep = buffer.indexOf('\n\n')
+      while (sep >= 0) {
+        handleFrame(buffer.slice(0, sep))
+        buffer = buffer.slice(sep + 2)
+        sep = buffer.indexOf('\n\n')
+      }
     }
+
+    buffer += decoder.decode().replace(/\r\n/g, '\n')
+    if (buffer.trim()) handleFrame(buffer)
+    if (!completed) throw new Error('The incident stream ended before the server confirmed completion. Refresh the session and retry.')
+  } finally {
+    reader.releaseLock()
   }
 }

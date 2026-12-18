@@ -64,7 +64,18 @@ jobs:
       PGDATABASE: relapse_test
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - name: Apply PostgreSQL schema
         run: psql -v ON_ERROR_STOP=1 -f server/migrations/001_core.sql
       - name: Verify tenant isolation and append-only audit policy
         run: psql -v ON_ERROR_STOP=1 -f server/test/postgres-rls.sql
+      - name: Create runtime test database
+        run: createdb relapse_runtime_test
+      - name: Verify PostgreSQL runtime repository
+        run: npm run test:postgres
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/relapse_runtime_test

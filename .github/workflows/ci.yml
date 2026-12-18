@@ -74,7 +74,7 @@ jobs:
           PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -c "CREATE ROLE relapse_migrator LOGIN PASSWORD 'migrator-test';"
           PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -c "CREATE ROLE relapse_runtime LOGIN NOINHERIT PASSWORD 'runtime-test';"
           PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -c "CREATE ROLE relapse_app NOLOGIN NOBYPASSRLS;"
-          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -c "GRANT CREATEROLE TO relapse_migrator;"
+          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -c "ALTER ROLE relapse_migrator CREATEROLE;"
           PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_test -c "GRANT CREATE ON SCHEMA public TO relapse_migrator;"
       - name: Apply PostgreSQL schema and migrations
         run: |

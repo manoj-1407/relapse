@@ -114,8 +114,9 @@ export class Database {
           AND i.signature_id = ${signatureId}
           AND o.outcome IN ('worked', 'failed')
         ORDER BY o.verified_at ASC
-        LIMIT 10000
+        LIMIT 10001
       `;
+      if (rows.length > 10000) throw new Error('PostgreSQL outcome history exceeds the 10,000-record safety limit.');
       return rows.map((row) => ({
         text: `On ${row.service_id} ${row.service_version}, for '${row.signature_id}', the action ${row.action_id} ${row.outcome}.`,
         kind: 'outcome',

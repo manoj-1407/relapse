@@ -28,14 +28,13 @@ The server must authenticate the user and verify active workspace membership bef
 
 ## Required rollout sequence
 
-1. Provision a managed PostgreSQL instance and keep its connection string in the hosting provider's secret environment settings.
-2. Add a PostgreSQL driver and migration runner to the server workspace.
-3. CI validates the migration against a clean PostgreSQL instance; then run it against a staging database before application rollout.
-4. Add integration tests for RLS, composite tenant foreign keys, idempotency conflicts, transaction rollback and outbox claiming.
-5. Implement authentication and workspace membership checks before exposing tenant-scoped routes.
-6. Dual-write or backfill existing incident outcomes before switching policy reads to PostgreSQL.
-7. Enable PostgreSQL-backed sessions, decisions, outcomes and audit events.
-8. Keep Hindsight for semantic recall and reflection; PostgreSQL remains the transactional source of truth.
+1. Provision a managed PostgreSQL instance and create separate migration and restricted runtime roles.
+2. Configure `DATABASE_MIGRATION_URL` and `DATABASE_URL` as separate secrets.
+3. Apply migrations to staging and validate the runtime role before enabling persistence.
+4. CI validates migrations, tenant RLS, outcome persistence and session recovery against ephemeral PostgreSQL.
+5. Implement authentication and workspace membership checks before exposing tenant-scoped routes to customer data.
+6. Backfill existing outcomes before switching a live deployment's policy reads to PostgreSQL.
+7. Keep Hindsight for semantic recall and reflection; PostgreSQL is the exact transactional outcome store.
 
 ## Operational requirements
 

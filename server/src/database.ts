@@ -235,6 +235,7 @@ export class Database {
       const result = await work(tx);
       return result as unknown as T;
     }) as unknown as Promise<T>;
+  }
 
   async loadSession(): Promise<{ results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number } | null> {
     if (!this.ready) return null;

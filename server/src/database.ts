@@ -144,7 +144,7 @@ export class Database {
           ${incident.version}, ${severity},
           ${[incident.serviceId, incident.signatureId, incident.version].join(':')},
           ${incident.symptom},
-          ${JSON.stringify({ simulated: true })}
+          ${JSON.stringify({ simulated: true })}::jsonb
         )
         RETURNING id
       `;
@@ -158,7 +158,7 @@ export class Database {
         VALUES (
           ${DEMO_WORKSPACE_ID}, ${created.id}, 'relapse-demo-v1', ${decision.action},
           ${decision.source}, ${decision.reason}, ${decision.confidence}, ${decision.model ?? null},
-          ${decision.tokens}, ${decision.latencyMs}, ${JSON.stringify({ trace: decision.trace, recalled: decision.recalled })}
+          ${decision.tokens}, ${decision.latencyMs}, ${JSON.stringify({ trace: decision.trace, recalled: decision.recalled })}::jsonb
         )
         RETURNING id
       `;
@@ -171,7 +171,7 @@ export class Database {
         )
         VALUES (
           ${DEMO_WORKSPACE_ID}, ${created.id}, ${storedDecision.id}, ${decision.action},
-          ${outcome}, 'automated', ${JSON.stringify({ simulated: true, source: 'demo-engine' })}
+          ${outcome}, 'automated', ${JSON.stringify({ simulated: true, source: 'demo-engine' })}::jsonb
         )
       `;
 
@@ -179,7 +179,7 @@ export class Database {
         INSERT INTO incident_events (workspace_id, incident_id, event_type, payload)
         VALUES (
           ${DEMO_WORKSPACE_ID}, ${created.id}, 'outcome_recorded',
-          ${JSON.stringify({ simulated: true, action: decision.action, outcome })}
+          ${JSON.stringify({ simulated: true, action: decision.action, outcome })}::jsonb
         )
       `;
 
@@ -189,7 +189,7 @@ export class Database {
         )
         VALUES (
           ${DEMO_WORKSPACE_ID}, 'agent', 'simulation.outcome_recorded',
-          'incident', ${created.id}, ${JSON.stringify({ action: decision.action, outcome })}
+          'incident', ${created.id}, ${JSON.stringify({ action: decision.action, outcome })}::jsonb
         )
       `;
 
@@ -226,9 +226,9 @@ export class Database {
       `;
       if (!row) return null;
       return {
-        results: row.results as IncidentResult[],
-        metrics: row.metrics as Metrics,
-        failedActions: row.failed_actions as string[],
+        results: typeof row.results === 'string' ? JSON.parse(row.results) as IncidentResult[] : row.results as IncidentResult[],
+        metrics: typeof row.metrics === 'string' ? JSON.parse(row.metrics) as Metrics : row.metrics as Metrics,
+        failedActions: typeof row.failed_actions === 'string' ? JSON.parse(row.failed_actions) as string[] : row.failed_actions as string[],
         index: row.next_index as number,
       };
     });
@@ -242,8 +242,8 @@ export class Database {
           workspace_id, session_key, results, metrics, failed_actions, next_index, updated_at
         )
         VALUES (
-          ${DEMO_WORKSPACE_ID}, 'public-demo', ${JSON.stringify(state.results.slice(-500))},
-          ${JSON.stringify(state.metrics)}, ${JSON.stringify(state.failedActions)}, ${state.index}, now()
+          ${DEMO_WORKSPACE_ID}, 'public-demo', ${JSON.stringify(state.results.slice(-500))}::jsonb,
+          ${JSON.stringify(state.metrics)}::jsonb, ${JSON.stringify(state.failedActions)}::jsonb, ${state.index}, now()
         )
         ON CONFLICT (workspace_id, session_key) DO UPDATE SET
           results = EXCLUDED.results,

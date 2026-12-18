@@ -66,3 +66,22 @@ test('scenario, graph, reflection, postmortem, and bank controls work', async ({
   await page.getByRole('button', { name: 'Refresh memory bank' }).click();
   await expect(page.getByText(/Bank .*retained outcomes/)).toBeVisible();
 });
+
+
+test('consecutive incident actions keep the console responsive and refresh memory views', async ({ page }) => {
+  await page.getByRole('button', { name: 'Open the live console' }).first().click();
+
+  const fire = page.getByRole('button', { name: 'Fire', exact: true });
+  await fire.click();
+  await expect(fire).toBeEnabled({ timeout: 60_000 });
+  await fire.click();
+  await expect(fire).toBeEnabled({ timeout: 60_000 });
+  await expect(page.getByRole('row')).toHaveCount(3);
+
+  await page.getByRole('tab', { name: /Memory graph/ }).click();
+  await expect(page.locator('svg[viewBox="0 0 900 540"]')).toBeVisible();
+
+  await page.getByRole('tab', { name: /Journal/ }).click();
+  await page.getByRole('button', { name: 'Refresh memory bank' }).click();
+  await expect(page.getByText(/Bank .*retained outcomes/)).toBeVisible();
+});

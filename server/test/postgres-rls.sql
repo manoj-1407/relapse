@@ -7,80 +7,24 @@ GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO relapse_migrator;
 GRANT USAGE ON SCHEMA public TO relapse_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO relapse_app;
 
+SET ROLE relapse_migrator;
 INSERT INTO app_users (id, email, display_name)
 VALUES
   ('00000000-0000-4000-8000-000000000001', 'one@example.test', 'One'),
-  ('00000000-0000-4000-8000-000000000002', 'two@example.test', 'Two');
+  ('00000000-0000-4000-8000-000000000002', 'two@example.test', 'Two')
+ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO workspaces (id, slug, name)
 VALUES
   ('10000000-0000-4000-8000-000000000001', 'one', 'Workspace One'),
-  ('10000000-0000-4000-8000-000000000002', 'two', 'Workspace Two');
+  ('10000000-0000-4000-8000-000000000002', 'two', 'Workspace Two')
+ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO workspace_memberships (workspace_id, user_id, role)
 VALUES
   ('10000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'owner'),
-  ('10000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'owner');
-
-INSERT INTO incidents (id, workspace_id, service_id, signature_id, service_version, severity, fingerprint)
-VALUES
-  ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'svc-one', 'sig-one', 'v1', 'sev2', 'one'),
-  ('20000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'svc-two', 'sig-two', 'v1', 'sev2', 'two');
-
-INSERT INTO incident_events (id, workspace_id, incident_id, event_type)
-VALUES
-  ('21000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'opened'),
-  ('21000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', 'opened');
-
-INSERT INTO agent_decisions (id, workspace_id, incident_id, agent_version, chosen_action, decision_source, confidence)
-VALUES
-  ('30000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'test', 'restart', 'policy', 0.9),
-  ('30000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', 'test', 'restart', 'policy', 0.9);
-
-INSERT INTO remediation_outcomes (id, workspace_id, incident_id, decision_id, action_id, outcome, verification_method)
-VALUES
-  ('40000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'restart', 'worked', 'automated'),
-  ('40000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000002', 'restart', 'worked', 'automated');
-
-INSERT INTO approvals (id, workspace_id, incident_id, decision_id, risk, reason)
-VALUES
-  ('50000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'low', 'test'),
-  ('50000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000002', 'low', 'test');
-
-INSERT INTO workflows (id, workspace_id, name)
-VALUES
-  ('60000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'workflow-one'),
-  ('60000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'workflow-two');
-
-INSERT INTO workflow_runs (id, workspace_id, workflow_id, incident_id, idempotency_key)
-VALUES
-  ('70000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', '60000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', 'run-one'),
-  ('70000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', '60000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', 'run-two');
-
-INSERT INTO integrations (id, workspace_id, provider)
-VALUES
-  ('80000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'test'),
-  ('80000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'test');
-
-INSERT INTO idempotency_records (id, workspace_id, operation, idempotency_key, request_hash)
-VALUES
-  ('90000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'test', 'one', 'hash-one'),
-  ('90000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'test', 'two', 'hash-two');
-
-INSERT INTO audit_events (id, workspace_id, actor_type, action, resource_type, event)
-VALUES
-  ('a0000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'system', 'created', 'test', '{"workspace":"one"}'),
-  ('a0000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'system', 'created', 'test', '{"workspace":"two"}');
-
-INSERT INTO interactive_sessions (workspace_id, session_key, results, metrics, failed_actions, next_index)
-VALUES
-  ('10000000-0000-4000-8000-000000000001', 'test-one', '[]', '{}', '[]', 0),
-  ('10000000-0000-4000-8000-000000000002', 'test-two', '[]', '{}', '[]', 0);
-
-INSERT INTO outbox_events (id, workspace_id, aggregate_type, aggregate_id, event_type, payload)
-VALUES
-  ('b0000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'incident', '20000000-0000-4000-8000-000000000001', 'created', '{}'),
-  ('b0000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'incident', '20000000-0000-4000-8000-000000000002', 'created', '{}');
+  ('10000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'owner')
+ON CONFLICT (workspace_id, user_id) DO NOTHING;
 
 SET ROLE relapse_app;
 BEGIN;

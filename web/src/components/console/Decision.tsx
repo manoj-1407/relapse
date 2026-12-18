@@ -23,6 +23,7 @@ const sourceTone: Record<string, Tone> = {
   model: 'info',
   policy: 'warn',
   offline: 'muted',
+  fallback: 'warn',
 }
 
 const stepIcon: Record<TraceStep['kind'], React.ReactNode> = {

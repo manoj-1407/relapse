@@ -6,7 +6,7 @@ export type Severity = 'sev1' | 'sev2' | 'sev3'
 export type Category = 'compute' | 'data' | 'network' | 'config' | 'release' | 'storage'
 
 export type Outcome = 'worked' | 'failed'
-export type DecisionSource = 'memory' | 'transfer' | 'model' | 'policy' | 'offline'
+export type DecisionSource = 'memory' | 'transfer' | 'model' | 'policy' | 'offline' | 'fallback'
 export type Verdict = 'ok' | 'bad' | 'paged'
 
 export interface Service {

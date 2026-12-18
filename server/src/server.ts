@@ -1,4 +1,3 @@
-import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { existsSync } from 'node:fs';
@@ -25,15 +24,31 @@ interface IncidentBody {
 
 function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
   if (!body?.serviceId || !body?.signatureId || !body?.version) return null;
-  if (!SERVICES.some((s) => s.id === body.serviceId)) return null;
+  const service = SERVICES.find((s) => s.id === body.serviceId);
+  if (!service || !service.signatures.includes(body.signatureId)) return null;
   if (!SIGNATURES.some((s) => s.id === body.signatureId)) return null;
   if (!VERSIONS.includes(body.version as (typeof VERSIONS)[number])) return null;
   return { serviceId: body.serviceId, signatureId: body.signatureId, version: body.version };
 }
 
 export async function buildServer(ctx: Context): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
-  await app.register(cors, { origin: true });
+  const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
+  const requests = new Map<string, number[]>();
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.method !== 'POST' || !request.url.startsWith('/api/')) return;
+    const now = Date.now();
+    const key = request.ip;
+    const recent = (requests.get(key) ?? []).filter((timestamp) => now - timestamp < 60_000);
+    if (recent.length >= 30) {
+      reply.header('retry-after', '60');
+      return reply.code(429).send({ error: 'rate limit exceeded; retry in one minute' });
+    }
+    recent.push(now);
+    requests.set(key, recent);
+    if (requests.size > 5000) {
+      for (const [ip, timestamps] of requests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) requests.delete(ip);
+    }
+  });
 
   const offline = !config.memoryOnline && !config.llmOnline;
 
@@ -113,10 +128,11 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
   // ── Teach a postmortem note. ────────────────────────────────────────────────
   app.post('/api/postmortem', async (req, reply) => {
-    const body = req.body as { serviceId?: string; text?: string };
-    const text = (body?.text ?? '').trim();
-    if (text.length < 8) return reply.code(422).send({ error: 'note must be at least 8 characters' });
-    const serviceId = body?.serviceId && SERVICES.some((s) => s.id === body.serviceId) ? body.serviceId : SERVICES[0]!.id;
+    const body = req.body as { serviceId?: unknown; text?: unknown };
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
+    if (text.length < 8 || text.length > 4000) return reply.code(422).send({ error: 'note must be between 8 and 4000 characters' });
+    if (typeof body?.serviceId !== 'string' || !SERVICES.some((s) => s.id === body.serviceId)) return reply.code(422).send({ error: 'unknown service' });
+    const serviceId = body.serviceId;
     await ctx.agent.teach(serviceId, text);
     return { ok: true, serviceId };
   });

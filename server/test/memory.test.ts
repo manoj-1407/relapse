@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OfflineMemory } from '../src/memory.js';
+import { matchesTags, OfflineMemory, toRecalled } from '../src/memory.js';
 
 const outcomeText = "On checkout-api v2, for 'db-pool-exhaustion' (pool errors), the action raise_pool_size failed.";
 
@@ -19,6 +19,40 @@ async function seeded(): Promise<OfflineMemory> {
   });
   return mem;
 }
+
+describe('Hindsight recall normalization', () => {
+  it('uses returned tags to classify reworded memories', () => {
+    const recalled = toRecalled({
+      text: 'The payments service observed this remediation succeed after its pool saturation incident.',
+      tags: ['service:payments-gateway', 'sig:db-pool-exhaustion', 'kind:outcome'],
+      metadata: {
+        action: 'kill_long_transactions',
+        version: 'v2',
+        outcome: 'worked',
+        at: '2026-12-18T00:00:00.000Z',
+      },
+    });
+
+    expect(recalled.serviceId).toBe('payments-gateway');
+    expect(recalled.signatureId).toBe('db-pool-exhaustion');
+    expect(recalled.kind).toBe('outcome');
+    expect(recalled.action).toBe('kill_long_transactions');
+    expect(recalled.version).toBe('v2');
+    expect(recalled.outcome).toBe('worked');
+    expect(matchesTags(recalled, ['sig:db-pool-exhaustion', 'kind:outcome'])).toBe(true);
+  });
+
+  it('supports tag objects returned by the memory API', () => {
+    const recalled = toRecalled({
+      text: 'A paraphrased memory.',
+      tags: [{ name: 'service:checkout-api' }, { tag: 'sig:db-pool-exhaustion' }, { value: 'kind:outcome' }],
+      metadata: { version: 'v2', action: 'raise_pool_size', outcome: 'failed' },
+    });
+
+    expect(recalled.serviceId).toBe('checkout-api');
+    expect(matchesTags(recalled, ['service:checkout-api', 'sig:db-pool-exhaustion'])).toBe(true);
+  });
+});
 
 describe('OfflineMemory', () => {
   it('reports itself as offline', () => {

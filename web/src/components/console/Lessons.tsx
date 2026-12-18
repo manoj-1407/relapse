@@ -109,6 +109,7 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
           <span className="text-[11.5px] text-faint">Scoped to this service.</span>
         </div>
         <textarea
+          maxLength={4000}
           className="input min-h-[92px] resize-y"
           placeholder="e.g. Raising the pool size above 40 starves the analytics replicas — kill long transactions first."
           value={text}
@@ -159,7 +160,7 @@ export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
       actions={
         <div className="flex items-center gap-2">
           {snap && <Pill tone={snap.mode === 'hindsight' ? 'ok' : 'warn'}>{snap.mode}</Pill>}
-          <button type="button" className="btn btn-sm btn-ghost" onClick={load} disabled={busy}>
+          <button type="button" aria-label="Refresh memory bank" className="btn btn-sm btn-ghost" onClick={load} disabled={busy}>
             <RefreshCw size={13} className={busy ? 'animate-spin' : ''} />
           </button>
         </div>

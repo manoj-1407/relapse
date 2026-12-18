@@ -75,7 +75,16 @@ export async function streamIncident(
     body: JSON.stringify(spec),
     signal,
   })
-  if (!res.ok || !res.body) throw new Error(`stream failed: ${res.status}`)
+  if (!res.ok || !res.body) {
+    let message = `stream failed: ${res.status}`
+    try {
+      const body = await res.json() as { error?: string }
+      if (body.error) message = body.error
+    } catch {
+      message = `${res.status} ${res.statusText}`
+    }
+    throw new Error(message)
+  }
 
   const reader = res.body.getReader()
   const decoder = new TextDecoder()
@@ -84,7 +93,7 @@ export async function streamIncident(
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
-    buffer += decoder.decode(value, { stream: true })
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
 
     let sep = buffer.indexOf('\n\n')
     while (sep >= 0) {
@@ -119,12 +128,25 @@ export async function streamIncident(
         case 'done':
           handlers.onDone?.(payload as { metrics: Metrics })
           break
-        case 'error':
-          handlers.onError?.(payload as { message: string })
-          break
+        case 'error': {
+          const error = payload as { message: string }
+          handlers.onError?.(error)
+          throw new Error(error.message)
+        }
         default:
           break
       }
+    }
+  }
+  buffer += decoder.decode().replace(/\r\n/g, '\n')
+  if (buffer.trim()) {
+    const lines = buffer.split('\n')
+    const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim()
+    const data = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).join('')
+    if (event === 'error' && data) {
+      const payload = JSON.parse(data) as { message: string }
+      handlers.onError?.(payload)
+      throw new Error(payload.message)
     }
   }
 }

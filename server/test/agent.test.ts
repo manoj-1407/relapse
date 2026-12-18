@@ -77,6 +77,31 @@ describe('Relapse.decide (memory agent)', () => {
     expect(d.action).not.toBe('raise_pool_size');
   });
 
+  it('uses original timestamps when semantic recall returns outcomes out of order', async () => {
+    const { agent, memory } = fresh();
+    await memory.retain('test-bank', "On checkout-api v2, for 'db-pool-exhaustion', the action raise_pool_size worked.", {
+      tags: ['service:checkout-api', 'sig:db-pool-exhaustion', 'kind:outcome'],
+      metadata: { kind: 'outcome', service: 'checkout-api', version: 'v2', action: 'raise_pool_size', outcome: 'worked', at: '2026-01-01T00:00:00.000Z' },
+      timestamp: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    await memory.retain('test-bank', "On checkout-api v2, for 'db-pool-exhaustion', the action raise_pool_size failed.", {
+      tags: ['service:checkout-api', 'sig:db-pool-exhaustion', 'kind:outcome'],
+      metadata: { kind: 'outcome', service: 'checkout-api', version: 'v2', action: 'raise_pool_size', outcome: 'failed', at: '2026-01-02T00:00:00.000Z' },
+      timestamp: new Date('2026-01-02T00:00:00.000Z'),
+    });
+    const decision = await agent.decide(INC, { useMemory: true });
+    expect(decision.banned).toContain('raise_pool_size');
+    expect(decision.proven).not.toContain('raise_pool_size');
+  });
+
+  it('ignores remembered actions outside the signature allowlist', async () => {
+    const { agent, ledger } = fresh();
+    ledger.add({ serviceId: INC.serviceId, signatureId: INC.signatureId, version: INC.version, action: 'delete_database', outcome: 'worked', at: 't1' });
+    const decision = await agent.decide(INC, { useMemory: true });
+    expect(decision.action).not.toBe('delete_database');
+    expect(decision.proven).not.toContain('delete_database');
+  });
+
   it('reuses a proven fix with zero model tokens', async () => {
     const { agent } = fresh();
     await agent.record(INC, 'kill_long_transactions', 'worked');
@@ -89,6 +114,17 @@ describe('Relapse.decide (memory agent)', () => {
     expect(d.confidence).toBeGreaterThan(0.9);
   });
 
+  it('transfers a fix recalled from Hindsight for another service', async () => {
+    const { agent, memory } = fresh();
+    await memory.retain('test-bank', "On payments-gateway v2, for 'db-pool-exhaustion', the action kill_long_transactions worked.", {
+      tags: ['service:payments-gateway', 'sig:db-pool-exhaustion', 'kind:outcome'],
+      metadata: { kind: 'outcome', service: 'payments-gateway', signature: 'db-pool-exhaustion', version: 'v2', action: 'kill_long_transactions', outcome: 'worked' },
+    });
+    const decision = await agent.decide(INC, { useMemory: true });
+    expect(decision.source).toBe('transfer');
+    expect(decision.action).toBe('kill_long_transactions');
+  });
+
   it('transfers a fix another service proved on the same signature+version', async () => {
     const { agent, ledger } = fresh();
     ledger.add({ serviceId: 'payments-gateway', signatureId: INC.signatureId, version: 'v2', action: 'kill_long_transactions', outcome: 'worked', at: 't1' });
@@ -97,6 +133,15 @@ describe('Relapse.decide (memory agent)', () => {
     expect(d.source).toBe('transfer');
     expect(d.action).toBe('kill_long_transactions');
     expect(d.transfer).toContain('kill_long_transactions');
+  });
+
+  it('escalates when every permitted action has failed on the current version', async () => {
+    const { agent, ledger } = fresh();
+    const actions = ['raise_pool_size', 'kill_long_transactions', 'add_pgbouncer', 'rollback_deploy', 'scale_replicas', 'restart_pods'];
+    actions.forEach((action, index) => ledger.add({ serviceId: INC.serviceId, signatureId: INC.signatureId, version: INC.version, action, outcome: 'failed', at: `t${index}` }));
+    const decision = await agent.decide(INC, { useMemory: true });
+    expect(decision.action).toBe('escalate');
+    expect(decision.banned).toHaveLength(actions.length);
   });
 
   it('escalates to a human after MAX_STRIKES failed fixes', async () => {

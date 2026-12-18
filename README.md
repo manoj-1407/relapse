@@ -1,7 +1,7 @@
 # Relapse — the on-call agent that remembers which fixes failed
 
 > **Hindsight hackathon · AI Agents That Learn Using Hindsight**
-> Incident response is the clearest place where *institutional memory* pays for itself. Relapse is an SRE agent with a persistent memory: it remembers which remediation worked, which failed, and on **which service version** — so it never repeats a bad fix, transfers knowledge across services for free, and escalates before burning an outage.
+> Incident response is the clearest place where *institutional memory* pays for itself. Relapse is an SRE agent backed by long-term memory: it records which remediation worked or failed, and on **which service version** — helping it avoid known bad fixes, transfer relevant lessons across services, and escalate before burning an outage.
 
 ---
 
@@ -27,14 +27,14 @@ A stateless agent — and, honestly, a tired human — starts every incident fro
         └───────────────────────────────┬──────────────────────────────┘
                                         ▼
         ┌──────────────────────────────────────────────────────────────┐
-        │  2. RECALL   Hindsight → prior outcomes + postmortem notes    │
+        │  2. RECALL   Hindsight → relevant outcomes + postmortem notes │
         │              scoped by signature + version                    │
         └───────────────────────────────┬──────────────────────────────┘
                                         ▼
         ┌──────────────────────────────────────────────────────────────┐
         │  3. GUARD    build BANNED / PROVEN / STALE sets                │
         │              proven fix ⇒ reuse it, 0 model tokens             │
-        │              anything failed on this version ⇒ forbidden       │
+        │              recalled failures on this version ⇒ forbidden     │
         └───────────────────────────────┬──────────────────────────────┘
                                         ▼
         ┌──────────────────────────────────────────────────────────────┐
@@ -54,23 +54,23 @@ The agent only ever learns **what it could have observed on call** — it never 
 
 ## 3. How Hindsight memory is used (the required explanation)
 
-Hindsight is not a wrapper around the LLM here — it is the **decision core**. All four primitives are load-bearing:
+Hindsight is not a wrapper around the LLM here — it is the **long-term memory layer** used by the decision loop. All four primitives are load-bearing:
 
 | Hindsight primitive | Where Relapse uses it | Why it matters |
 | --- | --- | --- |
 | **`createBank`** | `HindsightMemory.ensureBank()` creates a named bank with a **mission** and a **disposition** (`skepticism: 4, literalism: 5, empathy: 2`) — the personality of a senior SRE who trusts evidence over vibes. | Gives the memory a consistent point of view across the whole fleet. |
-| **`retain`** | `Relapse.record()` retains **every verified outcome** with structured `tags` (`service:*`, `sig:*`, `kind:outcome`) and `metadata` (`{ version, action, outcome, at }`). `Relapse.teach()` retains human postmortem notes as `kind:note`. | Structured tags turn memory from a fuzzy text search into a **filterable, version-aware database**. |
+| **`retain`** | `Relapse.record()` retains **every verified outcome** with structured `tags` (`service:*`, `sig:*`, `kind:outcome`) and `metadata` (`{ version, action, outcome, at }`). `Relapse.teach()` retains human postmortem notes as `kind:note`. | Structured tags narrow recall by service, signature, and memory kind; metadata carries the version and outcome used by the agent's policy checks. |
 | **`recall`** | Before each decision, `Relapse.decide()` recalls by `sig:*` + `service:*` to build the banned / proven / stale sets, and recalls `kind:note` to inject the team's postmortems into the prompt. | This is the moment memory changes behaviour: a fix proven to fail is **excluded from the model's options**, not merely suggested against. |
 | **`reflect`** | `Relapse.lessons()` (the console's *On-call journal*) asks Hindsight to summarise *"which fixes keep failing, and on which versions."* | Turns a pile of raw outcomes into an actual **lesson** a human can read. |
 
 **A hit vs. a miss changes the outcome, measurably.** Two mechanisms make memory visible:
 
 1. **Zero-token reuse** — if a fix is already proven on this exact version, the agent takes it and makes **no model call at all** (`Decision.source = 'memory'`, `tokens = 0`, confidence `0.98`).
-2. **Cross-service transfer** — the same signature + version solved by *another* service is recalled and reused (`Decision.source = 'transfer'`) — the whole fleet gets smarter from any one team's bad night.
+2. **Cross-service transfer** — a relevant outcome for the same signature + version from *another* service can be recalled and reused (`Decision.source = 'transfer'`), allowing the fleet to benefit from another team's incident.
 
 ### Belt and braces: a deterministic ledger
 
-Semantic recall can be fuzzy, and a miss here means a human gets paged. So alongside Hindsight, every outcome is mirrored into an exact, append-only **`Ledger`**. Hindsight does the reasoning and generalisation; the ledger guarantees a known-bad fix can never slip through because a recall ranked it low. The agent reads **both**: memory for judgement, the ledger for certainty.
+Semantic recall can be fuzzy, and a miss here means a human gets paged. So alongside Hindsight, every outcome is mirrored into an exact, append-only **in-process `Ledger`**. During the current server process, that ledger provides deterministic bans even if semantic recall ranks an outcome poorly. It is not durable across restarts. Hindsight is the long-term store; after a restart, the agent depends on Hindsight recall, which is semantic retrieval rather than a formal exact-query guarantee. A strict no-repeat guarantee across restarts requires a durable transactional ledger (for example, PostgreSQL), which this demo does not currently implement.
 
 > Turn Hindsight off and the agent measurably degenerates to the stateless baseline. That is the proof the memory is central, not cosmetic — see §6.
 
@@ -110,12 +110,13 @@ npm install
 npm run dev          # http://localhost:5173  (web)  +  http://localhost:8787 (api)
 ```
 
-### Option B — the real thing (Hindsight Cloud + Groq)
+### Option B — the real thing (Hindsight Cloud + an OpenAI-compatible LLM)
 
 ```bash
 cp .env.example .env
 #   HINDSIGHT_API_KEY=...      # https://ui.hindsight.vectorize.io  (promo MEMHACK1218 = $50 credits)
-#   LLM_API_KEY=...            # Groq free tier: https://groq.com
+#   LLM_API_KEY=...            # Groq / OpenAI-compatible provider
+#   GEMINI_API_KEY=...         # alternatively, Gemini-only config is detected automatically
 npm run dev
 ```
 
@@ -131,9 +132,12 @@ npm start            # Fastify serves the API AND the built SPA on :8787
 ### Tests
 
 ```bash
-npm test             # 43 backend unit + API-contract tests (forced offline, deterministic)
+npm test             # backend unit + API-contract tests (forced offline, deterministic)
+npm run test:e2e     # Playwright browser tests against the production build
+npx playwright install chromium
 npm run smoke        # boots the real server and asserts the learning curve end-to-end
 npm run typecheck    # server + web, strict
+npm audit --audit-level=low
 ```
 
 ### Deploy on a free tier
@@ -150,9 +154,9 @@ To run with real Hindsight + an LLM in the cloud, add `HINDSIGHT_API_KEY` and `L
 ## 6. What memory unlocks (features)
 
 - **Version-aware forgetting** — a fix that worked on v1 is *stale* on v2 by default; stale fixes are de-prioritised, not trusted.
-- **Ban-by-evidence** — any fix that failed on this exact version is removed from the model's options. This is what drives repeat mistakes to **zero**.
+- **Ban-by-evidence** — a failed fix found in the exact in-process ledger or recalled from Hindsight is removed from the model's options for that version. The in-process ledger is not durable across restarts.
 - **Zero-token reuse** — proven fixes are applied without an LLM call.
-- **Cross-service knowledge transfer** — a fix proven on a signature+version anywhere in the fleet is reused everywhere.
+- **Cross-service knowledge transfer** — a fix proven on a signature+version elsewhere in the fleet can be reused when relevant history is recalled.
 - **Human postmortems as first-class memory** — `teach` writes a note; the agent recalls it into the next decision.
 - **Deterministic escalation** — after `MAX_STRIKES` (3) failed fixes, page a human.
 - **Guard rail** — if memory is unreachable, the agent **refuses to act blind** and escalates, rather than guessing.
@@ -206,7 +210,7 @@ relapse/
 | --- | :---: | --- |
 | **Innovation** | 30% | Longitudinal memory that changes behaviour over time, plus cross-service transfer — most “agents” are stateless with extra steps. |
 | **Use of Hindsight memory** | 25% | All four primitives are load-bearing (§3); remove Hindsight and the agent degenerates to the baseline (§6). |
-| **Technical implementation** | 20% | Typed TS monorepo, Fastify, SSE streaming, dual-agent harness, deterministic offline fallback, 43 unit/contract tests + a smoke test. |
+| **Technical implementation** | 20% | Typed TS monorepo, Fastify, SSE streaming, dual-agent harness, deterministic offline fallback, 50 unit/contract tests + 3 Playwright browser tests + a smoke test. |
 | **User experience** | 15% | Story-driven site + dark/light glass console with live traces, force-graph, streaming skeletons (§7). |
 | **Real-world impact** | 10% | Fewer repeat mistakes and shorter MTTR — directly measurable in the simulation, instantly recognisable to anyone who has carried a pager. |
 
@@ -214,7 +218,7 @@ relapse/
 
 ## 10. Tech stack
 
-**Backend** Fastify 5 · TypeScript · `@vectorize-io/hindsight-client` · `openai` SDK (Groq default: `openai/gpt-oss-120b`, fallback `qwen/qwen3-32b`) · vitest 3
+**Backend** Fastify 5 · TypeScript · `@vectorize-io/hindsight-client` · `openai` SDK (Groq default: `openai/gpt-oss-120b` / Gemini 3.5 Flash-Lite with Gemini 3.8 Flash fallback when GEMINI_API_KEY is used alone) · vitest 5
 **Frontend** React 19 · Vite · Tailwind v4 · d3-force · lucide-react
 **Memory** Hindsight (Vectorize) — `createBank / retain / recall / reflect`
 

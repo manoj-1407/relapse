@@ -50,7 +50,7 @@ function fromLedger(rows: LedgerRow[]): HistRow[] {
 function fromRecalled(rows: RecalledMemory[]): HistRow[] {
   return rows
     .filter((r) => r.action && r.version && r.outcome)
-    .map((r) => ({ action: r.action as string, version: r.version as string, outcome: r.outcome as Outcome, at: '' }));
+    .map((r) => ({ action: r.action as string, version: r.version as string, outcome: r.outcome as Outcome, at: r.at ?? '' }));
 }
 
 export interface RelapseDeps {
@@ -118,8 +118,8 @@ export class Relapse {
         ...base,
         action: choice.action,
         reason: choice.reason,
-        source: config.llmOnline ? 'model' : 'offline',
-        confidence: config.llmOnline ? CONFIDENCE.model : CONFIDENCE.offline,
+        source: choice.source,
+        confidence: choice.source === 'model' ? CONFIDENCE.model : CONFIDENCE.offline,
         tokens: choice.tokens,
         latencyMs: Date.now() - t0,
         model: choice.model,
@@ -134,7 +134,7 @@ export class Relapse {
     let recalled: RecalledMemory[] = [];
     let notes: string[] = [];
     try {
-      const outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, sigTag, 'kind:outcome'] });
+      const outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] });
       notes = (await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] })).slice(0, 4).map((n) => n.text);
       recalled = outcomeHits;
       trace.push({
@@ -158,12 +158,14 @@ export class Relapse {
 
     // Merge the semantic recall with the exact ledger for a bulletproof ban list.
     const ledgerRows = this.ledger.history(inc.serviceId, inc.signatureId);
-    const merged = [...fromRecalled(recalled), ...fromLedger(ledgerRows)];
+    const localRecall = recalled.filter((row) => row.serviceId === inc.serviceId);
+    const crossRecall = recalled.filter((row) => row.serviceId && row.serviceId !== inc.serviceId);
+    const merged = [...fromRecalled(localRecall), ...fromLedger(ledgerRows)].filter((row) => allowedIds.includes(row.action));
     const { banned, proven, stale } = judge(merged, inc.version);
 
     // Cross-service knowledge: the same signature+version solved (or broken) elsewhere.
-    const transferRows = this.ledger.crossService(inc.signatureId, inc.version, inc.serviceId);
-    const crossJudged = judge(fromLedger(transferRows), inc.version);
+    const transferRows = this.ledger.crossService(inc.signatureId, inc.version, inc.serviceId).filter((row) => allowedIds.includes(row.action));
+    const crossJudged = judge([...fromRecalled(crossRecall), ...fromLedger(transferRows)].filter((row) => allowedIds.includes(row.action)), inc.version);
     const transfer = new Set(
       [...crossJudged.proven].filter((a) => !banned.has(a) && !proven.has(a)),
     );
@@ -209,8 +211,8 @@ export class Relapse {
       recalled,
       action: choice.action,
       reason: choice.reason,
-      source: config.llmOnline ? 'model' : 'offline',
-      confidence: config.llmOnline ? CONFIDENCE.model : CONFIDENCE.offline,
+      source: choice.source,
+      confidence: choice.source === 'model' ? CONFIDENCE.model : CONFIDENCE.offline,
       tokens: choice.tokens,
       latencyMs: Date.now() - t0,
       model: choice.model,

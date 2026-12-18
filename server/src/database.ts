@@ -77,6 +77,30 @@ export class Database {
 
       const [schema] = await this.client`SELECT to_regclass('public.schema_migrations') AS name`;
       if (!schema?.name) throw new Error('PostgreSQL schema is not initialized. Run the migration command with a migration-role connection.');
+      const [runtimeRole] = await this.client`
+        SELECT r.rolsuper, r.rolbypassrls,
+          EXISTS (
+            SELECT 1
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+              AND c.relrowsecurity
+              AND c.relowner = r.oid
+          ) AS owns_rls_tables
+        FROM pg_roles r
+        WHERE r.rolname = current_user
+      `;
+      if (!runtimeRole || runtimeRole.rolsuper || runtimeRole.rolbypassrls || runtimeRole.owns_rls_tables) {
+        throw new Error('DATABASE_URL must use a non-owner, non-superuser role without BYPASSRLS.');
+      }
+      const [appRole] = await this.client`
+        SELECT rolcanlogin, rolsuper, rolbypassrls
+        FROM pg_roles
+        WHERE rolname = 'relapse_app'
+      `;
+      if (!appRole || appRole.rolcanlogin || appRole.rolsuper || appRole.rolbypassrls) {
+        throw new Error('The relapse_app role must exist, be NOLOGIN, and have NOBYPASSRLS.');
+      }
       const [tenant] = await this.withTenant((tx) => tx`
         SELECT w.id
         FROM workspaces w

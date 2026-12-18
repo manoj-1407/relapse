@@ -263,9 +263,12 @@ export class Relapse {
   }
 
   /** Persist a verified outcome to Hindsight and the exact ledger. */
-  async record(inc: Incident, decision: Decision, outcome: Outcome): Promise<void> {
-    const action = decision.action;
-    if (this.database?.ready) await this.database.persistOutcome(inc, decision, outcome);
+  async record(inc: Incident, decision: Decision | string, outcome: Outcome): Promise<void> {
+    const action = typeof decision === 'string' ? decision : decision.action;
+    if (this.database?.ready) {
+      if (typeof decision === 'string') throw new Error('A complete decision is required for PostgreSQL persistence');
+      await this.database.persistOutcome(inc, decision, outcome);
+    }
     const now = new Date();
     const at = now.toISOString();
     const text = `On ${inc.serviceId} ${inc.version}, for '${inc.signatureId}' (${inc.symptom}), the action ${action} ${outcome}.`;

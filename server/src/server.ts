@@ -57,9 +57,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   const offline = !config.memoryOnline && !config.llmOnline;
 
   app.get('/api/ready', async (_req, reply) => {
-    if (config.database.url && !ctx.database?.ready) {
-      return reply.code(503).send({ ready: false, database: false });
-    }
+    if (config.database.url && !ctx.database?.ready) return reply.code(503).send({ ready: false, database: false });
     return { ready: true, database: ctx.database?.ready ?? false };
   });
 

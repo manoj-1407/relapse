@@ -32,7 +32,7 @@ function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
 }
 
 export async function buildServer(ctx: Context): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false, bodyLimit: 64 * 1024 });
+  const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
   const requests = new Map<string, number[]>();
   app.addHook('onRequest', async (request, reply) => {
     if (request.method !== 'POST' || !request.url.startsWith('/api/')) return;
@@ -128,10 +128,10 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
   // ── Teach a postmortem note. ────────────────────────────────────────────────
   app.post('/api/postmortem', async (req, reply) => {
-    const body = req.body as { serviceId?: string; text?: string };
-    const text = (body?.text ?? '').trim();
+    const body = req.body as { serviceId?: unknown; text?: unknown };
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
     if (text.length < 8 || text.length > 4000) return reply.code(422).send({ error: 'note must be between 8 and 4000 characters' });
-    if (!body?.serviceId || !SERVICES.some((s) => s.id === body.serviceId)) return reply.code(422).send({ error: 'unknown service' });
+    if (typeof body?.serviceId !== 'string' || !SERVICES.some((s) => s.id === body.serviceId)) return reply.code(422).send({ error: 'unknown service' });
     const serviceId = body.serviceId;
     await ctx.agent.teach(serviceId, text);
     return { ok: true, serviceId };

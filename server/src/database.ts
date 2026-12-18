@@ -89,6 +89,8 @@ export class Database {
 
       const [schema] = await this.client`SELECT to_regclass('public.schema_migrations') AS name`;
       if (!schema?.name) throw new Error('PostgreSQL schema is not initialized. Run the migration command with a migration-role connection.');
+      const [migrationRole] = await this.client`SELECT current_user AS name`;
+      if (migrationRole?.name === 'relapse_migrator') throw new Error('DATABASE_URL must use the restricted runtime role, not relapse_migrator.');
       const [tenant] = await this.withTenant((tx) => tx`
         SELECT w.id
         FROM workspaces w

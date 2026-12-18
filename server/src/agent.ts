@@ -147,8 +147,10 @@ export class Relapse {
         console.error('[hindsight] semantic recall unavailable; continuing with PostgreSQL exact history');
       }
       let durableOutcomes: RecalledMemory[] = [];
+      let durableCrossOutcomes: RecalledMemory[] = [];
       if (this.database?.ready) {
         durableOutcomes = await this.database.listOutcomes(inc.serviceId, inc.signatureId);
+        durableCrossOutcomes = await this.database.listCrossServiceOutcomes(inc.signatureId, inc.serviceId);
       } else {
         const pageSize = 1000;
         const maxRows = 10_000;
@@ -171,14 +173,14 @@ export class Relapse {
         }
       }
       const unique = new Map<string, RecalledMemory>();
-      for (const row of [...outcomeHits, ...durableOutcomes]) {
+      for (const row of [...outcomeHits, ...durableOutcomes, ...durableCrossOutcomes]) {
         const key = [row.serviceId, row.signatureId, row.version, row.action, row.outcome, row.at, row.text].join('|');
         unique.set(key, row);
       }
       recalled = [...unique.values()];
       trace.push({
         step: 'recall',
-        detail: `Loaded ${durableOutcomes.length} durable outcomes and recalled ${outcomeHits.length} semantic matches plus ${notes.length} postmortem notes for ${inc.signatureId}.`,
+        detail: `Loaded ${durableOutcomes.length} exact and ${durableCrossOutcomes.length} cross-service durable outcomes, plus ${outcomeHits.length} semantic matches and ${notes.length} postmortem notes for ${inc.signatureId}.`,
         kind: 'recall',
       });
     } catch (err) {

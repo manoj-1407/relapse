@@ -25,6 +25,14 @@ describe('HTTP API', () => {
     expect(res.json().ok).toBe(true);
   });
 
+
+  it('GET /api/version exposes deployment metadata', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/version' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().service).toBe('relapse');
+    expect(typeof res.json().commit).toBe('string');
+  });
+
   it('GET /api/config reports forced-offline mode', async () => {
     const body = (await app.inject({ method: 'GET', url: '/api/config' })).json();
     expect(body.memoryMode).toBe('offline');
@@ -101,6 +109,20 @@ describe('HTTP API', () => {
     expect(typeof body.text).toBe('string');
     expect(body.text.length).toBeGreaterThan(0);
     expect(body.memoryMode).toBe('offline');
+  });
+
+
+  it('GET /api/lessons returns a bounded provider error instead of hanging', async () => {
+    const original = ctx.agent.lessons.bind(ctx.agent);
+    ctx.agent.lessons = async () => {
+      throw new Error('provider unavailable');
+    };
+
+    const res = await app.inject({ method: 'GET', url: '/api/lessons' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error).toBe('provider unavailable');
+
+    ctx.agent.lessons = original;
   });
 
   it('GET /api/memory exposes the exact ledger', async () => {

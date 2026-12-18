@@ -24,23 +24,29 @@ function createClient(connectionString: string, max: number): Client {
 }
 
 async function applyMigrations(client: Client): Promise<void> {
-  await client`CREATE TABLE IF NOT EXISTS schema_migrations (
-    version integer PRIMARY KEY,
-    name text NOT NULL,
-    applied_at timestamptz NOT NULL DEFAULT now()
-  )`;
+  await client.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(741923810)`;
+    await tx`CREATE TABLE IF NOT EXISTS schema_migrations (
+      version integer PRIMARY KEY,
+      name text NOT NULL,
+      applied_at timestamptz NOT NULL DEFAULT now()
+    )`;
+  });
 
   const files = (await readdir(migrationDirectory))
     .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
-    .sort();
+    .sort((a, b) => Number(a.match(/^\d+/)?.[0]) - Number(b.match(/^\d+/)?.[0]));
 
   for (const name of files) {
     const version = Number(name.match(/^\d+/)?.[0]);
     const source = await readFile(resolve(migrationDirectory, name), 'utf8');
     await client.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(741923810)`;
-      const applied = await tx`SELECT version FROM schema_migrations WHERE version = ${version}`;
-      if (applied.length) return;
+      const applied = await tx`SELECT name FROM schema_migrations WHERE version = ${version}`;
+      if (applied.length) {
+        if (applied[0]?.name !== name) throw new Error(`Migration version ${version} was already applied as a different file.`);
+        return;
+      }
       await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
       await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
       await tx.unsafe(source);

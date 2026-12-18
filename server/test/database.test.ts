@@ -73,11 +73,11 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', (
     expect(crossService.some((row) => row.serviceId === 'payments-gateway' && row.action === 'raise_pool_size' && row.outcome === 'worked')).toBe(true);
 
     const memory: MemoryBackend = {
-      kind: 'offline',
-      online: false,
+      kind: 'hindsight',
+      online: true,
       ensureBank: async () => {},
       retain: async () => {},
-      recall: async () => [],
+      recall: async () => { throw new Error('Simulated Hindsight outage'); },
       reflect: async () => ({ text: '', basedOn: [] }),
       list: async () => [],
     };

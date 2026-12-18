@@ -50,7 +50,7 @@ function fromLedger(rows: LedgerRow[]): HistRow[] {
 function fromRecalled(rows: RecalledMemory[]): HistRow[] {
   return rows
     .filter((r) => r.action && r.version && r.outcome)
-    .map((r) => ({ action: r.action as string, version: r.version as string, outcome: r.outcome as Outcome, at: '' }));
+    .map((r) => ({ action: r.action as string, version: r.version as string, outcome: r.outcome as Outcome, at: r.at ?? '' }));
 }
 
 export interface RelapseDeps {

@@ -48,7 +48,7 @@ export function toRecalled(row: unknown): RecalledMemory {
   const tagValue = (prefix: string) => tags.find((tag) => tag.startsWith(prefix))?.slice(prefix.length);
   const kind = (meta.kind as RecalledMemory['kind']) ??
     (tagValue('kind:') as RecalledMemory['kind'] | undefined) ??
-    (r.type === 'experience' ? 'outcome' : 'outcome');
+    (r.type === 'observation' ? 'observation' : 'outcome');
   const match = OUTCOME_RE.exec(text);
   const incident = INCIDENT_RE.exec(text);
   return {

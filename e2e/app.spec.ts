@@ -64,5 +64,5 @@ test('scenario, graph, reflection, postmortem, and bank controls work', async ({
   await page.getByRole('button', { name: 'Retain note' }).click();
   await expect(page.getByText('Retained. The agent will recall this next time.')).toBeVisible();
   await page.getByRole('button', { name: 'Refresh memory bank' }).click();
-  await expect(page.getByText(/retained outcomes/)).toBeVisible();
+  await expect(page.getByText(/Bank .*retained outcomes/)).toBeVisible();
 });

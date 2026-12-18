@@ -24,4 +24,7 @@ async function main(): Promise<void> {
   });
 }
 
-void main();
+void main().catch((error: unknown) => {
+  console.error('startup failed:', error);
+  process.exitCode = 1;
+});

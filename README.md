@@ -70,7 +70,7 @@ Hindsight is not a wrapper around the LLM here — it is the **long-term memory 
 
 ### Belt and braces: a deterministic ledger
 
-Semantic recall can be fuzzy, and a miss here means a human gets paged. So alongside Hindsight, every outcome is mirrored into an exact, append-only **in-process `Ledger`**. During the current server process, that ledger provides deterministic bans even if semantic recall ranks an outcome poorly. It is not durable across restarts. Hindsight is the long-term store; the bank ID remains stable across restarts. The local exact ledger is still process-local, so strict durable no-repeat enforcement across restarts requires a transactional database such as PostgreSQL. A strict no-repeat guarantee across restarts requires a durable transactional ledger (for example, PostgreSQL), which this demo does not currently implement.
+Semantic recall can be fuzzy, and a miss here means a human gets paged. So alongside Hindsight, every outcome is mirrored into an exact, append-only **in-process `Ledger`**. During the current server process, that ledger provides deterministic bans even if semantic recall ranks an outcome poorly. It is not durable across restarts. Hindsight is the long-term store and its bank ID remains stable across restarts. The exact local ledger is still process-local, so strict no-repeat enforcement across restarts requires a durable transactional ledger such as PostgreSQL; this demo does not currently implement one.
 
 > Turn Hindsight off and the agent measurably degenerates to the stateless baseline. That is the proof the memory is central, not cosmetic — see §6.
 
@@ -144,7 +144,7 @@ npm audit --audit-level=low
 
 The whole product is a single Fastify server that serves the API **and** the built SPA, and it runs with **no API keys** (offline demo mode) — so it deploys to any free Node host as one service.
 
-- **Render (recommended, free):** push to GitHub → Render dashboard → **New → Blueprint** → pick the repo. [render.yaml](./render.yaml) sets the build/start commands and turns on offline mode. You get a public URL in a couple of minutes.
+- **Render (recommended, free):** push to GitHub → Render dashboard → **New → Blueprint** → pick the repo. [render.yaml](./render.yaml) sets the build/start commands; live providers are enabled when their API keys are configured. You get a public URL in a couple of minutes.
 - **Any Docker host (Koyeb, Fly.io, Railway, …):** the [Dockerfile](./Dockerfile) builds the SPA and serves it on `$PORT`.
 
 To run with real Hindsight + an LLM in the cloud, add `HINDSIGHT_API_KEY` and `GEMINI_API_KEY` as environment variables. Set `HINDSIGHT_BANK_ID` to a stable bank ID if you need to select a specific existing bank; the default is `relapse-mxsj2vbs`. Set `RELAPSE_OFFLINE=1` only to force offline mode.

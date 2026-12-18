@@ -155,7 +155,7 @@ export class Database {
     if (!this.ready) throw new Error('PostgreSQL is not ready');
     const severity = SIGNATURE_BY_ID.get(incident.signatureId)?.severity ?? 'sev3';
     await this.withTenant(async (tx) => {
-      const [created] = await tx`
+      const createdRows = await tx`
         INSERT INTO incidents (
           workspace_id, source, service_id, signature_id, service_version,
           severity, fingerprint, summary, raw_payload
@@ -169,8 +169,10 @@ export class Database {
         )
         RETURNING id
       `;
+      const created = createdRows[0];
+      if (!created) throw new Error('Incident insert returned no row.');
 
-      const [storedDecision] = await tx`
+      const decisionRows = await tx`
         INSERT INTO agent_decisions (
           workspace_id, incident_id, agent_version, chosen_action, decision_source,
           rationale, confidence, model, input_tokens, latency_ms, evidence
@@ -182,6 +184,8 @@ export class Database {
         )
         RETURNING id
       `;
+      const storedDecision = decisionRows[0];
+      if (!storedDecision) throw new Error('Decision insert returned no row.');
 
       await tx`
         INSERT INTO remediation_outcomes (
@@ -228,7 +232,7 @@ export class Database {
     return this.client.begin(async (tx) => {
       await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
       await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
-      return work(tx);
+      return await work(tx) as unknown as T;
     });
   }
 

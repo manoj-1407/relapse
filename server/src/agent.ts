@@ -136,10 +136,18 @@ export class Relapse {
     try {
       const outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] });
       notes = (await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] })).slice(0, 4).map((n) => n.text);
-      recalled = outcomeHits;
+      const durableOutcomes = (await this.memory.list(this.bank, 200)).filter(
+        (row) => row.kind === 'outcome' && row.signatureId === inc.signatureId,
+      );
+      const unique = new Map<string, RecalledMemory>();
+      for (const row of [...outcomeHits, ...durableOutcomes]) {
+        const key = [row.serviceId, row.signatureId, row.version, row.action, row.outcome, row.at, row.text].join('|');
+        unique.set(key, row);
+      }
+      recalled = [...unique.values()];
       trace.push({
         step: 'recall',
-        detail: `Recalled ${outcomeHits.length} prior outcome${outcomeHits.length === 1 ? '' : 's'} and ${notes.length} postmortem note${notes.length === 1 ? '' : 's'} for ${inc.signatureId}.`,
+        detail: `Loaded ${durableOutcomes.length} durable outcomes and recalled ${outcomeHits.length} semantic matches plus ${notes.length} postmortem notes for ${inc.signatureId}.`,
         kind: 'recall',
       });
     } catch (err) {
@@ -228,13 +236,13 @@ export class Relapse {
     const now = new Date();
     const at = now.toISOString();
     const text = `On ${inc.serviceId} ${inc.version}, for '${inc.signatureId}' (${inc.symptom}), the action ${action} ${outcome}.`;
-    this.ledger.add({ serviceId: inc.serviceId, signatureId: inc.signatureId, version: inc.version, action, outcome, at });
     await this.memory.retain(this.bank, text, {
       context: 'verified incident outcome',
       tags: [`service:${inc.serviceId}`, `sig:${inc.signatureId}`, 'kind:outcome'],
       metadata: { kind: 'outcome', service: inc.serviceId, signature: inc.signatureId, version: inc.version, action, outcome, at },
       timestamp: now,
     });
+    this.ledger.add({ serviceId: inc.serviceId, signatureId: inc.signatureId, version: inc.version, action, outcome, at });
   }
 
   /** Teach the agent a human postmortem note. */

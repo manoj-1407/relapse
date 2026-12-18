@@ -42,10 +42,18 @@ test('simulator runs incidents, restores the session, and resets cleanly', async
 test('scenario, graph, reflection, postmortem, and bank controls work', async ({ page }) => {
   await page.getByRole('button', { name: 'Open the live console' }).first().click();
 
+  let scenarioCalls = 0;
+  await page.route('**/api/scenario', async (route) => {
+    scenarioCalls += 1;
+    await route.continue();
+  });
   await page.getByRole('tab', { name: /Scenarios/ }).click();
-  await expect(page.getByRole('heading', { name: 'The v2 migration' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Scenario ready' })).toBeVisible();
+  expect(scenarioCalls).toBe(0);
   await page.getByRole('button', { name: /A week of on-call/ }).click();
-  await expect(page.getByRole('heading', { name: 'A week of on-call' })).toBeVisible();
+  await page.getByRole('button', { name: 'Run selected scenario' }).click();
+  await expect(page.getByRole('heading', { name: 'A week of on-call' })).toBeVisible({ timeout: 60_000 });
+  expect(scenarioCalls).toBe(1);
 
   await page.request.post('/api/incident', {
     data: { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' },

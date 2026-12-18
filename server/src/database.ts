@@ -167,6 +167,35 @@ export class Database {
     });
   }
 
+  async listCrossServiceOutcomes(signatureId: string, excludeServiceId: string): Promise<RecalledMemory[]> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    return this.withTenant(async (tx) => {
+      const rows = await tx`
+        SELECT i.service_id, i.signature_id, i.service_version, o.action_id, o.outcome, o.verified_at
+        FROM remediation_outcomes o
+        JOIN incidents i
+          ON i.workspace_id = o.workspace_id
+         AND i.id = o.incident_id
+        WHERE i.signature_id = ${signatureId}
+          AND i.service_id <> ${excludeServiceId}
+          AND o.outcome IN ('worked', 'failed')
+        ORDER BY o.verified_at ASC, o.created_at ASC, o.id ASC
+        LIMIT 10001
+      `;
+      if (rows.length > 10000) throw new Error('PostgreSQL cross-service outcome history exceeds the 10,000-record safety limit.');
+      return rows.map((row) => ({
+        text: `On ${row.service_id} ${row.service_version}, for '${row.signature_id}', the action ${row.action_id} ${row.outcome}.`,
+        kind: 'outcome',
+        serviceId: row.service_id,
+        signatureId: row.signature_id,
+        version: row.service_version,
+        action: row.action_id,
+        outcome: row.outcome as Outcome,
+        at: new Date(row.verified_at).toISOString(),
+      }));
+    });
+  }
+
   async persistOutcome(incident: Incident, decision: Decision, outcome: Outcome): Promise<void> {
     if (!this.ready) throw new Error('PostgreSQL is not ready');
     const severity = SIGNATURE_BY_ID.get(incident.signatureId)?.severity ?? 'sev3';

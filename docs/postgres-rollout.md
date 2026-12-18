@@ -51,3 +51,18 @@ The server must authenticate the user and verify active workspace membership bef
 ## Current status
 
 This migration remains a schema foundation only. CI validates SQL execution and RLS behavior against an ephemeral PostgreSQL instance. The current Relapse runtime still uses Hindsight for retained outcomes and process-local state for interactive sessions. A successful CI run does not prove connectivity to the Neon database or make the application use PostgreSQL.
+
+
+## Runtime persistence implementation
+
+The server can use PostgreSQL as the exact outcome store while Hindsight remains the semantic memory layer. Runtime database access is enabled when `DATABASE_URL` is present and `RELAPSE_OFFLINE` is not enabled.
+
+The application uses a bounded connection pool and wraps tenant-owned reads and writes in transactions that set `app.workspace_id` and `app.user_id` with transaction-local settings. Verified demo outcomes are written transactionally to incidents, decisions, outcomes, incident events, audit events and the outbox. Exact outcome history is read from PostgreSQL before the agent chooses an action; Hindsight remains responsible for semantic recall and postmortem notes.
+
+Apply migrations with a dedicated migration-role connection:
+
+```sh
+DATABASE_MIGRATION_URL=postgres://... npm run migrate
+```
+
+For controlled startup migrations, set `DATABASE_MIGRATION_URL` and `RELAPSE_DB_MIGRATE=1`. The runtime connection remains `DATABASE_URL`. Do not use the migration owner as the long-lived application role. The current demo workspace is a single shared demonstration tenant; this does not implement end-user authentication or multi-tenant SaaS access control.

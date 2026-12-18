@@ -36,6 +36,12 @@ export const config = {
     fallbackModel: process.env.LLM_FALLBACK_MODEL || (geminiOnly ? 'gemini-3.8-flash' : 'qwen/qwen3-32b'),
   },
 
+  database: {
+    url: process.env.DATABASE_URL ?? '',
+    ssl: process.env.DATABASE_SSL !== '0',
+    migrateOnBoot: process.env.DATABASE_MIGRATE_ON_BOOT === '1',
+  },
+
   forcedOffline,
 
   /** Hindsight is used only when a key is present and offline mode is off. */

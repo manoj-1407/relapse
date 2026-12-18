@@ -136,9 +136,18 @@ export class Relapse {
     try {
       const outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] });
       notes = (await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] })).slice(0, 4).map((n) => n.text);
-      const durableOutcomes = (await this.memory.list(this.bank, 200)).filter(
-        (row) => row.kind === 'outcome' && row.signatureId === inc.signatureId,
-      );
+      const durableOutcomes: RecalledMemory[] = [];
+      const pageSize = 1000;
+      const maxRows = 10_000;
+      for (let offset = 0; offset < maxRows; offset += pageSize) {
+        const page = await this.memory.list(this.bank, pageSize, {
+          tags: [sigTag, 'kind:outcome'],
+          offset,
+        });
+        durableOutcomes.push(...page.filter((row) => row.kind === 'outcome' && row.signatureId === inc.signatureId));
+        if (page.length < pageSize) break;
+        if (offset + pageSize >= maxRows) throw new Error('Outcome history exceeds the 10,000-record safety limit. Refusing to decide from incomplete history.');
+      }
       const unique = new Map<string, RecalledMemory>();
       for (const row of [...outcomeHits, ...durableOutcomes]) {
         const key = [row.serviceId, row.signatureId, row.version, row.action, row.outcome, row.at, row.text].join('|');

@@ -49,7 +49,9 @@ async function applyMigrations(client: Client): Promise<void> {
     await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
     await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
     const [user] = await tx`SELECT id FROM app_users WHERE id = ${DEMO_USER_ID}`;
-    if (!user) throw new Error('Demo user bootstrap is missing. Apply migration 002_demo_workspace.sql with the migration role.');
+    const [workspace] = await tx`SELECT id FROM workspaces WHERE id = ${DEMO_WORKSPACE_ID}`;
+    const [membership] = await tx`SELECT workspace_id FROM workspace_memberships WHERE workspace_id = ${DEMO_WORKSPACE_ID} AND user_id = ${DEMO_USER_ID} AND status = 'active'`;
+    if (!user || !workspace || !membership) throw new Error('Demo tenant bootstrap is incomplete. Apply migration 002_demo_workspace.sql with the migration role.');
   });
 }
 

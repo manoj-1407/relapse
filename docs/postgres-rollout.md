@@ -55,7 +55,7 @@ The schema and runtime repository are implemented, but production activation rem
 
 ## Runtime persistence implementation
 
-The server can use PostgreSQL as the exact outcome store while Hindsight remains the semantic memory layer. Runtime database access is enabled only when `DATABASE_URL` is present, `RELAPSE_DB_ENABLED=1`, and `RELAPSE_OFFLINE` is not enabled. This explicit flag prevents an uninitialized database URL from breaking the public demo.
+The server uses PostgreSQL as the exact outcome store while Hindsight remains the semantic memory layer. On first activation, it imports the existing Hindsight outcome history into PostgreSQL idempotently before serving requests; the import is capped at 10,000 records and fails startup rather than switching to an incomplete history. Runtime database access is enabled only when `DATABASE_URL` is present, `RELAPSE_DB_ENABLED=1`, and `RELAPSE_OFFLINE` is not enabled. This explicit flag prevents an uninitialized database URL from breaking the public demo.
 
 The application uses a bounded connection pool and wraps tenant-owned reads and writes in transactions that set `app.workspace_id` and `app.user_id` with transaction-local settings. Verified demo outcomes are written transactionally to incidents, decisions, outcomes, incident events, audit events and the outbox. Exact outcome history is read from PostgreSQL before the agent chooses an action; Hindsight remains responsible for semantic recall and postmortem notes.
 

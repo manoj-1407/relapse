@@ -137,7 +137,7 @@ const VERBS = [
     verb: 'recall',
     tone: 'info' as const,
     title: 'Pull the relevant history, scoped',
-    body: 'Before choosing, the agent recalls by signature and version. Anything proven to fail here is banned outright; anything proven to work is reused at zero token cost.',
+    body: 'Before choosing, the agent recalls outcomes for this signature, then applies service and version policy. Known failures are blocked; a fix proven on the same version can be reused without an LLM call.',
     code: `const hits = await client.recall(bankId, query, {\n  tags: ['sig:db-pool-exhaustion'],\n  tagsMatch: 'any', budget: 'mid',\n})`,
   },
   {
@@ -195,9 +195,9 @@ function MemorySection() {
             bodyClassName="px-5 pb-5 pt-0"
           >
             <p className="max-w-[80ch] text-[13px] leading-relaxed text-muted">
-              Alongside Hindsight we mirror every outcome into an exact, append-only ledger. Hindsight does the reasoning and
-              generalisation; the ledger guarantees a known-bad fix can never slip through because a recall ranked it low. The
-              agent reads both: memory for judgement, the ledger for certainty.
+              Alongside Hindsight we mirror every outcome into an exact, append-only in-process ledger. It provides deterministic bans
+              while the server process is running; it is not durable across restarts. Hindsight is the long-term store, and
+              recalled history is semantic rather than a formal exact-query guarantee.
             </p>
           </Panel>
         </div>

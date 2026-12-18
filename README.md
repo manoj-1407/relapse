@@ -120,7 +120,7 @@ cp .env.example .env
 npm run dev
 ```
 
-The API auto-detects the keys. `/api/config` reports `memoryMode: "hindsight"` when live, `"offline"` otherwise. Force offline at any time with `RELAPSE_OFFLINE=1`.
+The API auto-detects the keys. Render uses a stable Hindsight bank (`relapse-mxsj2vbs` by default), so a server restart does not silently switch to an empty bank. `/api/config` reports `memoryMode: "hindsight"` when live, `"offline"` otherwise. Force offline at any time with `RELAPSE_OFFLINE=1`.
 
 ### Production
 

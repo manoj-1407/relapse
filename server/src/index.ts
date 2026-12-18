@@ -6,6 +6,7 @@ import { buildServer } from './server.js';
 
 async function main(): Promise<void> {
   const ctx = new Context();
+  await ctx.initialize();
   const app = await buildServer(ctx);
 
   try {

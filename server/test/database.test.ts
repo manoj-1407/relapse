@@ -68,6 +68,7 @@ describe.skipIf(!connectionString)('PostgreSQL runtime repository', () => {
     };
     const imported = await database.importOutcomes('test-bank', [row, row]);
     expect(imported).toBe(1);
+    expect(await database.importOutcomes('test-bank', [row])).toBe(0);
     const outcomes = await database.listOutcomes('checkout-api', 'db-pool-exhaustion');
     expect(outcomes.filter((item) => item.action === 'raise_pool_size' && item.outcome === 'worked')).toHaveLength(1);
     expect(await database.isBackfillComplete('test-bank')).toBe(false);

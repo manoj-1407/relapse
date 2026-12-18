@@ -109,6 +109,7 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
           <span className="text-[11.5px] text-faint">Scoped to this service.</span>
         </div>
         <textarea
+          maxLength={4000}
           className="input min-h-[92px] resize-y"
           placeholder="e.g. Raising the pool size above 40 starves the analytics replicas — kill long transactions first."
           value={text}

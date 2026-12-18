@@ -64,8 +64,9 @@ export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; o
     if (busy) return
     setBusy(true)
     setError(null)
-    abortRef.current?.abort()
-    abortRef.current = new AbortController()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const timeout = window.setTimeout(() => controller.abort(), 60_000)
     try {
       for (let i = 0; i < times; i++) {
         setStage('ingest')
@@ -86,15 +87,19 @@ export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; o
             onDone: (p) => setMetrics(p.metrics),
             onError: (p) => setError(p.message),
           },
-          abortRef.current.signal,
+          controller.signal,
         )
       }
       setStage('done')
     } catch (e: unknown) {
-      if (!(e instanceof DOMException && e.name === 'AbortError')) {
+      if (e instanceof DOMException && e.name === 'AbortError') {
+        setError('Incident processing timed out after 60 seconds. Your server-side result may still have been saved; refresh the session before retrying.')
+      } else {
         setError(e instanceof Error ? e.message : String(e))
       }
     } finally {
+      window.clearTimeout(timeout)
+      if (abortRef.current === controller) abortRef.current = null
       setBusy(false)
       onCommitted()
     }

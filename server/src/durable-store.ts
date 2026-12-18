@@ -43,9 +43,7 @@ export class DurableStore {
     const incidentId = randomUUID();
     const decisionId = randomUUID();
     await this.db.transaction(async (client) => {
-      await client.query('SELECT set_config($1, $2, true), set_config($3, $4, true)', [
-        'app.workspace_id', input.workspaceId, 'app.user_id', '00000000-0000-4000-8000-000000000000',
-      ]);
+      await client.query('SELECT set_config($1, $2, true)', ['app.workspace_id', input.workspaceId]);
       const incident = await client.query<{ id: string }>(
         `INSERT INTO incidents (
            id, workspace_id, source, external_id, service_id, signature_id, service_version,

@@ -12,6 +12,12 @@ type Client = ReturnType<typeof postgres>;
 
 const migrationDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
 
+function decodeJson<T>(value: unknown, field: string): T {
+  if (typeof value === 'string') return JSON.parse(value) as T;
+  if (value !== null && typeof value === 'object') return value as T;
+  throw new Error(`Stored session field ${field} is not valid JSON.`);
+}
+
 function createClient(connectionString: string, max: number): Client {
   return postgres(connectionString, {
     max,
@@ -249,9 +255,9 @@ export class Database {
       `;
       if (!row) return null;
       return {
-        results: row.results as IncidentResult[],
-        metrics: row.metrics as Metrics,
-        failedActions: row.failed_actions as string[],
+        results: decodeJson<IncidentResult[]>(row.results, 'results'),
+        metrics: decodeJson<Metrics>(row.metrics, 'metrics'),
+        failedActions: decodeJson<string[]>(row.failed_actions, 'failed_actions'),
         index: row.next_index as number,
       };
     });

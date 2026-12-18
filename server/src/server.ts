@@ -35,6 +35,9 @@ function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
 export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
   const requests = new Map<string, number[]>();
+  app.addHook('onClose', async () => {
+    await ctx.database?.close();
+  });
   app.addHook('onRequest', async (request, reply) => {
     if (request.method !== 'POST' || !request.url.startsWith('/api/')) return;
     const now = Date.now();
@@ -54,6 +57,11 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   const offline = !config.memoryOnline && !config.llmOnline;
 
   app.get('/api/health', async () => ({ ok: true, uptime: process.uptime(), database: ctx.database?.ready ?? false }));
+
+  app.get('/api/ready', async (_req, reply) => {
+    if (config.database.url && !ctx.database?.ready) return reply.code(503).send({ ready: false, database: false });
+    return { ready: true, database: ctx.database?.ready ?? false };
+  });
 
   app.get('/api/version', async () => ({
     commit: process.env.RENDER_GIT_COMMIT ?? process.env.GITHUB_SHA ?? 'unknown',

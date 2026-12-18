@@ -1,0 +1,53 @@
+# PostgreSQL rollout
+
+The core schema is defined in \`server/migrations/001_core.sql\`. It is not automatically applied by the application yet.
+
+## What the schema covers
+
+- Users, workspaces and memberships
+- Incidents and incident event timelines
+- Agent decisions and verified remediation outcomes
+- Human approvals
+- Workflow definitions and workflow runs
+- Integration connection metadata
+- Durable idempotency records
+- Append-only audit events
+- Transactional outbox events for reliable integration delivery
+
+Tenant-owned tables use PostgreSQL row-level security. The application must set both request context values inside every database transaction:
+
+\`\`\`sql
+BEGIN;
+SET LOCAL app.workspace_id = 'workspace-uuid';
+SET LOCAL app.user_id = 'authenticated-user-uuid';
+SELECT * FROM incidents;
+COMMIT;
+\`\`\`
+
+The server must authenticate the user and verify active workspace membership before setting either value. It must also enforce role permissions for operations such as managing members, changing integrations, approving remediation and editing workflows. RLS is a tenant-isolation backstop; it does not replace authentication or authorization.
+
+## Required rollout sequence
+
+1. Provision a managed PostgreSQL instance and keep its connection string in the hosting provider's secret environment settings.
+2. Add a PostgreSQL driver and migration runner to the server workspace.
+3. CI validates the migration against a clean PostgreSQL instance; then run it against a staging database before application rollout.
+4. Add integration tests for RLS, composite tenant foreign keys, idempotency conflicts, transaction rollback and outbox claiming.
+5. Implement authentication and workspace membership checks before exposing tenant-scoped routes.
+6. Dual-write or backfill existing incident outcomes before switching policy reads to PostgreSQL.
+7. Enable PostgreSQL-backed sessions, decisions, outcomes and audit events.
+8. Keep Hindsight for semantic recall and reflection; PostgreSQL remains the transactional source of truth.
+
+## Operational requirements
+
+- Use a dedicated application database role that is not a superuser and does not own the tables.
+- Require TLS for managed database connections.
+- Use parameterised queries only.
+- Use transactions for every mutation that changes incident state, decisions, outcomes, approvals or audit events.
+- Use \`SET LOCAL\`, not connection-global tenant settings, so pooled connections cannot leak workspace context between requests.
+- Never store provider API keys or OAuth refresh tokens in the \`settings\` JSON field. Store a secret-manager reference in \`credential_ref\`.
+- Keep audit events append-only at the application and database permission layers.
+- Use a separate migration role; do not run schema migrations with the normal application role.
+
+## Current status
+
+This migration remains a schema foundation only. CI validates SQL execution and RLS behavior against an ephemeral PostgreSQL instance. The current Relapse runtime still uses Hindsight for retained outcomes and process-local state for interactive sessions. A successful CI run does not prove connectivity to the Neon database or make the application use PostgreSQL.

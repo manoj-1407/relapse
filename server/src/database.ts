@@ -366,12 +366,14 @@ export class Database {
   }
 
   private async withTenant<T>(work: (tx: TransactionSql) => Promise<T>): Promise<T> {
-    const result = await this.client.begin(async (tx) => {
+    return this.client.begin(async (tx) => {
+      await tx.unsafe('SET LOCAL ROLE relapse_app');
+      const [role] = await tx`SELECT current_user AS name`;
+      if (role?.name !== 'relapse_app') throw new Error('PostgreSQL transaction did not assume the restricted relapse_app role.');
       await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
       await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
       return work(tx);
-    });
-    return result as unknown as T;
+    }) as unknown as Promise<T>;
   }
 
   async loadSession(): Promise<{ results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number } | null> {

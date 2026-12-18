@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS remediation_outcomes (
   verified_at timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (workspace_id, incident_id) REFERENCES incidents(workspace_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (workspace_id, decision_id) REFERENCES agent_decisions(workspace_id, id) ON DELETE SET NULL,
+  FOREIGN KEY (workspace_id, decision_id) REFERENCES agent_decisions(workspace_id, id) ON DELETE RESTRICT,
   UNIQUE (workspace_id, id)
 );
 
@@ -154,7 +154,7 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
   finished_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (workspace_id, workflow_id) REFERENCES workflows(workspace_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (workspace_id, incident_id) REFERENCES incidents(workspace_id, id) ON DELETE SET NULL,
+  FOREIGN KEY (workspace_id, incident_id) REFERENCES incidents(workspace_id, id) ON DELETE CASCADE,
   UNIQUE (workspace_id, idempotency_key),
   UNIQUE (workspace_id, id)
 );

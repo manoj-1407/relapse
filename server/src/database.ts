@@ -30,22 +30,27 @@ async function applyMigrations(client: Client): Promise<void> {
   )`;
 
   const files = (await readdir(migrationDirectory))
-    .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
+    .filter((name) => /^\\d+_[a-z0-9_-]+\\.sql$/i.test(name))
     .sort();
 
   for (const name of files) {
-    const version = Number(name.match(/^\d+/)?.[0]);
+    const version = Number(name.match(/^\\d+/)?.[0]);
     const applied = await client`SELECT version FROM schema_migrations WHERE version = ${version}`;
     if (applied.length) continue;
 
     const source = await readFile(resolve(migrationDirectory, name), 'utf8');
     await client.begin(async (tx) => {
-      await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
-      await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
       await tx.unsafe(source);
       await tx`INSERT INTO schema_migrations (version, name) VALUES (${version}, ${name})`;
     });
   }
+
+  await client.begin(async (tx) => {
+    await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
+    await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
+    const [user] = await tx`SELECT id FROM app_users WHERE id = ${DEMO_USER_ID}`;
+    if (!user) throw new Error('Demo user bootstrap is missing. Apply migration 002_demo_workspace.sql with the migration role.');
+  });
 }
 
 export class Database {

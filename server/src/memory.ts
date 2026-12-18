@@ -120,6 +120,7 @@ class HindsightMemory implements MemoryBackend {
   }
 
   async recall(bankId: string, query: string, opts: RecallOptions = {}): Promise<RecalledMemory[]> {
+    await this.ensureBank(bankId);
     const res = (await this.client.recall(bankId, query, {
       tags: opts.tags,
       tagsMatch: 'any',
@@ -131,6 +132,7 @@ class HindsightMemory implements MemoryBackend {
   }
 
   async reflect(bankId: string, query: string, context?: string): Promise<{ text: string; basedOn: string[] }> {
+    await this.ensureBank(bankId);
     const res = (await this.client.reflect(bankId, query, { budget: 'high', context } as never)) as {
       text?: string;
       based_on?: unknown;
@@ -142,6 +144,7 @@ class HindsightMemory implements MemoryBackend {
   }
 
   async list(bankId: string, limit = 200): Promise<RecalledMemory[]> {
+    await this.ensureBank(bankId);
     const res = (await this.client.listMemories(bankId, { limit } as never)) as { items?: unknown[] };
     return (res.items ?? []).map(toRecalled);
   }

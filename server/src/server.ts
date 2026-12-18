@@ -55,6 +55,11 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
   app.get('/api/health', async () => ({ ok: true, uptime: process.uptime() }));
 
+  app.get('/api/version', async () => ({
+    commit: process.env.RENDER_GIT_COMMIT ?? process.env.GITHUB_SHA ?? 'unknown',
+    service: process.env.RENDER_SERVICE_NAME ?? 'relapse',
+  }));
+
   app.get('/api/config', async () => ({
     memoryMode: memoryMode(),
     memoryOnline: config.memoryOnline,
@@ -139,12 +144,23 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   });
 
   // ── Reflect: what has on-call learned? ──────────────────────────────────────
-  app.get('/api/lessons', async () => {
+  app.get('/api/lessons', async (_req, reply) => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
-      const { text, basedOn } = await ctx.agent.lessons();
-      return { text, basedOn, memoryMode: memoryMode() };
+      const reflection = ctx.agent.lessons();
+      const result = await Promise.race([
+        reflection,
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('Reflection exceeded the 12-second interactive limit. Retry or inspect retained memories directly.')), 12_000);
+        }),
+      ]);
+      return { ...result, memoryMode: memoryMode() };
     } catch (err) {
-      return { text: '', basedOn: [], error: err instanceof Error ? err.message : String(err) };
+      const message = err instanceof Error ? err.message : String(err);
+      const timedOut = message.includes('12-second interactive limit');
+      return reply.code(timedOut ? 504 : 503).send({ text: '', basedOn: [], error: message, memoryMode: memoryMode() });
+    } finally {
+      if (timeout) clearTimeout(timeout);
     }
   });
 

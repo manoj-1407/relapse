@@ -1,10 +1,9 @@
 import postgres, { type TransactionSql } from 'postgres';
-import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Decision, Incident, IncidentResult, Metrics, Outcome, RecalledMemory } from './types.js';
-import { SIGNATURE_BY_ID, SERVICE_BY_ID, VERSIONS, allowedActions } from './catalog.js';
+import { SIGNATURE_BY_ID } from './catalog.js';
 
 export const DEMO_WORKSPACE_ID = '10000000-0000-4000-8000-000000000001';
 export const DEMO_USER_ID = '00000000-0000-4000-8000-000000000001';
@@ -12,6 +11,12 @@ export const DEMO_USER_ID = '00000000-0000-4000-8000-000000000001';
 type Client = ReturnType<typeof postgres>;
 
 const migrationDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
+
+function decodeJson<T>(value: unknown, field: string): T {
+  if (typeof value === 'string') return JSON.parse(value) as T;
+  if (value !== null && typeof value === 'object') return value as T;
+  throw new Error(`Stored session field ${field} is not valid JSON.`);
+}
 
 function createClient(connectionString: string, max: number): Client {
   return postgres(connectionString, {
@@ -24,6 +29,9 @@ function createClient(connectionString: string, max: number): Client {
 }
 
 async function applyMigrations(client: Client): Promise<void> {
+  const [role] = await client`SELECT current_user AS name`;
+  if (role?.name !== 'relapse_migrator') throw new Error('DATABASE_MIGRATION_URL must authenticate as relapse_migrator.');
+
   await client`CREATE TABLE IF NOT EXISTS schema_migrations (
     version integer PRIMARY KEY,
     name text NOT NULL,
@@ -36,17 +44,27 @@ async function applyMigrations(client: Client): Promise<void> {
 
   for (const name of files) {
     const version = Number(name.match(/^\d+/)?.[0]);
+    const applied = await client`SELECT version, name FROM schema_migrations WHERE version = ${version}`;
+    if (applied.length) {
+      if (applied[0]?.name !== name) throw new Error(`Migration version ${version} was already applied as a different file.`);
+      continue;
+    }
+
     const source = await readFile(resolve(migrationDirectory, name), 'utf8');
     await client.begin(async (tx) => {
-      await tx`SELECT pg_advisory_xact_lock(741923810)`;
-      const applied = await tx`SELECT version FROM schema_migrations WHERE version = ${version}`;
-      if (applied.length) return;
-      await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
-      await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
       await tx.unsafe(source);
       await tx`INSERT INTO schema_migrations (version, name) VALUES (${version}, ${name})`;
     });
   }
+
+  await client.begin(async (tx) => {
+    await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
+    await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
+    const [user] = await tx`SELECT id FROM app_users WHERE id = ${DEMO_USER_ID}`;
+    const [workspace] = await tx`SELECT id FROM workspaces WHERE id = ${DEMO_WORKSPACE_ID}`;
+    const [membership] = await tx`SELECT workspace_id FROM workspace_memberships WHERE workspace_id = ${DEMO_WORKSPACE_ID} AND user_id = ${DEMO_USER_ID} AND status = 'active'`;
+    if (!user || !workspace || !membership) throw new Error('Demo tenant bootstrap is incomplete. Apply all database migrations.');
+  });
 }
 
 export class Database {
@@ -67,6 +85,12 @@ export class Database {
     }
   }
 
+  async ensureSchema(): Promise<void> {
+    await this.client`SELECT 1`;
+    const [schema] = await this.client`SELECT to_regclass('public.schema_migrations') AS name`;
+    if (!schema?.name) throw new Error('PostgreSQL schema is not initialized. Apply migrations with the migration role.');
+  }
+
   async initialize(migrateOnStart: boolean, migrationUrl: string): Promise<void> {
     try {
       await this.client`SELECT 1`;
@@ -77,6 +101,8 @@ export class Database {
 
       const [schema] = await this.client`SELECT to_regclass('public.schema_migrations') AS name`;
       if (!schema?.name) throw new Error('PostgreSQL schema is not initialized. Run the migration command with a migration-role connection.');
+      const [migrationRole] = await this.client`SELECT current_user AS name`;
+      if (migrationRole?.name === 'relapse_migrator') throw new Error('DATABASE_URL must use the restricted runtime role, not relapse_migrator.');
       const [tenant] = await this.withTenant((tx) => tx`
         SELECT w.id
         FROM workspaces w
@@ -135,7 +161,7 @@ export class Database {
     if (!this.ready) throw new Error('PostgreSQL is not ready');
     const severity = SIGNATURE_BY_ID.get(incident.signatureId)?.severity ?? 'sev3';
     await this.withTenant(async (tx) => {
-      const [created] = await tx`
+      const createdRows = await tx`
         INSERT INTO incidents (
           workspace_id, source, service_id, signature_id, service_version,
           severity, fingerprint, summary, raw_payload
@@ -145,13 +171,14 @@ export class Database {
           ${incident.version}, ${severity},
           ${[incident.serviceId, incident.signatureId, incident.version].join(':')},
           ${incident.symptom},
-          ${JSON.stringify({ simulated: true })}::jsonb
+          ${JSON.stringify({ simulated: true })}
         )
         RETURNING id
       `;
-      if (!created) throw new Error('Incident insert returned no row');
+      const created = createdRows[0];
+      if (!created) throw new Error('Incident insert returned no row.');
 
-      const [storedDecision] = await tx`
+      const decisionRows = await tx`
         INSERT INTO agent_decisions (
           workspace_id, incident_id, agent_version, chosen_action, decision_source,
           rationale, confidence, model, input_tokens, latency_ms, evidence
@@ -159,11 +186,12 @@ export class Database {
         VALUES (
           ${DEMO_WORKSPACE_ID}, ${created.id}, 'relapse-demo-v1', ${decision.action},
           ${decision.source}, ${decision.reason}, ${decision.confidence}, ${decision.model ?? null},
-          ${decision.tokens}, ${decision.latencyMs}, ${JSON.stringify({ trace: decision.trace, recalled: decision.recalled })}::jsonb
+          ${decision.tokens}, ${decision.latencyMs}, ${JSON.stringify({ trace: decision.trace, recalled: decision.recalled })}
         )
         RETURNING id
       `;
-      if (!storedDecision) throw new Error('Decision insert returned no row');
+      const storedDecision = decisionRows[0];
+      if (!storedDecision) throw new Error('Decision insert returned no row.');
 
       await tx`
         INSERT INTO remediation_outcomes (
@@ -172,7 +200,7 @@ export class Database {
         )
         VALUES (
           ${DEMO_WORKSPACE_ID}, ${created.id}, ${storedDecision.id}, ${decision.action},
-          ${outcome}, 'automated', ${JSON.stringify({ simulated: true, source: 'demo-engine' })}::jsonb
+          ${outcome}, 'automated', ${JSON.stringify({ simulated: true, source: 'demo-engine' })}
         )
       `;
 
@@ -180,7 +208,7 @@ export class Database {
         INSERT INTO incident_events (workspace_id, incident_id, event_type, payload)
         VALUES (
           ${DEMO_WORKSPACE_ID}, ${created.id}, 'outcome_recorded',
-          ${JSON.stringify({ simulated: true, action: decision.action, outcome })}::jsonb
+          ${JSON.stringify({ simulated: true, action: decision.action, outcome })}
         )
       `;
 
@@ -200,178 +228,19 @@ export class Database {
         )
         VALUES (
           ${DEMO_WORKSPACE_ID}, 'incident', ${created.id}, 'simulation.outcome_recorded',
-          ${JSON.stringify({ action: decision.action, outcome })}::jsonb
+          ${JSON.stringify({ action: decision.action, outcome })}
         )
-      `;
-    });
-  }
-
-  async importOutcomes(bankId: string, memories: RecalledMemory[]): Promise<number> {
-    if (!this.ready) throw new Error('PostgreSQL is not ready');
-    const rows = memories.filter((row): row is RecalledMemory & { serviceId: string; signatureId: string; version: string; action: string; outcome: Outcome } => Boolean(
-      row.kind === 'outcome' &&
-      row.serviceId &&
-      row.signatureId &&
-      row.version &&
-      row.action &&
-      row.outcome &&
-      SERVICE_BY_ID.get(row.serviceId)?.signatures.includes(row.signatureId) &&
-      SIGNATURE_BY_ID.has(row.signatureId) &&
-      VERSIONS.includes(row.version as (typeof VERSIONS)[number]) &&
-      allowedActions(row.signatureId).includes(row.action)
-    ));
-    let imported = 0;
-
-    for (let offset = 0; offset < rows.length; offset += 100) {
-      const batch = rows.slice(offset, offset + 100);
-      imported += await this.withTenant(async (tx) => {
-        let count = 0;
-        for (const row of batch) {
-          const identity = [
-            bankId,
-            row.serviceId,
-            row.signatureId,
-            row.version,
-            row.action,
-            row.outcome,
-            row.at ?? '',
-            row.text,
-          ].join('|');
-          const key = createHash('sha256').update(identity).digest('hex');
-          const idempotencyKey = `${bankId}:${key}`;
-          const [claim] = await tx`
-            INSERT INTO idempotency_records (
-              workspace_id, operation, idempotency_key, request_hash, status
-            )
-            VALUES (${DEMO_WORKSPACE_ID}, 'hindsight-backfill', ${idempotencyKey}, ${key}, 'processing')
-            ON CONFLICT (workspace_id, operation, idempotency_key) DO NOTHING
-            RETURNING id
-          `;
-          if (!claim) continue;
-
-          const verifiedAt = row.at && !Number.isNaN(Date.parse(row.at)) ? new Date(row.at) : new Date();
-          const severity = SIGNATURE_BY_ID.get(row.signatureId as string)?.severity ?? 'sev3';
-          const [incident] = await tx`
-            INSERT INTO incidents (
-              workspace_id, source, external_id, service_id, signature_id,
-              service_version, severity, status, fingerprint, summary,
-              raw_payload, opened_at, resolved_at, created_at, updated_at
-            )
-            VALUES (
-              ${DEMO_WORKSPACE_ID}, 'hindsight', ${idempotencyKey}, ${row.serviceId},
-              ${row.signatureId}, ${row.version}, ${severity}, 'resolved',
-              ${key}, ${row.text}, ${JSON.stringify({ source: 'hindsight', bankId, imported: true })}::jsonb,
-              ${verifiedAt}, ${verifiedAt}, ${verifiedAt}, ${verifiedAt}
-            )
-            RETURNING id
-          `;
-          if (!incident) throw new Error('Hindsight import incident insert returned no row');
-
-          const [decision] = await tx`
-            INSERT INTO agent_decisions (
-              workspace_id, incident_id, agent_version, chosen_action,
-              decision_source, rationale, confidence, evidence, created_at
-            )
-            VALUES (
-              ${DEMO_WORKSPACE_ID}, ${incident.id}, 'hindsight-import-v1',
-              ${row.action}, 'memory', 'Imported verified outcome from existing Hindsight memory.',
-              0.9, ${JSON.stringify({ source: 'hindsight', bankId, imported: true, text: row.text })}::jsonb,
-              ${verifiedAt}
-            )
-            RETURNING id
-          `;
-          if (!decision) throw new Error('Hindsight import decision insert returned no row');
-
-          await tx`
-            INSERT INTO remediation_outcomes (
-              workspace_id, incident_id, decision_id, action_id, outcome,
-              verification_method, evidence, verified_at, created_at
-            )
-            VALUES (
-              ${DEMO_WORKSPACE_ID}, ${incident.id}, ${decision.id}, ${row.action},
-              ${row.outcome}, 'automated',
-              ${JSON.stringify({ source: 'hindsight', bankId, imported: true })}::jsonb,
-              ${verifiedAt}, ${verifiedAt}
-            )
-          `;
-
-          await tx`
-            INSERT INTO incident_events (workspace_id, incident_id, event_type, payload, created_at)
-            VALUES (
-              ${DEMO_WORKSPACE_ID}, ${incident.id}, 'hindsight_backfill',
-              ${JSON.stringify({ bankId, action: row.action, outcome: row.outcome })}::jsonb,
-              ${verifiedAt}
-            )
-          `;
-
-          await tx`
-            INSERT INTO audit_events (workspace_id, actor_type, action, resource_type, resource_id, event, created_at)
-            VALUES (
-              ${DEMO_WORKSPACE_ID}, 'system', 'hindsight.outcome_imported',
-              'incident', ${incident.id},
-              ${JSON.stringify({ bankId, action: row.action, outcome: row.outcome, idempotencyKey })}::jsonb,
-              now()
-            )
-          `;
-
-          await tx`
-            UPDATE idempotency_records
-            SET status = 'completed',
-                response_status = 200,
-                response_body = ${JSON.stringify({ incidentId: incident.id, decisionId: decision.id })}::jsonb,
-                completed_at = now()
-            WHERE id = ${claim.id}
-          `;
-          count += 1;
-        }
-        return count;
-      });
-    }
-    return imported;
-  }
-
-  async isBackfillComplete(bankId: string): Promise<boolean> {
-    if (!this.ready) throw new Error('PostgreSQL is not ready');
-    const [row] = await this.withTenant((tx) => tx`
-      SELECT id
-      FROM idempotency_records
-      WHERE workspace_id = ${DEMO_WORKSPACE_ID}
-        AND operation = 'hindsight-backfill-complete'
-        AND idempotency_key = ${bankId}
-        AND status = 'completed'
-      LIMIT 1
-    `);
-    return Boolean(row);
-  }
-
-  async markBackfillComplete(bankId: string, counts: { scanned: number; imported: number }): Promise<void> {
-    if (!this.ready) throw new Error('PostgreSQL is not ready');
-    await this.withTenant(async (tx) => {
-      await tx`
-        INSERT INTO idempotency_records (
-          workspace_id, operation, idempotency_key, request_hash, status,
-          response_status, response_body, completed_at
-        )
-        VALUES (
-          ${DEMO_WORKSPACE_ID}, 'hindsight-backfill-complete', ${bankId}, ${bankId},
-          'completed', 200, ${JSON.stringify(counts)}::jsonb, now()
-        )
-        ON CONFLICT (workspace_id, operation, idempotency_key) DO UPDATE SET
-          status = 'completed',
-          response_status = 200,
-          response_body = EXCLUDED.response_body,
-          completed_at = now()
       `;
     });
   }
 
   private async withTenant<T>(work: (tx: TransactionSql) => Promise<T>): Promise<T> {
-    const result = await this.client.begin(async (tx) => {
+    return this.client.begin(async (tx): Promise<T> => {
       await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
       await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
-      return work(tx);
-    });
-    return result as unknown as T;
+      const result = await work(tx);
+      return result as unknown as T;
+    }) as unknown as Promise<T>;
   }
 
   async loadSession(): Promise<{ results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number } | null> {
@@ -385,11 +254,12 @@ export class Database {
         LIMIT 1
       `;
       if (!row) return null;
+      const metrics = typeof row.metrics === 'string' ? JSON.parse(row.metrics) : row.metrics;
       return {
-        results: typeof row.results === 'string' ? JSON.parse(row.results) as IncidentResult[] : row.results as IncidentResult[],
-        metrics: typeof row.metrics === 'string' ? JSON.parse(row.metrics) as Metrics : row.metrics as Metrics,
-        failedActions: typeof row.failed_actions === 'string' ? JSON.parse(row.failed_actions) as string[] : row.failed_actions as string[],
-        index: row.next_index as number,
+        results: Array.isArray(row.results) ? row.results as IncidentResult[] : typeof row.results === 'string' ? JSON.parse(row.results) as IncidentResult[] : [],
+        metrics: { ...metrics } as Metrics,
+        failedActions: Array.isArray(row.failed_actions) ? row.failed_actions as string[] : typeof row.failed_actions === 'string' ? JSON.parse(row.failed_actions) as string[] : [],
+        index: Number(row.next_index),
       };
     });
   }

@@ -71,8 +71,8 @@ jobs:
       - run: npm ci
       - name: Create database roles
         run: |
-          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_test -c "CREATE ROLE relapse_migrator LOGIN PASSWORD 'migrator-test';"
-          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_test -c "CREATE ROLE relapse_app LOGIN PASSWORD 'app-test';"
+          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -c "CREATE ROLE relapse_migrator LOGIN PASSWORD 'migrator-test';"
+          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -c "CREATE ROLE relapse_runtime LOGIN NOINHERIT PASSWORD 'runtime-test';"
           PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_test -c "GRANT CREATE ON SCHEMA public TO relapse_migrator;"
       - name: Apply PostgreSQL schema and migrations
         run: |
@@ -89,15 +89,12 @@ jobs:
         run: npm run migrate -w server
         env:
           DATABASE_MIGRATION_URL: postgres://relapse_migrator:migrator-test@localhost:5432/relapse_runtime_test
-      - name: Grant runtime role access
+      - name: Grant restricted runtime role
         run: |
-          PGPASSWORD=migrator-test psql -v ON_ERROR_STOP=1 -h localhost -U relapse_migrator -d relapse_runtime_test -c "GRANT CONNECT ON DATABASE relapse_runtime_test TO relapse_app;"
-          PGPASSWORD=migrator-test psql -v ON_ERROR_STOP=1 -h localhost -U relapse_migrator -d relapse_runtime_test -c "GRANT USAGE ON SCHEMA public TO relapse_app;"
-          PGPASSWORD=migrator-test psql -v ON_ERROR_STOP=1 -h localhost -U relapse_migrator -d relapse_runtime_test -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO relapse_app;"
-          PGPASSWORD=migrator-test psql -v ON_ERROR_STOP=1 -h localhost -U relapse_migrator -d relapse_runtime_test -c "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO relapse_app;"
-          PGPASSWORD=migrator-test psql -v ON_ERROR_STOP=1 -h localhost -U relapse_migrator -d relapse_runtime_test -c "GRANT SELECT ON workspaces, workspace_memberships TO relapse_app;"
+          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_runtime_test -c "GRANT CONNECT ON DATABASE relapse_runtime_test TO relapse_runtime;"
+          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_runtime_test -c "GRANT relapse_app TO relapse_runtime;"
       - name: Verify PostgreSQL runtime repository
         run: npm run test:postgres
         env:
-          TEST_DATABASE_URL: postgres://relapse_app:app-test@localhost:5432/relapse_runtime_test
+          TEST_DATABASE_URL: postgres://relapse_runtime:runtime-test@localhost:5432/relapse_runtime_test
           TEST_MIGRATION_DATABASE_URL: postgres://relapse_migrator:migrator-test@localhost:5432/relapse_runtime_test

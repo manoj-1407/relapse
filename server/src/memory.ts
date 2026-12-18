@@ -133,7 +133,7 @@ class HindsightMemory implements MemoryBackend {
 
   async reflect(bankId: string, query: string, context?: string): Promise<{ text: string; basedOn: string[] }> {
     await this.ensureBank(bankId);
-    const res = (await this.client.reflect(bankId, query, { budget: 'high', context } as never)) as {
+    const res = (await this.client.reflect(bankId, query, { budget: 'low', context } as never)) as {
       text?: string;
       based_on?: unknown;
     };

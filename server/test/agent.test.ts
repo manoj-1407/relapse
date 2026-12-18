@@ -102,6 +102,34 @@ describe('Relapse.decide (memory agent)', () => {
     expect(decision.proven).not.toContain('delete_database');
   });
 
+  it('reconstructs exact policy from persistent memory after a process restart', async () => {
+    const memory = new OfflineMemory();
+    const first = new Relapse({ bank: 'test-bank', memory, ledger: new Ledger() });
+    await first.record(INC, 'kill_long_transactions', 'worked');
+
+    const restarted = new Relapse({ bank: 'test-bank', memory, ledger: new Ledger() });
+    const decision = await restarted.decide(INC, { useMemory: true });
+
+    expect(decision.source).toBe('memory');
+    expect(decision.action).toBe('kill_long_transactions');
+    expect(decision.proven).toContain('kill_long_transactions');
+    expect(decision.tokens).toBe(0);
+  });
+
+  it('fails closed when durable outcome listing is unavailable', async () => {
+    const memory = new OfflineMemory();
+    memory.list = async () => {
+      throw new Error('durable store unavailable');
+    };
+    const agent = new Relapse({ bank: 'test-bank', memory, ledger: new Ledger() });
+
+    const decision = await agent.decide(INC, { useMemory: true });
+
+    expect(decision.action).toBe('escalate');
+    expect(decision.source).toBe('policy');
+    expect(decision.trace.some((step) => step.kind === 'guard')).toBe(true);
+  });
+
   it('reuses a proven fix with zero model tokens', async () => {
     const { agent } = fresh();
     await agent.record(INC, 'kill_long_transactions', 'worked');

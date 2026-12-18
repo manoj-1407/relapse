@@ -17,6 +17,15 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', (
     await database.close();
   });
 
+  it('rejects a privileged migration connection as the runtime connection', async () => {
+    const privileged = new Database(migrationUrl ?? '');
+    try {
+      await expect(privileged.initialize(false, '')).rejects.toThrow('DATABASE_URL must use a non-owner, non-superuser role without BYPASSRLS.');
+    } finally {
+      await privileged.close();
+    }
+  });
+
   it('applies migrations idempotently and seeds the demo tenant', async () => {
     await Database.migrate(migrationUrl ?? '');
     expect(await database.ping()).toBe(true);

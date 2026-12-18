@@ -254,11 +254,12 @@ export class Database {
         LIMIT 1
       `;
       if (!row) return null;
+      const metrics = typeof row.metrics === 'string' ? JSON.parse(row.metrics) : row.metrics;
       return {
-        results: decodeJson<IncidentResult[]>(row.results, 'results'),
-        metrics: decodeJson<Metrics>(row.metrics, 'metrics'),
-        failedActions: decodeJson<string[]>(row.failed_actions, 'failed_actions'),
-        index: row.next_index as number,
+        results: Array.isArray(row.results) ? row.results as IncidentResult[] : typeof row.results === 'string' ? JSON.parse(row.results) as IncidentResult[] : [],
+        metrics: { ...metrics } as Metrics,
+        failedActions: Array.isArray(row.failed_actions) ? row.failed_actions as string[] : typeof row.failed_actions === 'string' ? JSON.parse(row.failed_actions) as string[] : [],
+        index: Number(row.next_index),
       };
     });
   }
@@ -271,8 +272,8 @@ export class Database {
           workspace_id, session_key, results, metrics, failed_actions, next_index, updated_at
         )
         VALUES (
-          ${DEMO_WORKSPACE_ID}, 'public-demo', ${JSON.stringify(state.results.slice(-500))},
-          ${JSON.stringify(state.metrics)}, ${JSON.stringify(state.failedActions)}, ${state.index}, now()
+          ${DEMO_WORKSPACE_ID}, 'public-demo', ${tx.json(state.results.slice(-500))},
+          ${tx.json(state.metrics)}, ${tx.json(state.failedActions)}, ${state.index}, now()
         )
         ON CONFLICT (workspace_id, session_key) DO UPDATE SET
           results = EXCLUDED.results,

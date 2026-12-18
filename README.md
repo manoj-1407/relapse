@@ -70,7 +70,7 @@ Hindsight is not a wrapper around the LLM here — it is the **decision core**. 
 
 ### Belt and braces: a deterministic ledger
 
-Semantic recall can be fuzzy, and a miss here means a human gets paged. So alongside Hindsight, every outcome is mirrored into an exact, append-only **`Ledger`**. Hindsight does the reasoning and generalisation; the ledger guarantees a known-bad fix can never slip through because a recall ranked it low. The agent reads **both**: memory for judgement, the ledger for certainty.
+Semantic recall can be fuzzy, and a miss here means a human gets paged. So alongside Hindsight, every outcome is mirrored into an exact, append-only **in-process `Ledger`**. During the current server process, that ledger provides deterministic bans even if semantic recall ranks an outcome poorly. It is not durable across restarts. Hindsight is the long-term store; after a restart, the agent depends on Hindsight recall, which is semantic retrieval rather than a formal exact-query guarantee. A strict no-repeat guarantee across restarts requires a durable transactional ledger (for example, PostgreSQL), which this demo does not currently implement.
 
 > Turn Hindsight off and the agent measurably degenerates to the stateless baseline. That is the proof the memory is central, not cosmetic — see §6.
 
@@ -110,7 +110,7 @@ npm install
 npm run dev          # http://localhost:5173  (web)  +  http://localhost:8787 (api)
 ```
 
-### Option B — the real thing (Hindsight Cloud + Groq)
+### Option B — the real thing (Hindsight Cloud + an OpenAI-compatible LLM)
 
 ```bash
 cp .env.example .env

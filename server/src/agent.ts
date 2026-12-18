@@ -138,8 +138,14 @@ export class Relapse {
     let recalled: RecalledMemory[] = [];
     let notes: string[] = [];
     try {
-      const outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] });
-      notes = (await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] })).slice(0, 4).map((n) => n.text);
+      let outcomeHits: RecalledMemory[] = [];
+      try {
+        outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] });
+        notes = (await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] })).slice(0, 4).map((n) => n.text);
+      } catch (error) {
+        if (!this.database?.ready) throw error;
+        console.error('[hindsight] semantic recall unavailable; continuing with PostgreSQL exact history');
+      }
       let durableOutcomes: RecalledMemory[] = [];
       if (this.database?.ready) {
         durableOutcomes = await this.database.listOutcomes(inc.serviceId, inc.signatureId);

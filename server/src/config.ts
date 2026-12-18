@@ -22,6 +22,7 @@ const geminiOnly = Boolean(process.env.GEMINI_API_KEY && !process.env.LLM_API_KE
 export const config = {
   port: Number(process.env.PORT ?? 8787),
   host: process.env.HOST ?? '0.0.0.0',
+  bankId: process.env.HINDSIGHT_BANK_ID || 'relapse-mxsj2vbs',
 
   hindsight: {
     apiKey: process.env.HINDSIGHT_API_KEY ?? '',

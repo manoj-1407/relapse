@@ -79,7 +79,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     ledgerSize: ctx.ledger.size,
     versions: VERSIONS,
     forcedOffline: config.forcedOffline,
-    database: { configured: Boolean(config.database.url), online: ctx.database?.ready ?? false, error: ctx.database?.error ?? null },
+    database: { configured: Boolean(process.env.DATABASE_URL), enabled: config.database.enabled, online: ctx.database?.ready ?? false, error: ctx.database?.error ?? null },
   }));
 
   app.get('/api/catalog', async () => ({ services: SERVICES, actions: ACTIONS, signatures: SIGNATURES, versions: VERSIONS }));

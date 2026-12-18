@@ -53,7 +53,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
   const offline = !config.memoryOnline && !config.llmOnline;
 
-  app.get('/api/health', async () => ({ ok: true, uptime: process.uptime() }));
+  app.get('/api/health', async () => ({ ok: true, uptime: process.uptime(), database: ctx.database?.ready ?? false }));
 
   app.get('/api/version', async () => ({
     commit: process.env.RENDER_GIT_COMMIT ?? process.env.GITHUB_SHA ?? 'unknown',
@@ -71,6 +71,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     ledgerSize: ctx.ledger.size,
     versions: VERSIONS,
     forcedOffline: config.forcedOffline,
+    database: { configured: Boolean(config.database.url), online: ctx.database?.ready ?? false, error: ctx.database?.error ?? null },
   }));
 
   app.get('/api/catalog', async () => ({ services: SERVICES, actions: ACTIONS, signatures: SIGNATURES, versions: VERSIONS }));

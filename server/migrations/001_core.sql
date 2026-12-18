@@ -1,8 +1,8 @@
 CREATE OR REPLACE FUNCTION app_is_migration_role() RETURNS boolean
 LANGUAGE sql STABLE
-AS $
+AS $$
   SELECT current_user = 'relapse_migrator' AND session_user = 'relapse_migrator'
-$;
+$$;
 
 CREATE TABLE IF NOT EXISTS app_users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 
 test('landing navigation, console entry, and theme toggle work', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /The on-call agent that remembers/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Open the live console' }).click();
+  await page.getByRole('button', { name: 'Open the live console' }).first().click();
   await expect(page.getByRole('heading', { name: 'Run the incident loop yourself' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Switch to light mode' }).click();
@@ -22,7 +22,7 @@ test('landing navigation, console entry, and theme toggle work', async ({ page }
 });
 
 test('simulator runs incidents, restores the session, and resets cleanly', async ({ page }) => {
-  await page.getByRole('button', { name: 'Open the live console' }).click();
+  await page.getByRole('button', { name: 'Open the live console' }).first().click();
   await page.getByRole('button', { name: 'Fire', exact: true }).click();
   await expect(page.getByText('Chosen action', { exact: true })).toHaveCount(2);
 
@@ -37,7 +37,7 @@ test('simulator runs incidents, restores the session, and resets cleanly', async
 });
 
 test('scenario, graph, reflection, postmortem, and bank controls work', async ({ page }) => {
-  await page.getByRole('button', { name: 'Open the live console' }).click();
+  await page.getByRole('button', { name: 'Open the live console' }).first().click();
 
   await page.getByRole('tab', { name: /Scenarios/ }).click();
   await expect(page.getByRole('heading', { name: 'The v2 migration' })).toBeVisible();

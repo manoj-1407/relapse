@@ -44,6 +44,7 @@ function toRecalled(row: unknown): RecalledMemory {
     version: meta.version as string | undefined,
     outcome: (meta.outcome as Outcome) ?? (match?.[2]?.toLowerCase() as Outcome | undefined),
     serviceId: meta.service as string | undefined,
+    at: typeof meta.at === 'string' ? meta.at : typeof r.timestamp === 'string' ? r.timestamp : undefined,
   };
 }
 

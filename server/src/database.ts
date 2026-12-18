@@ -208,7 +208,7 @@ export class Database {
 
   async importOutcomes(bankId: string, memories: RecalledMemory[]): Promise<number> {
     if (!this.ready) throw new Error('PostgreSQL is not ready');
-    const rows = memories.filter((row) =>
+    const rows = memories.filter((row): row is RecalledMemory & { serviceId: string; signatureId: string; version: string; action: string; outcome: Outcome } =>
       row.kind === 'outcome' &&
       row.serviceId &&
       row.signatureId &&

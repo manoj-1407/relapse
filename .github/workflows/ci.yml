@@ -84,8 +84,14 @@ jobs:
         run: |
           psql -v ON_ERROR_STOP=1 -f server/test/postgres-rls.sql
       - name: Create runtime test database
-        run: createdb -O relapse_migrator relapse_runtime_test
+        run: |
+          createdb -O relapse_migrator relapse_runtime_test
+          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_runtime_test -c "GRANT CONNECT ON DATABASE relapse_runtime_test TO relapse_app;"
+          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_runtime_test -c "GRANT USAGE ON SCHEMA public TO relapse_app;"
+          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_runtime_test -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO relapse_app;"
+          PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d relapse_runtime_test -c "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO relapse_app;"
       - name: Verify PostgreSQL runtime repository
         run: npm run test:postgres
         env:
-          TEST_DATABASE_URL: postgres://relapse_migrator:migrator-test@localhost:5432/relapse_runtime_test
+          TEST_DATABASE_URL: postgres://relapse_app:app-test@localhost:5432/relapse_runtime_test
+          TEST_MIGRATION_DATABASE_URL: postgres://relapse_migrator:migrator-test@localhost:5432/relapse_runtime_test

@@ -24,6 +24,8 @@ export class Context {
     if (!this.database) return;
     try {
       await this.database.initialize(config.database.migrateOnStart, config.database.migrationUrl);
+      const savedSession = await this.database.loadSession();
+      if (savedSession) this.session.restore(savedSession);
     } catch (error) {
       console.error('[postgres] initialization failed', error instanceof Error ? error.message : String(error));
     }

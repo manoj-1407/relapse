@@ -16,13 +16,13 @@
     "@vectorize-io/hindsight-client": "^1.0.0",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.0",
-    "openai": "^6.0.0",
-    "pg": "^8.16.3"
+    "openai": "^6.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "@types/pg": "^8.23.1"
   }
 }

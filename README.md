@@ -70,7 +70,7 @@ Hindsight is not a wrapper around the LLM here — it is the **long-term memory 
 
 ### Belt and braces: a deterministic ledger
 
-Semantic recall can be fuzzy, and a miss here means a human gets paged. So alongside Hindsight, every outcome is mirrored into an exact, append-only **in-process `Ledger`**. During the current server process, that ledger provides deterministic bans even if semantic recall ranks an outcome poorly. It is not durable across restarts. Hindsight is the long-term store and its bank ID remains stable across restarts. The exact local ledger is still process-local, so strict no-repeat enforcement across restarts requires a durable transactional ledger such as PostgreSQL; this demo does not currently implement one.
+Semantic recall can be fuzzy, so Relapse separates semantic memory from exact transactional history. Hindsight stores semantic outcomes and postmortem notes; PostgreSQL can store exact incident, decision, outcome, audit, outbox and interactive-session records. When PostgreSQL is enabled, exact same-service and cross-service outcomes are read from it before policy decisions, and existing Hindsight outcomes are backfilled idempotently before cutover. The import is capped at 10,000 records and startup fails rather than switching with incomplete history. The in-process `Ledger` remains a fast mirror, not the durable source of truth. PostgreSQL is deliberately disabled by default until a restricted runtime role and a separate migration connection are configured. Without that activation, the demo relies on Hindsight plus its process-local ledger and does not guarantee strict no-repeat behavior across restarts.
 
 > Turn Hindsight off and the agent measurably degenerates to the stateless baseline. That is the proof the memory is central, not cosmetic — see §6.
 
@@ -138,6 +138,7 @@ npx playwright install chromium
 npm run smoke        # boots the real server and asserts the learning curve end-to-end
 npm run typecheck    # server + web, strict
 npm audit --audit-level=low
+npm run test:postgres  # PostgreSQL integration tests; requires TEST_DATABASE_URL and TEST_MIGRATION_DATABASE_URL
 ```
 
 ### Deploy on a free tier
@@ -148,6 +149,8 @@ The whole product is a single Fastify server that serves the API **and** the bui
 - **Any Docker host (Koyeb, Fly.io, Railway, …):** the [Dockerfile](./Dockerfile) builds the SPA and serves it on `$PORT`.
 
 To run with real Hindsight + an LLM in the cloud, add `HINDSIGHT_API_KEY` and `GEMINI_API_KEY` as environment variables. Set `HINDSIGHT_BANK_ID` to a stable bank ID if you need to select a specific existing bank; the default is `relapse-mxsj2vbs`. Set `RELAPSE_OFFLINE=1` only to force offline mode.
+
+PostgreSQL persistence is optional and stays off until explicitly configured. Apply migrations with a privileged `DATABASE_MIGRATION_URL` using `npm run migrate -w server`, create a separate `NOINHERIT` runtime login and grant it membership in the non-login `relapse_app` role, then set `DATABASE_URL` to that runtime login and `RELAPSE_DB_ENABLED=1`. The runtime rejects superusers, `BYPASSRLS` roles and table owners. `RELAPSE_DB_MIGRATE=1` enables controlled startup migrations when the migration URL is also configured. See [the PostgreSQL rollout guide](./docs/postgres-rollout.md). The current demo is a single shared tenant and has no end-user authentication; do not treat it as a multi-tenant SaaS deployment.
 
 ---
 
@@ -218,7 +221,7 @@ relapse/
 
 ## 10. Tech stack
 
-**Backend** Fastify 5 · TypeScript · `@vectorize-io/hindsight-client` · `openai` SDK (Groq default: `openai/gpt-oss-120b` / Gemini 3.5 Flash-Lite with Gemini 3.8 Flash fallback when GEMINI_API_KEY is used alone) · vitest 5
+**Backend** Fastify 5 · TypeScript · PostgreSQL (`postgres`) · `@vectorize-io/hindsight-client` · `openai` SDK (Groq default: `openai/gpt-oss-120b` / Gemini 3.5 Flash-Lite with Gemini 3.8 Flash fallback when GEMINI_API_KEY is used alone) · vitest 5
 **Frontend** React 19 · Vite · Tailwind v4 · d3-force · lucide-react
 **Memory** Hindsight (Vectorize) — `createBank / retain / recall / reflect`
 

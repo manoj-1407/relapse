@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Play, RotateCcw, Send, Sparkles, Zap } from 'lucide-react'
-import { streamIncident } from '../../lib/api'
+import { api, streamIncident } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { cn, mins } from '../../lib/format'
 import type { IncidentResult, Metrics } from '../../lib/types'
@@ -30,6 +30,23 @@ export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; o
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    let active = true
+    api.session().then((session) => {
+      if (!active) return
+      setHistory(session.results)
+      setMetrics(session.metrics)
+      const latest = session.results.at(-1)
+      if (latest) {
+        setOn(latest)
+        setStage('done')
+      }
+    }).catch((e: unknown) => {
+      if (active) setError(e instanceof Error ? e.message : String(e))
+    })
+    return () => { active = false }
+  }, [])
 
   const labelOf = useMemo(() => {
     const map = new Map<string, string>()
@@ -97,7 +114,10 @@ export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; o
           <button
             type="button"
             className="btn btn-sm btn-ghost"
+            disabled={busy}
             onClick={() => {
+              if (busy) return
+              setError(null)
               setHistory([])
               setMetrics(null)
               setOff(null)

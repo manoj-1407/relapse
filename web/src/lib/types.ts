@@ -1,0 +1,228 @@
+/** Mirrors the server's domain types (see server/src/types.ts). */
+
+export type Risk = 'low' | 'medium' | 'high'
+export type Tier = 'critical' | 'high' | 'standard'
+export type Severity = 'sev1' | 'sev2' | 'sev3'
+export type Category = 'compute' | 'data' | 'network' | 'config' | 'release' | 'storage'
+
+export type Outcome = 'worked' | 'failed'
+export type DecisionSource = 'memory' | 'transfer' | 'model' | 'policy' | 'offline'
+export type Verdict = 'ok' | 'bad' | 'paged'
+
+export interface Service {
+  id: string
+  name: string
+  team: string
+  tier: Tier
+  language: string
+  blurb: string
+  signatures: string[]
+}
+
+export interface ActionDef {
+  id: string
+  label: string
+  description: string
+  risk: Risk
+  category: Category
+  mttrMin: number
+  blastRadius: string
+}
+
+export interface SignatureDef {
+  id: string
+  title: string
+  severity: Severity
+  symptom: string
+  errorPattern: string
+  affects: string[]
+}
+
+export interface Incident {
+  serviceId: string
+  signatureId: string
+  version: string
+  symptom: string
+}
+
+export interface RecalledMemory {
+  text: string
+  kind: 'outcome' | 'note' | 'observation'
+  score?: number
+  action?: string
+  version?: string
+  outcome?: Outcome
+  serviceId?: string
+}
+
+export interface TraceStep {
+  step: string
+  detail: string
+  kind: 'recall' | 'policy' | 'model' | 'guard' | 'memo'
+}
+
+export interface Decision {
+  incident: Incident
+  action: string
+  reason: string
+  source: DecisionSource
+  confidence: number
+  banned: string[]
+  proven: string[]
+  stale: string[]
+  transfer: string[]
+  recalled: RecalledMemory[]
+  notes: string[]
+  tokens: number
+  latencyMs: number
+  model?: string
+  memoryUsed: boolean
+  trace: TraceStep[]
+}
+
+export interface IncidentResult {
+  index: number
+  incident: Incident
+  decision: Decision
+  truth: string[]
+  verdict: Verdict
+  resolvedBy: string
+  mttrMin: number
+  ok: boolean
+  paged: boolean
+  repeatedMistake: boolean
+}
+
+export interface Metrics {
+  incidents: number
+  ok: number
+  bad: number
+  pages: number
+  mttrMin: number
+  tokens: number
+  memoryHits: number
+  /** Ratio 0–1. */
+  firstTrySuccess: number
+  repeatMistakes: number
+  /** Ratio 0–1. */
+  memoryHitRate: number
+}
+
+export interface SeriesPoint {
+  index: number
+  label: string
+  ok: boolean
+  paged: boolean
+  mttrMin: number
+  cumulativeMttr: number
+  rollingSuccess: number
+}
+
+export interface RunBundle {
+  results: IncidentResult[]
+  metrics: Metrics
+  series: SeriesPoint[]
+}
+
+export interface ScenarioRun {
+  id: string
+  name: string
+  story: string
+  off: RunBundle
+  on: RunBundle
+  generatedAt: string
+}
+
+/* ── API envelopes ─────────────────────────────────────────────────────────── */
+
+export interface Catalog {
+  services: Service[]
+  actions: ActionDef[]
+  signatures: SignatureDef[]
+  versions: string[]
+}
+
+export interface RuntimeConfig {
+  memoryMode: 'hindsight' | 'offline'
+  memoryOnline: boolean
+  llmOnline: boolean
+  offline: boolean
+  model: string
+  baseUrl: string
+  bank: string
+  ledgerSize: number
+  versions: string[]
+  forcedOffline: boolean
+}
+
+export interface ScenarioMeta {
+  id: string
+  name: string
+  tagline: string
+  story: string
+  size: number
+}
+
+export interface LedgerRow {
+  id: string
+  serviceId: string
+  signatureId: string
+  version: string
+  action: string
+  outcome: Outcome
+  at: string
+}
+
+export interface MemorySnapshot {
+  mode: 'hindsight' | 'offline'
+  bank: string
+  ledger: LedgerRow[]
+  memories: RecalledMemory[]
+  error?: string
+}
+
+export interface GraphNode {
+  id: string
+  label: string
+  type: 'service' | 'signature' | 'action'
+  weight: number
+  good: number
+  bad: number
+}
+
+export interface GraphLink {
+  source: string
+  target: string
+  outcome: Outcome
+  count: number
+}
+
+export interface Graph {
+  nodes: GraphNode[]
+  links: GraphLink[]
+}
+
+export interface Lessons {
+  text: string
+  basedOn: string[]
+  memoryMode?: 'hindsight' | 'offline'
+  error?: string
+}
+
+export interface Session {
+  results: IncidentResult[]
+  metrics: Metrics
+}
+
+export interface IncidentResponse {
+  off: IncidentResult
+  on: IncidentResult
+  metrics: Metrics
+  memoryMode: 'hindsight' | 'offline'
+}
+
+export interface IncidentSpec {
+  serviceId: string
+  signatureId: string
+  version: string
+}

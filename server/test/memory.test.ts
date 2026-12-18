@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { OfflineMemory } from '../src/memory.js';
+
+const outcomeText = "On checkout-api v2, for 'db-pool-exhaustion' (pool errors), the action raise_pool_size failed.";
+
+async function seeded(): Promise<OfflineMemory> {
+  const mem = new OfflineMemory();
+  await mem.retain('bank', outcomeText, {
+    tags: ['service:checkout-api', 'sig:db-pool-exhaustion', 'kind:outcome'],
+    metadata: { kind: 'outcome', service: 'checkout-api', signature: 'db-pool-exhaustion', version: 'v2', action: 'raise_pool_size', outcome: 'failed' },
+  });
+  await mem.retain('bank', "On checkout-api v2, for 'db-pool-exhaustion' (pool errors), the action kill_long_transactions worked.", {
+    tags: ['service:checkout-api', 'sig:db-pool-exhaustion', 'kind:outcome'],
+    metadata: { kind: 'outcome', service: 'checkout-api', version: 'v2', action: 'kill_long_transactions', outcome: 'worked' },
+  });
+  await mem.retain('bank', 'Checkout postmortem: pool size must track replica count.', {
+    tags: ['service:checkout-api', 'kind:note'],
+    metadata: { kind: 'note', service: 'checkout-api' },
+  });
+  return mem;
+}
+
+describe('OfflineMemory', () => {
+  it('reports itself as offline', () => {
+    const mem = new OfflineMemory();
+    expect(mem.kind).toBe('offline');
+    expect(mem.online).toBe(false);
+  });
+
+  it('retains and recalls tagged outcomes with parsed fields', async () => {
+    const mem = await seeded();
+    const hits = await mem.recall('bank', 'db-pool-exhaustion', {
+      tags: ['service:checkout-api', 'sig:db-pool-exhaustion', 'kind:outcome'],
+    });
+    expect(hits).toHaveLength(2);
+    const failed = hits.find((h) => h.action === 'raise_pool_size')!;
+    expect(failed.outcome).toBe('failed');
+    expect(failed.version).toBe('v2');
+    expect(failed.kind).toBe('outcome');
+    expect(typeof failed.score).toBe('number');
+  });
+
+  it('isolates memories by bank', async () => {
+    const mem = await seeded();
+    expect(await mem.recall('other-bank', 'db-pool-exhaustion')).toHaveLength(0);
+  });
+
+  it('filters recalls by kind tag', async () => {
+    const mem = await seeded();
+    const notes = await mem.recall('bank', 'checkout', { tags: ['service:checkout-api', 'kind:note'] });
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.kind).toBe('note');
+  });
+
+  it('lists memories newest first', async () => {
+    const mem = await seeded();
+    const all = await mem.list('bank');
+    expect(all).toHaveLength(3);
+    expect(all[0]!.text).toContain('pool size must track');
+  });
+
+  it('reflects honestly when empty and summarises once trained', async () => {
+    const empty = new OfflineMemory();
+    expect((await empty.reflect('bank', 'what did we learn')).text).toContain('No incidents remembered yet');
+
+    const mem = await seeded();
+    const r = await mem.reflect('bank', 'what did we learn');
+    expect(r.text).toContain('2 remembered outcomes');
+    expect(r.text).toContain('1 fixes that work');
+    expect(r.text).toContain('1 that fail');
+    expect(r.text).toContain('checkout-api');
+    expect(r.basedOn.length).toBeGreaterThan(0);
+  });
+});

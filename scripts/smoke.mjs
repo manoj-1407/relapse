@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+/**
+ * End-to-end smoke test for Relapse.
+ *
+ * Boots the real API in forced-offline mode (no API keys required) on a private
+ * port, then asserts the key endpoints — including the agent's learning curve
+ * (the memory agent must beat the stateless agent without repeating mistakes).
+ *
+ *   npm run smoke            # root
+ *   SMOKE_PORT=8899 npm run smoke
+ */
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const PORT = Number(process.env.SMOKE_PORT ?? 8799);
+const BASE = `http://127.0.0.1:${PORT}`;
+
+let passed = 0;
+let failed = 0;
+
+function check(name, ok, detail = '') {
+  if (ok) {
+    passed += 1;
+    console.log(`  \u2713 ${name}`);
+  } else {
+    failed += 1;
+    console.error(`  \u2717 ${name}${detail ? ' \u2014 ' + detail : ''}`);
+  }
+}
+
+async function waitForHealth(timeoutMs = 40_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${BASE}/api/health`);
+      if (res.ok) return true;
+    } catch {
+      /* server not up yet */
+    }
+    await sleep(300);
+  }
+  return false;
+}
+
+const get = async (path) => {
+  const res = await fetch(BASE + path);
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+};
+const post = async (path, body) => {
+  const res = await fetch(BASE + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+};
+
+console.log(`\nRelapse smoke test \u2192 ${BASE} (forced offline)\n`);
+
+const server = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
+  cwd: process.cwd(),
+  env: { ...process.env, PORT: String(PORT), RELAPSE_OFFLINE: '1' },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let serverLog = '';
+server.stdout.on('data', (d) => (serverLog += d));
+server.stderr.on('data', (d) => (serverLog += d));
+
+try {
+  if (!(await waitForHealth())) {
+    throw new Error(`server never became healthy on ${BASE}\n${serverLog.slice(-1500)}`);
+  }
+
+  const health = await get('/api/health');
+  check('GET  /api/health', health.status === 200 && health.body.ok === true);
+
+  const cfg = await get('/api/config');
+  check(
+    'GET  /api/config (offline, 3 versions)',
+    cfg.body.memoryMode === 'offline' && Array.isArray(cfg.body.versions) && cfg.body.versions.length === 3,
+    JSON.stringify(cfg.body).slice(0, 120),
+  );
+
+  const catalog = await get('/api/catalog');
+  check(
+    'GET  /api/catalog',
+    catalog.body.services?.length >= 9 && catalog.body.signatures?.length >= 11 && catalog.body.actions?.length >= 20,
+  );
+
+  const scenarios = await get('/api/scenarios');
+  check('GET  /api/scenarios (2 scripts)', Array.isArray(scenarios.body) && scenarios.body.length === 2);
+
+  const inc = await post('/api/incident', { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' });
+  check(
+    'POST /api/incident (stateless + memory)',
+    inc.status === 200 && inc.body.off?.decision.memoryUsed === false && inc.body.on?.decision.memoryUsed === true,
+  );
+
+  const bad = await post('/api/incident', { serviceId: 'nope', signatureId: 'nope', version: 'v9' });
+  check('POST /api/incident rejects unknown (422)', bad.status === 422);
+
+  const graph = await get('/api/graph');
+  check('GET  /api/graph (nodes + links)', Array.isArray(graph.body.nodes) && graph.body.nodes.length > 0 && Array.isArray(graph.body.links));
+
+  const note = await post('/api/postmortem', { serviceId: 'checkout-api', text: 'Pool size must scale with the replica count after the v2 deploy.' });
+  check('POST /api/postmortem', note.status === 200 && note.body.ok === true);
+
+  const lessons = await get('/api/lessons');
+  check('GET  /api/lessons (reflection)', typeof lessons.body.text === 'string' && lessons.body.text.length > 0);
+
+  const mem = await get('/api/memory');
+  check('GET  /api/memory (ledger)', mem.body.mode === 'offline' && Array.isArray(mem.body.ledger) && mem.body.ledger.length > 0);
+
+  const run = await post('/api/scenario', { id: 'migration' });
+  const off = run.body.off?.metrics;
+  const on = run.body.on?.metrics;
+  check(
+    'POST /api/scenario (memory beats stateless)',
+    run.status === 200 && !!on && !!off && on.ok > off.ok && on.repeatMistakes === 0 && on.mttrMin < off.mttrMin,
+    off && on ? `off ok=${off.ok}/20 mttr=${off.mttrMin} repeats=${off.repeatMistakes} \u00b7 on ok=${on.ok}/20 mttr=${on.mttrMin} repeats=${on.repeatMistakes}` : '',
+  );
+
+  const reset = await post('/api/reset', {});
+  check('POST /api/reset', reset.status === 200 && reset.body.ok === true);
+} catch (err) {
+  failed += 1;
+  console.error(`  \u2717 ${err instanceof Error ? err.message : String(err)}`);
+} finally {
+  server.kill('SIGTERM');
+}
+
+await sleep(400);
+
+console.log(`\n${failed === 0 ? 'PASS' : 'FAIL'} \u2014 ${passed} passed, ${failed} failed\n`);
+process.exit(failed === 0 ? 0 : 1);

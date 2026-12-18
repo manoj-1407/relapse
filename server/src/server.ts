@@ -1,0 +1,173 @@
+import cors from '@fastify/cors';
+import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { ACTIONS, SERVICES, SIGNATURES, VERSIONS } from './catalog.js';
+import { config } from './config.js';
+import type { Context } from './context.js';
+import { runIncident, runScenario } from './engine.js';
+import { buildGraph } from './graph.js';
+import { memoryMode } from './memory.js';
+import { SCENARIOS, scenarioById } from './scenarios.js';
+import type { IncidentSpec } from './scenarios.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const webDist = resolve(here, '..', '..', 'web', 'dist');
+
+interface IncidentBody {
+  serviceId?: string;
+  signatureId?: string;
+  version?: string;
+}
+
+function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
+  if (!body?.serviceId || !body?.signatureId || !body?.version) return null;
+  if (!SERVICES.some((s) => s.id === body.serviceId)) return null;
+  if (!SIGNATURES.some((s) => s.id === body.signatureId)) return null;
+  if (!VERSIONS.includes(body.version as (typeof VERSIONS)[number])) return null;
+  return { serviceId: body.serviceId, signatureId: body.signatureId, version: body.version };
+}
+
+export async function buildServer(ctx: Context): Promise<FastifyInstance> {
+  const app = Fastify({ logger: false, bodyLimit: 1_000_000 });
+  await app.register(cors, { origin: true });
+
+  const offline = !config.memoryOnline && !config.llmOnline;
+
+  app.get('/api/health', async () => ({ ok: true, uptime: process.uptime() }));
+
+  app.get('/api/config', async () => ({
+    memoryMode: memoryMode(),
+    memoryOnline: config.memoryOnline,
+    llmOnline: config.llmOnline,
+    offline,
+    model: config.llmOnline ? config.llm.model : 'offline-heuristic',
+    baseUrl: config.hindsight.baseUrl,
+    bank: ctx.bank,
+    ledgerSize: ctx.ledger.size,
+    versions: VERSIONS,
+    forcedOffline: config.forcedOffline,
+  }));
+
+  app.get('/api/catalog', async () => ({ services: SERVICES, actions: ACTIONS, signatures: SIGNATURES, versions: VERSIONS }));
+
+  app.get('/api/scenarios', async () => SCENARIOS.map((s) => ({ id: s.id, name: s.name, tagline: s.tagline, story: s.story, size: s.timeline.length })));
+
+  // ── Fire a single incident: the stateless agent vs the memory agent. ─────────
+  app.post('/api/incident', async (req, reply) => {
+    const spec = parseSpec(req.body as IncidentBody);
+    if (!spec) return reply.code(422).send({ error: 'unknown service, signature, or version' });
+
+    const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
+    const off = await runIncident(offRuntime, spec, false);
+
+    const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
+    const on = await runIncident(onRuntime, spec, true);
+
+    ctx.session.index += 1;
+    ctx.session.add(on);
+
+    return { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode() };
+  });
+
+  // ── Same, streamed as Server-Sent Events so the UI can skeleton-load. ────────
+  app.post('/api/incident/stream', async (req, reply) => {
+    const spec = parseSpec(req.body as IncidentBody);
+    if (!spec) return reply.code(422).send({ error: 'unknown service, signature, or version' });
+
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+
+    try {
+      send('stage', { stage: 'ingest', label: 'Reading the incident' });
+
+      const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
+      send('stage', { stage: 'stateless', label: 'Stateless agent deciding' });
+      const off = await runIncident(offRuntime, spec, false);
+      send('off', off);
+
+      send('stage', { stage: 'recall', label: 'Recalling from Hindsight memory' });
+      const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
+      const on = await runIncident(onRuntime, spec, true);
+      send('on', on);
+
+      ctx.session.index += 1;
+      ctx.session.add(on);
+      send('done', { metrics: ctx.session.metrics });
+    } catch (err) {
+      send('error', { message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      res.end();
+    }
+    return reply;
+  });
+
+  // ── Teach a postmortem note. ────────────────────────────────────────────────
+  app.post('/api/postmortem', async (req, reply) => {
+    const body = req.body as { serviceId?: string; text?: string };
+    const text = (body?.text ?? '').trim();
+    if (text.length < 8) return reply.code(422).send({ error: 'note must be at least 8 characters' });
+    const serviceId = body?.serviceId && SERVICES.some((s) => s.id === body.serviceId) ? body.serviceId : SERVICES[0]!.id;
+    await ctx.agent.teach(serviceId, text);
+    return { ok: true, serviceId };
+  });
+
+  // ── Reflect: what has on-call learned? ──────────────────────────────────────
+  app.get('/api/lessons', async () => {
+    try {
+      const { text, basedOn } = await ctx.agent.lessons();
+      return { text, basedOn, memoryMode: memoryMode() };
+    } catch (err) {
+      return { text: '', basedOn: [], error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  // ── Inspect memory. ─────────────────────────────────────────────────────────
+  app.get('/api/memory', async () => {
+    let memories: unknown[] = [];
+    let error: string | undefined;
+    try {
+      memories = await ctx.memory.list(ctx.bank, 100);
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    return { mode: memoryMode(), bank: ctx.bank, ledger: ctx.ledger.all(), memories, error };
+  });
+
+  app.get('/api/graph', async () => buildGraph(ctx.ledger.all()));
+
+  app.get('/api/session', async () => ({ results: ctx.session.results, metrics: ctx.session.metrics }));
+
+  // ── Run a full scripted scenario (fresh memory bank each run). ───────────────
+  app.post('/api/scenario', async (req, reply) => {
+    const body = req.body as { id?: string };
+    const scenario = scenarioById(body?.id ?? '');
+    if (!scenario) return reply.code(422).send({ error: 'unknown scenario' });
+    return runScenario({ memory: ctx.memory, baseBank: ctx.bank }, scenario);
+  });
+
+  app.post('/api/reset', async () => {
+    ctx.reset();
+    return { ok: true, bank: ctx.bank };
+  });
+
+  // ── Serve the built SPA in production. ──────────────────────────────────────
+  if (existsSync(webDist)) {
+    await app.register(fastifyStatic, { root: webDist, wildcard: false });
+    app.setNotFoundHandler((req: { url: string }, reply: FastifyReply) => {
+      if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
+      return reply.sendFile('index.html');
+    });
+  }
+
+  return app;
+}

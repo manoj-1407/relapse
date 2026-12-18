@@ -1,0 +1,50 @@
+import { config as loadEnv } from 'dotenv';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, '..', '..');
+
+for (const candidate of [
+  resolve(repoRoot, '.env'),
+  resolve(repoRoot, '.env.local'),
+  resolve(here, '..', '.env'),
+]) {
+  if (existsSync(candidate)) loadEnv({ path: candidate, override: false });
+}
+
+const flag = (value: string | undefined) => value === '1' || value === 'true' || value === 'yes';
+
+const forcedOffline = flag(process.env.RELAPSE_OFFLINE);
+
+export const config = {
+  port: Number(process.env.PORT ?? 8787),
+  host: process.env.HOST ?? '0.0.0.0',
+
+  hindsight: {
+    apiKey: process.env.HINDSIGHT_API_KEY ?? '',
+    baseUrl: process.env.HINDSIGHT_BASE_URL ?? 'https://api.hindsight.vectorize.io',
+  },
+
+  llm: {
+    apiKey: process.env.LLM_API_KEY ?? process.env.GEMINI_API_KEY ?? process.env.OPENAI_API_KEY ?? '',
+    baseUrl: process.env.LLM_BASE_URL ?? 'https://api.groq.com/openai/v1',
+    model: process.env.LLM_MODEL ?? 'openai/gpt-oss-120b',
+    fallbackModel: process.env.LLM_FALLBACK_MODEL ?? 'qwen/qwen3-32b',
+  },
+
+  forcedOffline,
+
+  /** Hindsight is used only when a key is present and offline mode is off. */
+  get memoryOnline(): boolean {
+    return !forcedOffline && this.hindsight.apiKey.length > 0;
+  },
+
+  /** The model is used only when a key is present and offline mode is off. */
+  get llmOnline(): boolean {
+    return !forcedOffline && this.llm.apiKey.length > 0;
+  },
+};
+
+export type Config = typeof config;

@@ -1,0 +1,22 @@
+# Render blueprint — one-click free-tier deploy of the whole app.
+#
+#   1. Push this repo to GitHub.
+#   2. Render dashboard → New → Blueprint → pick the repo.
+#   3. Done. Render runs the build + start commands below and gives you a URL.
+#
+# The app runs in offline demo mode by default (no API keys needed). To use real
+# Hindsight + an LLM, add HINDSIGHT_API_KEY / LLM_API_KEY in the Render dashboard
+# and remove RELAPSE_OFFLINE.
+services:
+  - type: web
+    name: relapse
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: RELAPSE_OFFLINE
+        value: "1"

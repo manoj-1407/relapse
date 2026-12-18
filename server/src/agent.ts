@@ -1,0 +1,253 @@
+import { ACTION_BY_ID, MAX_STRIKES, SERVICE_BY_ID, SIGNATURE_BY_ID, allowedActions } from './catalog.js';
+import { config } from './config.js';
+import type { Ledger, LedgerRow } from './ledger.js';
+import { chooseAction } from './llm.js';
+import type { MemoryBackend } from './memory.js';
+import type { Decision, Incident, Outcome, RecalledMemory, TraceStep } from './types.js';
+
+const CONFIDENCE = { memory: 0.98, transfer: 0.72, model: 0.58, offline: 0.5, policy: 0.9 } as const;
+
+interface HistRow {
+  action: string;
+  version: string;
+  outcome: Outcome;
+  at: string;
+}
+
+export interface JudgeResult {
+  banned: Set<string>;
+  proven: Set<string>;
+  stale: Set<string>;
+}
+
+/** Reduce a pile of outcomes into what is banned, proven, and stale for a version. */
+export function judge(history: HistRow[], version: string): JudgeResult {
+  const latest = new Map<string, Outcome>();
+  for (const row of [...history].sort((a, b) => a.at.localeCompare(b.at))) {
+    latest.set(`${row.action}::${row.version}`, row.outcome);
+  }
+  const banned = new Set<string>();
+  const proven = new Set<string>();
+  const stale = new Set<string>();
+  for (const [key, outcome] of latest) {
+    const [action, v] = key.split('::') as [string, string];
+    if (v === version) {
+      if (outcome === 'failed') banned.add(action);
+      else proven.add(action);
+    } else if (outcome === 'worked') {
+      stale.add(action);
+    }
+  }
+  for (const a of proven) stale.delete(a);
+  for (const a of banned) stale.delete(a);
+  return { banned, proven, stale };
+}
+
+function fromLedger(rows: LedgerRow[]): HistRow[] {
+  return rows.map((r) => ({ action: r.action, version: r.version, outcome: r.outcome, at: r.at }));
+}
+
+function fromRecalled(rows: RecalledMemory[]): HistRow[] {
+  return rows
+    .filter((r) => r.action && r.version && r.outcome)
+    .map((r) => ({ action: r.action as string, version: r.version as string, outcome: r.outcome as Outcome, at: '' }));
+}
+
+export interface RelapseDeps {
+  bank: string;
+  memory: MemoryBackend;
+  ledger: Ledger;
+}
+
+export class Relapse {
+  private bank: string;
+  private memory: MemoryBackend;
+  private ledger: Ledger;
+
+  constructor(deps: RelapseDeps) {
+    this.bank = deps.bank;
+    this.memory = deps.memory;
+    this.ledger = deps.ledger;
+  }
+
+  private allowedMap(signatureId: string): Record<string, string> {
+    const map: Record<string, string> = {};
+    for (const id of allowedActions(signatureId)) map[id] = ACTION_BY_ID.get(id)?.description ?? id;
+    return map;
+  }
+
+  async decide(inc: Incident, opts: { useMemory: boolean }): Promise<Decision> {
+    const t0 = Date.now();
+    const service = SERVICE_BY_ID.get(inc.serviceId);
+    const signature = SIGNATURE_BY_ID.get(inc.signatureId);
+    const allowed = this.allowedMap(inc.signatureId);
+    const allowedIds = allowedActions(inc.signatureId);
+    // A stateless agent reaches for the generic "have you tried restarting?" fix.
+    const naive = allowedIds.includes('restart_pods') ? 'restart_pods' : allowedIds[0];
+    const trace: TraceStep[] = [];
+    const base = {
+      incident: inc,
+      banned: [] as string[],
+      proven: [] as string[],
+      stale: [] as string[],
+      transfer: [] as string[],
+      recalled: [] as RecalledMemory[],
+      notes: [] as string[],
+      tokens: 0,
+      latencyMs: 0,
+    };
+
+    const llmCtx = {
+      service: inc.serviceId,
+      version: inc.version,
+      signature: inc.signatureId,
+      symptom: inc.symptom,
+      errorPattern: signature?.errorPattern ?? '',
+      allowed,
+      banned: [] as string[],
+      stale: [] as string[],
+      notes: [] as string[],
+      naive,
+    };
+
+    // ── Stateless baseline: it never consults memory, so it cannot learn. ─────
+    if (!opts.useMemory) {
+      trace.push({ step: 'stateless', detail: 'Memory not consulted. Deciding from priors alone.', kind: 'model' });
+      const choice = await chooseAction(llmCtx);
+      return {
+        ...base,
+        action: choice.action,
+        reason: choice.reason,
+        source: config.llmOnline ? 'model' : 'offline',
+        confidence: config.llmOnline ? CONFIDENCE.model : CONFIDENCE.offline,
+        tokens: choice.tokens,
+        latencyMs: Date.now() - t0,
+        model: choice.model,
+        memoryUsed: false,
+        trace,
+      };
+    }
+
+    // ── Recall: pull this service's outcomes and postmortems from memory. ─────
+    const serviceTag = `service:${inc.serviceId}`;
+    const sigTag = `sig:${inc.signatureId}`;
+    let recalled: RecalledMemory[] = [];
+    let notes: string[] = [];
+    try {
+      const outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, sigTag, 'kind:outcome'] });
+      notes = (await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] })).slice(0, 4).map((n) => n.text);
+      recalled = outcomeHits;
+      trace.push({
+        step: 'recall',
+        detail: `Recalled ${outcomeHits.length} prior outcome${outcomeHits.length === 1 ? '' : 's'} and ${notes.length} postmortem note${notes.length === 1 ? '' : 's'} for ${inc.signatureId}.`,
+        kind: 'recall',
+      });
+    } catch (err) {
+      trace.push({ step: 'guard', detail: 'Memory unreachable — refusing to act blind. Paging a human.', kind: 'guard' });
+      return {
+        ...base,
+        action: 'escalate',
+        reason: 'Memory is unavailable, so the agent will not act without its history.',
+        source: 'policy',
+        confidence: CONFIDENCE.policy,
+        latencyMs: Date.now() - t0,
+        memoryUsed: true,
+        trace,
+      };
+    }
+
+    // Merge the semantic recall with the exact ledger for a bulletproof ban list.
+    const ledgerRows = this.ledger.history(inc.serviceId, inc.signatureId);
+    const merged = [...fromRecalled(recalled), ...fromLedger(ledgerRows)];
+    const { banned, proven, stale } = judge(merged, inc.version);
+
+    // Cross-service knowledge: the same signature+version solved (or broken) elsewhere.
+    const transferRows = this.ledger.crossService(inc.signatureId, inc.version, inc.serviceId);
+    const crossJudged = judge(fromLedger(transferRows), inc.version);
+    const transfer = new Set(
+      [...crossJudged.proven].filter((a) => !banned.has(a) && !proven.has(a)),
+    );
+    // A fix that already failed on this signature+version in *another* service is
+    // just as suspect here — that is the whole point of a shared memory layer.
+    const failedElsewhere = new Set(
+      [...crossJudged.banned].filter((a) => !banned.has(a) && !proven.has(a)),
+    );
+    for (const a of failedElsewhere) banned.add(a);
+
+    const seen = { banned: [...banned].sort(), proven: [...proven].sort(), stale: [...stale].sort(), transfer: [...transfer].sort() };
+
+    // ── 1. A fix already proven on THIS version: reuse it, zero model tokens. ──
+    if (proven.size > 0) {
+      const action = [...proven].sort()[0] as string;
+      trace.push({ step: 'memo', detail: `${action} is already verified on ${inc.version}. Reusing the proven fix with no model call.`, kind: 'memo' });
+      return { ...base, ...seen, action, reason: `Already verified on ${inc.version}. Reused from memory.`, source: 'memory', confidence: CONFIDENCE.memory, latencyMs: Date.now() - t0, memoryUsed: true, trace };
+    }
+
+    // ── 2. Generalised from another service that hit the same thing. ──────────
+    if (transfer.size > 0) {
+      const action = [...transfer].sort()[0] as string;
+      trace.push({ step: 'recall', detail: `${action} fixed ${inc.signatureId} on ${inc.version} for another service — transferring that knowledge for free.`, kind: 'recall' });
+      return { ...base, ...seen, action, reason: `Transferred from another service where ${action} worked on ${inc.version}.`, source: 'transfer', confidence: CONFIDENCE.transfer, latencyMs: Date.now() - t0, memoryUsed: true, trace };
+    }
+
+    // ── 3. Too many failures, or nothing left to try: escalate to a human. ────
+    if (banned.size >= MAX_STRIKES || Object.keys(allowed).every((a) => banned.has(a))) {
+      trace.push({ step: 'policy', detail: `${banned.size} fix(es) already failed on ${inc.version}. Escalating before burning more of the outage.`, kind: 'policy' });
+      return { ...base, ...seen, action: 'escalate', reason: `${banned.size} fixes already failed on ${inc.version}. Paging a human.`, source: 'policy', confidence: CONFIDENCE.policy, latencyMs: Date.now() - t0, memoryUsed: true, trace };
+    }
+
+    // ── 4. Nothing proven yet: ask the model, armed with the full memory. ─────
+    llmCtx.banned = [...banned];
+    llmCtx.stale = [...stale];
+    llmCtx.notes = notes;
+    const choice = await chooseAction(llmCtx);
+    trace.push({ step: 'model', detail: `No verified fix yet. Model chose ${choice.action}.`, kind: 'model' });
+    return {
+      ...base,
+      ...seen,
+      notes,
+      recalled,
+      action: choice.action,
+      reason: choice.reason,
+      source: config.llmOnline ? 'model' : 'offline',
+      confidence: config.llmOnline ? CONFIDENCE.model : CONFIDENCE.offline,
+      tokens: choice.tokens,
+      latencyMs: Date.now() - t0,
+      model: choice.model,
+      memoryUsed: true,
+      trace,
+    };
+  }
+
+  /** Persist a verified outcome to Hindsight and the exact ledger. */
+  async record(inc: Incident, action: string, outcome: Outcome): Promise<void> {
+    const now = new Date();
+    const at = now.toISOString();
+    const text = `On ${inc.serviceId} ${inc.version}, for '${inc.signatureId}' (${inc.symptom}), the action ${action} ${outcome}.`;
+    this.ledger.add({ serviceId: inc.serviceId, signatureId: inc.signatureId, version: inc.version, action, outcome, at });
+    await this.memory.retain(this.bank, text, {
+      context: 'verified incident outcome',
+      tags: [`service:${inc.serviceId}`, `sig:${inc.signatureId}`, 'kind:outcome'],
+      metadata: { kind: 'outcome', service: inc.serviceId, signature: inc.signatureId, version: inc.version, action, outcome, at },
+      timestamp: now,
+    });
+  }
+
+  /** Teach the agent a human postmortem note. */
+  async teach(serviceId: string, text: string): Promise<void> {
+    await this.memory.retain(this.bank, text, {
+      context: 'incident postmortem',
+      tags: [`service:${serviceId}`, 'kind:note'],
+      metadata: { kind: 'note', service: serviceId },
+      timestamp: new Date(),
+    });
+  }
+
+  /** Ask Hindsight to reflect on everything on-call has learned so far. */
+  async lessons(): Promise<{ text: string; basedOn: string[] }> {
+    return this.memory.reflect(
+      this.bank,
+      'What has on-call learned about which fixes work or fail, and on which service versions? Summarise the patterns.',
+    );
+  }
+}

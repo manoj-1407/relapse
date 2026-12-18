@@ -1,0 +1,130 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Context } from '../src/context.js';
+import { buildServer } from '../src/server.js';
+
+/**
+ * End-to-end API contract tests. Vitest forces RELAPSE_OFFLINE=1 (see
+ * vitest.config.ts) so these run with zero API keys and full determinism.
+ */
+describe('HTTP API', () => {
+  let app: Awaited<ReturnType<typeof buildServer>>;
+  let ctx: Context;
+
+  beforeAll(async () => {
+    ctx = new Context();
+    app = await buildServer(ctx);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('GET /api/health', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().ok).toBe(true);
+  });
+
+  it('GET /api/config reports forced-offline mode', async () => {
+    const body = (await app.inject({ method: 'GET', url: '/api/config' })).json();
+    expect(body.memoryMode).toBe('offline');
+    expect(body.memoryOnline).toBe(false);
+    expect(body.llmOnline).toBe(false);
+    expect(body.forcedOffline).toBe(true);
+    expect(body.bank).toBe(ctx.bank);
+    expect(body.versions).toEqual(['v1', 'v2', 'v3']);
+  });
+
+  it('GET /api/catalog describes the world', async () => {
+    const body = (await app.inject({ method: 'GET', url: '/api/catalog' })).json();
+    expect(body.services.length).toBeGreaterThanOrEqual(9);
+    expect(body.signatures.length).toBeGreaterThanOrEqual(11);
+    expect(body.actions.length).toBeGreaterThanOrEqual(20);
+    expect(body.versions).toHaveLength(3);
+  });
+
+  it('GET /api/scenarios lists the scripted runs', async () => {
+    const body = (await app.inject({ method: 'GET', url: '/api/scenarios' })).json();
+    expect(body).toHaveLength(2);
+    expect(body.map((s: { id: string }) => s.id).sort()).toEqual(['migration', 'onboarding']);
+    expect(body[0].size).toBeGreaterThan(0);
+  });
+
+  it('POST /api/incident runs the stateless + memory agents together', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/incident',
+      payload: { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.off.decision.memoryUsed).toBe(false);
+    expect(body.on.decision.memoryUsed).toBe(true);
+    expect(body.on.truth.length).toBeGreaterThan(0);
+    expect(body.metrics.incidents).toBe(1);
+  });
+
+  it('POST /api/incident rejects an unknown service/signature/version', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/incident', payload: { serviceId: 'nope', signatureId: 'nope', version: 'v9' } });
+    expect(res.statusCode).toBe(422);
+    const res2 = await app.inject({ method: 'POST', url: '/api/incident', payload: {} });
+    expect(res2.statusCode).toBe(422);
+  });
+
+  it('GET /api/graph reflects the recorded outcomes', async () => {
+    const body = (await app.inject({ method: 'GET', url: '/api/graph' })).json();
+    expect(body.nodes.length).toBeGreaterThan(0);
+    expect(Array.isArray(body.links)).toBe(true);
+    expect(body.nodes.some((n: { id: string }) => n.id === 'svc:checkout-api')).toBe(true);
+  });
+
+  it('POST /api/postmortem teaches a note and validates length', async () => {
+    const ok = await app.inject({
+      method: 'POST',
+      url: '/api/postmortem',
+      payload: { serviceId: 'checkout-api', text: 'Pool size must scale with the replica count after the v2 deploy.' },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().ok).toBe(true);
+
+    const short = await app.inject({ method: 'POST', url: '/api/postmortem', payload: { text: 'x' } });
+    expect(short.statusCode).toBe(422);
+  });
+
+  it('GET /api/lessons returns a reflection', async () => {
+    const body = (await app.inject({ method: 'GET', url: '/api/lessons' })).json();
+    expect(typeof body.text).toBe('string');
+    expect(body.text.length).toBeGreaterThan(0);
+    expect(body.memoryMode).toBe('offline');
+  });
+
+  it('GET /api/memory exposes the exact ledger', async () => {
+    const body = (await app.inject({ method: 'GET', url: '/api/memory' })).json();
+    expect(body.mode).toBe('offline');
+    expect(Array.isArray(body.ledger)).toBe(true);
+    expect(body.ledger.length).toBeGreaterThan(0);
+  });
+
+  it('POST /api/scenario proves the memory agent learns', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/scenario', payload: { id: 'migration' } });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.on.metrics.ok).toBeGreaterThan(body.off.metrics.ok);
+    expect(body.on.metrics.repeatMistakes).toBe(0);
+    expect(body.on.metrics.mttrMin).toBeLessThan(body.off.metrics.mttrMin);
+  });
+
+  it('POST /api/scenario rejects an unknown id', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/scenario', payload: { id: 'nope' } });
+    expect(res.statusCode).toBe(422);
+  });
+
+  it('POST /api/reset clears the session', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/reset', payload: {} });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().ok).toBe(true);
+    const session = (await app.inject({ method: 'GET', url: '/api/session' })).json();
+    expect(session.results).toEqual([]);
+    expect(session.metrics.incidents).toBe(0);
+  });
+});

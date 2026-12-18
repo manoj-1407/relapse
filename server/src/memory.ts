@@ -1,0 +1,209 @@
+import { HindsightClient } from '@vectorize-io/hindsight-client';
+import { config } from './config.js';
+import type { Outcome, RecalledMemory } from './types.js';
+
+export interface RetainOptions {
+  context?: string;
+  tags?: string[];
+  metadata?: Record<string, unknown>;
+  timestamp?: Date;
+}
+
+export interface RecallOptions {
+  tags?: string[];
+  limit?: number;
+  budget?: 'low' | 'mid' | 'high';
+}
+
+export interface MemoryBackend {
+  readonly kind: 'hindsight' | 'offline';
+  readonly online: boolean;
+  ensureBank(bankId: string): Promise<void>;
+  retain(bankId: string, text: string, opts?: RetainOptions): Promise<void>;
+  recall(bankId: string, query: string, opts?: RecallOptions): Promise<RecalledMemory[]>;
+  reflect(bankId: string, query: string, context?: string): Promise<{ text: string; basedOn: string[] }>;
+  list(bankId: string, limit?: number): Promise<RecalledMemory[]>;
+}
+
+const OUTCOME_RE = /the action ([a-z_]+) (worked|failed)/i;
+
+/** Pull a RecalledMemory out of whatever Hindsight returns for a result row. */
+function toRecalled(row: unknown): RecalledMemory {
+  const r = (row ?? {}) as Record<string, unknown>;
+  const text = typeof r.text === 'string' ? r.text : String(r.content ?? '');
+  const meta = (r.metadata ?? {}) as Record<string, unknown>;
+  const kind = (meta.kind as RecalledMemory['kind']) ??
+    (Array.isArray(meta.tags) && (meta.tags as string[]).includes('kind:note') ? 'note' : 'outcome');
+  const match = OUTCOME_RE.exec(text);
+  return {
+    text,
+    kind,
+    score: typeof r.score === 'number' ? r.score : undefined,
+    action: (meta.action as string) ?? match?.[1],
+    version: meta.version as string | undefined,
+    outcome: (meta.outcome as Outcome) ?? (match?.[2]?.toLowerCase() as Outcome | undefined),
+    serviceId: meta.service as string | undefined,
+  };
+}
+
+function matchesTags(mem: RecalledMemory, tags: string[]): boolean {
+  if (!tags.length) return true;
+  // Re-derive tags from the text/metadata we have on hand.
+  const hay = `${mem.text} ${mem.action ?? ''} ${mem.version ?? ''} ${mem.serviceId ?? ''} ${mem.kind}`;
+  return tags.every((t) => {
+    const [key, value] = t.split(':');
+    if (key === 'kind') return mem.kind === value;
+    return hay.includes(value ?? '');
+  });
+}
+
+class HindsightMemory implements MemoryBackend {
+  readonly kind = 'hindsight' as const;
+  readonly online = true;
+  private client: HindsightClient;
+  private banks = new Set<string>();
+
+  constructor() {
+    this.client = new HindsightClient({ baseUrl: config.hindsight.baseUrl, apiKey: config.hindsight.apiKey });
+  }
+
+  async ensureBank(bankId: string): Promise<void> {
+    if (this.banks.has(bankId)) return;
+    try {
+      await this.client.createBank(bankId, {
+        name: 'Relapse On-Call',
+        mission:
+          'You are the long-term memory of an on-call SRE agent. Remember which remediation actions worked ' +
+          'and which failed, on which service version, so the agent never repeats a failed fix.',
+        disposition: { skepticism: 4, literalism: 5, empathy: 2 },
+      });
+    } catch {
+      // Bank already exists (or a race) — that is fine.
+    }
+    this.banks.add(bankId);
+  }
+
+  async retain(bankId: string, text: string, opts: RetainOptions = {}): Promise<void> {
+    await this.ensureBank(bankId);
+    await this.client.retain(bankId, text, {
+      context: opts.context,
+      tags: opts.tags,
+      metadata: opts.metadata,
+      timestamp: opts.timestamp,
+      async: false,
+    } as never);
+  }
+
+  async recall(bankId: string, query: string, opts: RecallOptions = {}): Promise<RecalledMemory[]> {
+    const res = (await this.client.recall(bankId, query, {
+      tags: opts.tags,
+      tagsMatch: 'any',
+      limit: opts.limit ?? 12,
+      budget: opts.budget ?? 'mid',
+    } as never)) as { results?: unknown[] };
+    const rows = (res.results ?? []).map(toRecalled);
+    return rows.filter((r) => matchesTags(r, opts.tags ?? []));
+  }
+
+  async reflect(bankId: string, query: string, context?: string): Promise<{ text: string; basedOn: string[] }> {
+    const res = (await this.client.reflect(bankId, query, { budget: 'high', context } as never)) as {
+      text?: string;
+      based_on?: unknown[];
+    };
+    return { text: res.text ?? '', basedOn: (res.based_on ?? []).map(String) };
+  }
+
+  async list(bankId: string, limit = 200): Promise<RecalledMemory[]> {
+    const res = (await this.client.listMemories(bankId, { limit } as never)) as { items?: unknown[] };
+    return (res.items ?? []).map(toRecalled);
+  }
+}
+
+interface OfflineRow {
+  text: string;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  at: number;
+}
+
+/**
+ * In-process fallback memory. It mirrors Hindsight's retain/recall/reflect surface
+ * with tag filtering + a small BM25-style keyword score, so the whole product runs
+ * with zero API keys (and the live demo can never break on stage).
+ */
+export class OfflineMemory implements MemoryBackend {
+  readonly kind = 'offline' as const;
+  readonly online = false;
+  private banks = new Map<string, OfflineRow[]>();
+
+  private rows(bankId: string): OfflineRow[] {
+    let rows = this.banks.get(bankId);
+    if (!rows) {
+      rows = [];
+      this.banks.set(bankId, rows);
+    }
+    return rows;
+  }
+
+  async ensureBank(): Promise<void> {
+    /* nothing to provision */
+  }
+
+  async retain(bankId: string, text: string, opts: RetainOptions = {}): Promise<void> {
+    this.rows(bankId).push({
+      text,
+      tags: opts.tags ?? [],
+      metadata: opts.metadata ?? {},
+      at: (opts.timestamp ?? new Date()).getTime(),
+    });
+  }
+
+  async recall(bankId: string, query: string, opts: RecallOptions = {}): Promise<RecalledMemory[]> {
+    const q = new Set(query.toLowerCase().match(/[a-z0-9_]+/g) ?? []);
+    return this.rows(bankId)
+      .filter((r) => (opts.tags ?? []).every((t) => r.tags.includes(t) || r.tags.some((rt) => rt.endsWith(t))))
+      .map((r) => {
+        const words = new Set(r.text.toLowerCase().match(/[a-z0-9_]+/g) ?? []);
+        let overlap = 0;
+        for (const w of q) if (words.has(w)) overlap++;
+        const recency = 1 / (1 + (Date.now() - r.at) / 6e6);
+        return { row: r, score: overlap * 2 + recency };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, opts.limit ?? 12)
+      .map(({ row, score }) => ({ ...toRecalled({ text: row.text, metadata: { ...row.metadata, tags: row.tags } }), score }));
+  }
+
+  async reflect(bankId: string, query: string): Promise<{ text: string; basedOn: string[] }> {
+    const rows = this.rows(bankId);
+    const outcomes = rows.filter((r) => r.metadata.kind === 'outcome');
+    const notes = rows.filter((r) => r.metadata.kind === 'note');
+    if (!rows.length) return { text: 'No incidents remembered yet. Run a few incidents and ask again.', basedOn: [] };
+    const worked = outcomes.filter((r) => r.metadata.outcome === 'worked');
+    const failed = outcomes.filter((r) => r.metadata.outcome === 'failed');
+    const byService = new Map<string, number>();
+    for (const r of outcomes) byService.set(String(r.metadata.service), (byService.get(String(r.metadata.service)) ?? 0) + 1);
+    const lines = [
+      `Across ${outcomes.length} remembered outcomes the agent has verified ${worked.length} fixes that work and ${failed.length} that fail.`,
+      `Memory also holds ${notes.length} postmortem ${notes.length === 1 ? 'note' : 'notes'}.`,
+      'Most active services: ' + [...byService.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([s, n]) => `${s} (${n})`).join(', ') + '.',
+      'Because failed fixes are blocked, the agent stops circling the same dead ends and escalates on time.',
+    ];
+    return { text: lines.join(' '), basedOn: rows.slice(-5).map((r) => r.text) };
+  }
+
+  async list(bankId: string, limit = 200): Promise<RecalledMemory[]> {
+    return this.rows(bankId).slice(-limit).reverse().map((r) => toRecalled({ text: r.text, metadata: { ...r.metadata, tags: r.tags } }));
+  }
+}
+
+let singleton: MemoryBackend | null = null;
+
+export function getMemory(): MemoryBackend {
+  if (!singleton) singleton = config.memoryOnline ? new HindsightMemory() : new OfflineMemory();
+  return singleton;
+}
+
+export function memoryMode(): 'hindsight' | 'offline' {
+  return config.memoryOnline ? 'hindsight' : 'offline';
+}

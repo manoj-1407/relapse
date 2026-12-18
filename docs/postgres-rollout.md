@@ -50,7 +50,7 @@ The server must authenticate the user and verify active workspace membership bef
 
 ## Current status
 
-This migration remains a schema foundation only. CI validates SQL execution and RLS behavior against an ephemeral PostgreSQL instance. The current Relapse runtime still uses Hindsight for retained outcomes and process-local state for interactive sessions. A successful CI run does not prove connectivity to the Neon database or make the application use PostgreSQL.
+The schema and runtime repository are implemented, but production activation remains an explicit deployment step. CI validates SQL execution, RLS behavior, outcome persistence and session restoration against ephemeral PostgreSQL instances. A successful CI run does not prove connectivity to the configured Neon database. The demo remains a single shared tenant without end-user authentication.
 
 
 ## Runtime persistence implementation

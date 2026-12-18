@@ -32,7 +32,17 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - run: npm run smoke
-      - run: npm run benchmark
+      - name: Run reproducible benchmark
+        run: npm run benchmark
+        env:
+          BENCHMARK_OUTPUT: benchmark-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-report
+          path: benchmark-report.json
+          if-no-files-found: ignore
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

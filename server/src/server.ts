@@ -59,7 +59,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   app.get('/api/health', async () => ({ ok: true, uptime: process.uptime(), database: ctx.database?.ready ?? false }));
 
   app.get('/api/ready', async (_req, reply) => {
-    const databaseReady = !config.database.url || Boolean(await ctx.database?.ping());
+    const databaseReady = !config.database.enabled || Boolean(ctx.database?.ready && await ctx.database.ping());
     if (!databaseReady) return reply.code(503).send({ ready: false, database: false });
     return { ready: true, database: ctx.database?.ready ?? false };
   });

@@ -25,7 +25,7 @@ export class Context {
     try {
       await this.database.initialize(config.database.migrateOnStart, config.database.migrationUrl);
       if (this.memory.kind === 'hindsight' && !(await this.database.isBackfillComplete(this.bank))) {
-        const pageSize = 200;
+        const pageSize = 100;
         const maxRows = 10_000;
         let offset = 0;
         let scanned = 0;

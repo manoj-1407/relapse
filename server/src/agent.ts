@@ -143,6 +143,8 @@ export class Relapse {
         kind: 'recall',
       });
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('[hindsight] recall failed', { bank: this.bank, message });
       trace.push({ step: 'guard', detail: 'Memory unreachable — refusing to act blind. Paging a human.', kind: 'guard' });
       return {
         ...base,

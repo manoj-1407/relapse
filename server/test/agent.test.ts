@@ -77,6 +77,14 @@ describe('Relapse.decide (memory agent)', () => {
     expect(d.action).not.toBe('raise_pool_size');
   });
 
+  it('ignores remembered actions outside the signature allowlist', async () => {
+    const { agent, ledger } = fresh();
+    ledger.add({ serviceId: INC.serviceId, signatureId: INC.signatureId, version: INC.version, action: 'delete_database', outcome: 'worked', at: 't1' });
+    const decision = await agent.decide(INC, { useMemory: true });
+    expect(decision.action).not.toBe('delete_database');
+    expect(decision.proven).not.toContain('delete_database');
+  });
+
   it('reuses a proven fix with zero model tokens', async () => {
     const { agent } = fresh();
     await agent.record(INC, 'kill_long_transactions', 'worked');

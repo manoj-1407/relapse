@@ -32,8 +32,9 @@ function toRecalled(row: unknown): RecalledMemory {
   const r = (row ?? {}) as Record<string, unknown>;
   const text = typeof r.text === 'string' ? r.text : String(r.content ?? '');
   const meta = (r.metadata ?? {}) as Record<string, unknown>;
+  const tags = Array.isArray(r.tags) ? r.tags : Array.isArray(meta.tags) ? meta.tags : [];
   const kind = (meta.kind as RecalledMemory['kind']) ??
-    (Array.isArray(meta.tags) && (meta.tags as string[]).includes('kind:note') ? 'note' : 'outcome');
+    (tags.includes('kind:note') ? 'note' : 'outcome');
   const match = OUTCOME_RE.exec(text);
   return {
     text,
@@ -77,8 +78,11 @@ class HindsightMemory implements MemoryBackend {
           'and which failed, on which service version, so the agent never repeats a failed fix.',
         disposition: { skepticism: 4, literalism: 5, empathy: 2 },
       });
-    } catch {
-      // Bank already exists (or a race) — that is fine.
+    } catch (error) {
+      const value = error as { status?: number; statusCode?: number; response?: { status?: number }; message?: string };
+      const status = value.status ?? value.statusCode ?? value.response?.status;
+      const alreadyExists = status === 409 || /already exists|bank exists/i.test(value.message ?? '');
+      if (!alreadyExists) throw error;
     }
     this.banks.add(bankId);
   }
@@ -108,9 +112,12 @@ class HindsightMemory implements MemoryBackend {
   async reflect(bankId: string, query: string, context?: string): Promise<{ text: string; basedOn: string[] }> {
     const res = (await this.client.reflect(bankId, query, { budget: 'high', context } as never)) as {
       text?: string;
-      based_on?: unknown[];
+      based_on?: unknown;
     };
-    return { text: res.text ?? '', basedOn: (res.based_on ?? []).map(String) };
+    const source = res.based_on;
+    const items = Array.isArray(source) ? source : source && typeof source === 'object' ? Object.values(source as Record<string, unknown>) : [];
+    const basedOn = items.map((item) => typeof item === 'string' ? item : item && typeof item === 'object' ? String((item as Record<string, unknown>).text ?? (item as Record<string, unknown>).id ?? JSON.stringify(item)) : String(item));
+    return { text: res.text ?? '', basedOn };
   }
 
   async list(bankId: string, limit = 200): Promise<RecalledMemory[]> {

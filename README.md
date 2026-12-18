@@ -133,8 +133,11 @@ npm start            # Fastify serves the API AND the built SPA on :8787
 
 ```bash
 npm test             # backend unit + API-contract tests (forced offline, deterministic)
+npm run test:e2e     # Playwright browser tests against the production build
+npx playwright install chromium
 npm run smoke        # boots the real server and asserts the learning curve end-to-end
 npm run typecheck    # server + web, strict
+npm audit --audit-level=low
 ```
 
 ### Deploy on a free tier

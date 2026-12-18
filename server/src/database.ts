@@ -1,9 +1,9 @@
-import postgres, { type TransactionSql } from 'postgres';
+import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Decision, Incident, IncidentResult, Metrics, Outcome, RecalledMemory } from './types.js';
-import { SIGNATURE_BY_ID } from './catalog.js';
+import { SIGNATURE_BY_ID, SERVICE_BY_ID, VERSIONS, allowedActions } from './catalog.js';
 
 export const DEMO_WORKSPACE_ID = '10000000-0000-4000-8000-000000000001';
 export const DEMO_USER_ID = '00000000-0000-4000-8000-000000000001';

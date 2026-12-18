@@ -128,26 +128,19 @@ function ScenariosTab() {
     if (!id && scenarios[0]) setId(scenarios[0].id)
   }, [scenarios, id])
 
-  useEffect(() => {
-    if (!id) return
-    let alive = true
+  const execute = async () => {
+    if (!id || busy) return
     setBusy(true)
     setError(null)
-    api
-      .scenario(id)
-      .then((r) => {
-        if (alive) setRun(r)
-      })
-      .catch((e: unknown) => {
-        if (alive) setError(e instanceof Error ? e.message : String(e))
-      })
-      .finally(() => {
-        if (alive) setBusy(false)
-      })
-    return () => {
-      alive = false
+    setRun(null)
+    try {
+      setRun(await api.scenario(id))
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
     }
-  }, [id])
+  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -180,11 +173,24 @@ function ScenariosTab() {
             )
           })}
         </div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--stroke)] pt-4">
+          <p className="text-[12px] text-dim">A full replay runs 20 simulated incidents against both agents and writes learning records to the selected memory bank.</p>
+          <button type="button" className="btn btn-primary" onClick={() => void execute()} disabled={!id || busy}>
+            {busy ? <Repeat size={14} className="animate-spin" /> : <Repeat size={14} />}
+            {busy ? 'Running replay…' : 'Run selected scenario'}
+          </button>
+        </div>
       </Panel>
 
       {error && (
         <Panel bodyClassName="px-5 py-6" className="text-center">
           <p className="text-[13px] text-[var(--bad)]">{error}</p>
+        </Panel>
+      )}
+
+      {!busy && !run && !error && (
+        <Panel icon={<Repeat size={15} />} title="Scenario ready" subtitle="Choose a scenario, then start the replay when you are ready.">
+          <p className="text-[12.5px] text-dim">The replay is not started automatically. Running it will create simulated outcomes in the selected Hindsight bank.</p>
         </Panel>
       )}
 

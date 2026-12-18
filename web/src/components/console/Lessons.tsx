@@ -18,7 +18,8 @@ export function ReflectPanel({ refreshKey = 0, onRefreshed }: { refreshKey?: num
       setLesson(await api.lessons())
       onRefreshed?.()
     } catch (e: unknown) {
-      setLesson({ text: e instanceof Error ? e.message : 'reflection failed', basedOn: [] })
+      const message = e instanceof Error ? e.message : 'reflection failed'
+      setLesson({ text: '', basedOn: [], error: message })
     } finally {
       setBusy(false)
     }

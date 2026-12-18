@@ -10,10 +10,12 @@ test('landing navigation, console entry, and theme toggle work', async ({ page }
   await page.getByRole('button', { name: 'Open the live console' }).first().click();
   await expect(page.getByRole('heading', { name: 'Run the incident loop yourself' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Switch to light mode' }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const currentTheme = await page.locator('html').getAttribute('data-theme');
+  const nextTheme = currentTheme === 'light' ? 'dark' : 'light';
+  await page.getByRole('button', { name: `Switch to ${nextTheme} mode` }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', nextTheme);
+  await page.getByRole('button', { name: `Switch to ${currentTheme} mode` }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', currentTheme);
 
   await page.getByRole('button', { name: 'Story', exact: true }).click();
   await expect(page.getByRole('heading', { name: /The on-call agent that remembers/ })).toBeVisible();
@@ -29,6 +31,7 @@ test('simulator runs incidents, restores the session, and resets cleanly', async
   await page.getByRole('button', { name: '×3' }).click();
   await expect(page.getByRole('row')).toHaveCount(5);
   await page.reload();
+  await page.getByRole('button', { name: 'Console', exact: true }).click();
   await expect(page.getByRole('row')).toHaveCount(5);
 
   await page.getByRole('button', { name: 'Reset session' }).click();
@@ -48,8 +51,9 @@ test('scenario, graph, reflection, postmortem, and bank controls work', async ({
     data: { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' },
   });
   await page.getByRole('tab', { name: /Memory graph/ }).click();
-  await expect(page.locator('svg')).toBeVisible();
-  await page.locator('svg g g[transform^="translate"]').first().hover();
+  const graph = page.locator('svg[viewBox="0 0 900 540"]');
+  await expect(graph).toBeVisible();
+  await graph.locator('g g[transform^="translate"]').first().hover();
   await expect(page.getByText(/outcomes?/).last()).toBeVisible();
 
   await page.getByRole('tab', { name: /Journal/ }).click();

@@ -1,5 +1,3 @@
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
 CREATE TABLE IF NOT EXISTS app_users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email text NOT NULL UNIQUE,
@@ -309,8 +307,12 @@ CREATE POLICY idempotency_scope ON idempotency_records
   USING (workspace_id = app_current_workspace_id())
   WITH CHECK (workspace_id = app_current_workspace_id());
 
-CREATE POLICY audit_events_scope ON audit_events
-  USING (workspace_id = app_current_workspace_id())
+CREATE POLICY audit_events_read_scope ON audit_events
+  FOR SELECT
+  USING (workspace_id = app_current_workspace_id());
+
+CREATE POLICY audit_events_insert_scope ON audit_events
+  FOR INSERT
   WITH CHECK (workspace_id = app_current_workspace_id());
 
 CREATE POLICY outbox_events_scope ON outbox_events

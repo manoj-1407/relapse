@@ -97,7 +97,7 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
 
       {seen.has('scenarios') && (
         <div className={cn(tab === 'scenarios' ? '' : 'hidden')}>
-          <ScenariosTab refreshKey={refreshKey} />
+          <ScenariosTab />
         </div>
       )}
 
@@ -117,7 +117,7 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
 }
 
 /* ── Scenarios ─────────────────────────────────────────────────────────────── */
-function ScenariosTab({ refreshKey }: { refreshKey: number }) {
+function ScenariosTab() {
   const { scenarios } = useApp()
   const [id, setId] = useState('')
   const [run, setRun] = useState<ScenarioRun | null>(null)
@@ -147,7 +147,7 @@ function ScenariosTab({ refreshKey }: { refreshKey: number }) {
     return () => {
       alive = false
     }
-  }, [id, refreshKey])
+  }, [id])
 
   return (
     <div className="flex flex-col gap-5">

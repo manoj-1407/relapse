@@ -208,18 +208,18 @@ export class Database {
 
   async importOutcomes(bankId: string, memories: RecalledMemory[]): Promise<number> {
     if (!this.ready) throw new Error('PostgreSQL is not ready');
-    const rows = memories.filter((row): row is RecalledMemory & { serviceId: string; signatureId: string; version: string; action: string; outcome: Outcome } =>
+    const rows = memories.filter((row): row is RecalledMemory & { serviceId: string; signatureId: string; version: string; action: string; outcome: Outcome } => Boolean(
       row.kind === 'outcome' &&
       row.serviceId &&
       row.signatureId &&
       row.version &&
       row.action &&
       row.outcome &&
-      SERVICE_BY_ID.has(row.serviceId) &&
+      SERVICE_BY_ID.get(row.serviceId)?.signatures.includes(row.signatureId) &&
       SIGNATURE_BY_ID.has(row.signatureId) &&
       VERSIONS.includes(row.version as (typeof VERSIONS)[number]) &&
-      allowedActions(row.signatureId).includes(row.action),
-    );
+      allowedActions(row.signatureId).includes(row.action)
+    ));
     let imported = 0;
 
     for (let offset = 0; offset < rows.length; offset += 100) {

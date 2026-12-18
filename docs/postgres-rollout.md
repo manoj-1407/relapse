@@ -28,14 +28,13 @@ The server must authenticate the user and verify active workspace membership bef
 
 ## Required rollout sequence
 
-1. Provision a managed PostgreSQL instance and keep its connection string in the hosting provider's secret environment settings.
-2. Add a PostgreSQL driver and migration runner to the server workspace.
-3. CI validates the migration against a clean PostgreSQL instance; then run it against a staging database before application rollout.
-4. Add integration tests for RLS, composite tenant foreign keys, idempotency conflicts, transaction rollback and outbox claiming.
-5. Implement authentication and workspace membership checks before exposing tenant-scoped routes.
-6. Dual-write or backfill existing incident outcomes before switching policy reads to PostgreSQL.
-7. Enable PostgreSQL-backed sessions, decisions, outcomes and audit events.
-8. Keep Hindsight for semantic recall and reflection; PostgreSQL remains the transactional source of truth.
+1. Provision a managed PostgreSQL instance and create separate migration and restricted runtime roles.
+2. Configure `DATABASE_MIGRATION_URL` and `DATABASE_URL` as separate secrets.
+3. Apply migrations to staging and validate the runtime role before enabling persistence.
+4. CI validates migrations, tenant RLS, outcome persistence and session recovery against ephemeral PostgreSQL.
+5. Implement authentication and workspace membership checks before exposing tenant-scoped routes to customer data.
+6. Backfill existing outcomes before switching a live deployment's policy reads to PostgreSQL.
+7. Keep Hindsight for semantic recall and reflection; PostgreSQL is the exact transactional outcome store.
 
 ## Operational requirements
 
@@ -55,14 +54,16 @@ The schema and runtime repository are implemented, but production activation rem
 
 ## Runtime persistence implementation
 
-The server uses PostgreSQL as the exact outcome store while Hindsight remains the semantic memory layer. On first activation, it imports the existing Hindsight outcome history into PostgreSQL idempotently before serving requests; the import is capped at 10,000 records and fails startup rather than switching to an incomplete history. Runtime database access is enabled only when `DATABASE_URL` is present, `RELAPSE_DB_ENABLED=1`, and `RELAPSE_OFFLINE` is not enabled. This explicit flag prevents an uninitialized database URL from breaking the public demo.
+The server can use PostgreSQL as the exact outcome store while Hindsight remains the semantic memory layer. Runtime database access is disabled by default and requires `RELAPSE_DB_ENABLED=1`, `DATABASE_URL`, and `RELAPSE_OFFLINE` unset.
 
 The application uses a bounded connection pool and wraps tenant-owned reads and writes in transactions that set `app.workspace_id` and `app.user_id` with transaction-local settings. Verified demo outcomes are written transactionally to incidents, decisions, outcomes, incident events, audit events and the outbox. Exact outcome history is read from PostgreSQL before the agent chooses an action; Hindsight remains responsible for semantic recall and postmortem notes.
 
-The migration runner provisions a non-login `relapse_app` role with table grants. Application transactions execute under that role with transaction-local tenant context. The migration connection must be permitted to create/grant roles. Apply migrations with a dedicated migration-role connection:
+Create two database roles before rollout. `relapse_migrator` must own the schema objects and have migration DDL privileges. `relapse_app` must not own tables, be a member of `relapse_migrator`, or have `BYPASSRLS`; grant it only the required DML and sequence privileges. Configure a separate connection string for each role.
+
+Apply migrations with the dedicated migration-role connection:
 
 ```sh
-DATABASE_MIGRATION_URL=postgres://... npm run migrate
+DATABASE_MIGRATION_URL=postgres://relapse_migrator:... npm run migrate
 ```
 
-For controlled startup migrations, set `DATABASE_MIGRATION_URL` and `RELAPSE_DB_MIGRATE=1`. Set `RELAPSE_DB_ENABLED=1` only after migrations succeed. The runtime connection remains `DATABASE_URL` and must be a role that can `SET ROLE relapse_app` (the migration runner grants membership to the migration connection role). Do not use the migration owner as the long-lived application role. The current demo workspace is a single shared demonstration tenant; this does not implement end-user authentication or multi-tenant SaaS access control.
+For controlled startup migrations, set `DATABASE_MIGRATION_URL` and `RELAPSE_DB_MIGRATE=1`; this is not enabled by default. Set `RELAPSE_DB_ENABLED=1` only after migrations are applied and the runtime role is validated. The runtime connection remains `DATABASE_URL`. The current demo workspace is a single shared tenant without end-user authentication. It is not a secure multi-tenant SaaS deployment, and the public simulation outcomes are synthetic rather than independently verified production incidents.

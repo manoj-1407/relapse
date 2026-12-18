@@ -59,10 +59,15 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', (
     await database.persistOutcome(incident, decision, 'failed');
     await database.persistOutcome(incident, { ...decision, action: 'increase_pool' }, 'worked');
 
+    const crossIncident = { ...incident, serviceId: 'payments-gateway' };
+    await database.persistOutcome(crossIncident, { ...decision, incident: crossIncident, action: 'raise_pool_size' }, 'worked');
+
     const outcomes = await database.listOutcomes(incident.serviceId, incident.signatureId);
     expect(outcomes.length).toBeGreaterThanOrEqual(2);
     expect(outcomes.some((row) => row.action === 'restart_pods' && row.outcome === 'failed')).toBe(true);
     expect(outcomes.some((row) => row.action === 'increase_pool' && row.outcome === 'worked')).toBe(true);
+    const crossService = await database.listCrossServiceOutcomes(incident.signatureId, incident.serviceId);
+    expect(crossService.some((row) => row.serviceId === 'payments-gateway' && row.action === 'raise_pool_size' && row.outcome === 'worked')).toBe(true);
   });
 
   it('imports Hindsight history idempotently before switching exact reads to PostgreSQL', async () => {

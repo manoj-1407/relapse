@@ -115,7 +115,8 @@ npm run dev          # http://localhost:5173  (web)  +  http://localhost:8787 (a
 ```bash
 cp .env.example .env
 #   HINDSIGHT_API_KEY=...      # https://ui.hindsight.vectorize.io  (promo MEMHACK1218 = $50 credits)
-#   LLM_API_KEY=...            # Groq free tier: https://groq.com
+#   LLM_API_KEY=...            # Groq / OpenAI-compatible provider
+#   GEMINI_API_KEY=...         # alternatively, Gemini-only config is detected automatically
 npm run dev
 ```
 
@@ -131,7 +132,7 @@ npm start            # Fastify serves the API AND the built SPA on :8787
 ### Tests
 
 ```bash
-npm test             # 43 backend unit + API-contract tests (forced offline, deterministic)
+npm test             # backend unit + API-contract tests (forced offline, deterministic)
 npm run smoke        # boots the real server and asserts the learning curve end-to-end
 npm run typecheck    # server + web, strict
 ```
@@ -214,7 +215,7 @@ relapse/
 
 ## 10. Tech stack
 
-**Backend** Fastify 5 · TypeScript · `@vectorize-io/hindsight-client` · `openai` SDK (Groq default: `openai/gpt-oss-120b`, fallback `qwen/qwen3-32b`) · vitest 3
+**Backend** Fastify 5 · TypeScript · `@vectorize-io/hindsight-client` · `openai` SDK (Groq default: `openai/gpt-oss-120b` / Gemini 2.5 Flash when GEMINI_API_KEY is used alone) · vitest 3
 **Frontend** React 19 · Vite · Tailwind v4 · d3-force · lucide-react
 **Memory** Hindsight (Vectorize) — `createBank / retain / recall / reflect`
 

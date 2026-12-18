@@ -40,7 +40,7 @@ async function applyMigrations(client: Client): Promise<void> {
 
   const files = (await readdir(migrationDirectory))
     .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
-    .sort();
+    .sort((a, b) => Number(a.match(/^\d+/)?.[0]) - Number(b.match(/^\d+/)?.[0]));
 
   for (const name of files) {
     const version = Number(name.match(/^\d+/)?.[0]);
@@ -52,6 +52,12 @@ async function applyMigrations(client: Client): Promise<void> {
 
     const source = await readFile(resolve(migrationDirectory, name), 'utf8');
     await client.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(741923810)`;
+      const applied = await tx`SELECT name FROM schema_migrations WHERE version = ${version}`;
+      if (applied.length) {
+        if (applied[0]?.name !== name) throw new Error(`Migration version ${version} was already applied as a different file.`);
+        return;
+      }
       await tx.unsafe(source);
       await tx`INSERT INTO schema_migrations (version, name) VALUES (${version}, ${name})`;
     });

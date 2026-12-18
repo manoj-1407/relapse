@@ -53,6 +53,9 @@ export interface RecalledMemory {
   version?: string
   outcome?: Outcome
   serviceId?: string
+  signatureId?: string
+  tags?: string[]
+  at?: string
 }
 
 export interface TraceStep {

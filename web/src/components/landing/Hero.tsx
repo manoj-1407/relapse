@@ -37,8 +37,8 @@ export function Hero({ onConsole, onScroll }: { onConsole: () => void; onScroll:
           <p className="balance mt-6 max-w-[56ch] text-[16px] leading-relaxed text-muted">
             Every SRE team has the same scar: the same incident, the same wrong fix, the same 3&nbsp;a.m. page. Relapse gives
             your on-call agent a <span className="font-medium text-[var(--fg)]">longitudinal memory</span> — it records what
-            actually happened, refuses to repeat a fix that already failed on that service and version, reuses the fix that
-            worked, and hands that knowledge to every other service for free.
+            actually happened, uses service and version history to avoid repeating failed fixes, reuses verified actions,
+            and transfers relevant lessons across services.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">

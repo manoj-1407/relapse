@@ -77,6 +77,23 @@ describe('Relapse.decide (memory agent)', () => {
     expect(d.action).not.toBe('raise_pool_size');
   });
 
+  it('uses original timestamps when semantic recall returns outcomes out of order', async () => {
+    const { agent, memory } = fresh();
+    await memory.retain('test-bank', "On checkout-api v2, for 'db-pool-exhaustion', the action raise_pool_size worked.", {
+      tags: ['service:checkout-api', 'sig:db-pool-exhaustion', 'kind:outcome'],
+      metadata: { kind: 'outcome', service: 'checkout-api', version: 'v2', action: 'raise_pool_size', outcome: 'worked', at: '2026-01-01T00:00:00.000Z' },
+      timestamp: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    await memory.retain('test-bank', "On checkout-api v2, for 'db-pool-exhaustion', the action raise_pool_size failed.", {
+      tags: ['service:checkout-api', 'sig:db-pool-exhaustion', 'kind:outcome'],
+      metadata: { kind: 'outcome', service: 'checkout-api', version: 'v2', action: 'raise_pool_size', outcome: 'failed', at: '2026-01-02T00:00:00.000Z' },
+      timestamp: new Date('2026-01-02T00:00:00.000Z'),
+    });
+    const decision = await agent.decide(INC, { useMemory: true });
+    expect(decision.banned).toContain('raise_pool_size');
+    expect(decision.proven).not.toContain('raise_pool_size');
+  });
+
   it('ignores remembered actions outside the signature allowlist', async () => {
     const { agent, ledger } = fresh();
     ledger.add({ serviceId: INC.serviceId, signatureId: INC.signatureId, version: INC.version, action: 'delete_database', outcome: 'worked', at: 't1' });

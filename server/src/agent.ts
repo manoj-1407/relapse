@@ -158,11 +158,11 @@ export class Relapse {
 
     // Merge the semantic recall with the exact ledger for a bulletproof ban list.
     const ledgerRows = this.ledger.history(inc.serviceId, inc.signatureId);
-    const merged = [...fromRecalled(recalled), ...fromLedger(ledgerRows)];
+    const merged = [...fromRecalled(recalled), ...fromLedger(ledgerRows)].filter((row) => allowedIds.includes(row.action));
     const { banned, proven, stale } = judge(merged, inc.version);
 
     // Cross-service knowledge: the same signature+version solved (or broken) elsewhere.
-    const transferRows = this.ledger.crossService(inc.signatureId, inc.version, inc.serviceId);
+    const transferRows = this.ledger.crossService(inc.signatureId, inc.version, inc.serviceId).filter((row) => allowedIds.includes(row.action));
     const crossJudged = judge(fromLedger(transferRows), inc.version);
     const transfer = new Set(
       [...crossJudged.proven].filter((a) => !banned.has(a) && !proven.has(a)),

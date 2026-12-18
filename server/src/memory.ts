@@ -66,7 +66,19 @@ export function toRecalled(row: unknown): RecalledMemory {
     outcome: (meta.outcome as Outcome) ?? (tagValue('outcome:') as Outcome | undefined) ?? (match?.[2]?.toLowerCase() as Outcome | undefined),
     serviceId: (meta.service as string) ?? tagValue('service:') ?? incident?.[1],
     signatureId: (meta.signature as string) ?? tagValue('sig:') ?? incident?.[3],
-    at: typeof meta.at === 'string' ? meta.at : typeof r.timestamp === 'string' ? r.timestamp : undefined,
+    at: typeof meta.at === 'string'
+      ? meta.at
+      : typeof r.timestamp === 'string'
+        ? r.timestamp
+        : typeof r.mentioned_at === 'string'
+          ? r.mentioned_at
+          : typeof r.date === 'string'
+            ? r.date
+            : typeof r.occurred_start === 'string'
+              ? r.occurred_start
+              : typeof r.timestamp === 'number'
+                ? new Date(r.timestamp).toISOString()
+                : undefined,
   };
 }
 

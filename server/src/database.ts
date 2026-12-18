@@ -35,11 +35,11 @@ async function applyMigrations(client: Client): Promise<void> {
 
   for (const name of files) {
     const version = Number(name.match(/^\d+/)?.[0]);
-    const applied = await client`SELECT version FROM schema_migrations WHERE version = ${version}`;
-    if (applied.length) continue;
-
     const source = await readFile(resolve(migrationDirectory, name), 'utf8');
     await client.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(741923810)`;
+      const applied = await tx`SELECT version FROM schema_migrations WHERE version = ${version}`;
+      if (applied.length) return;
       await tx`SELECT set_config('app.workspace_id', ${DEMO_WORKSPACE_ID}, true)`;
       await tx`SELECT set_config('app.user_id', ${DEMO_USER_ID}, true)`;
       await tx.unsafe(source);

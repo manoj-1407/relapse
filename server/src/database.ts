@@ -272,8 +272,8 @@ export class Database {
           workspace_id, session_key, results, metrics, failed_actions, next_index, updated_at
         )
         VALUES (
-          ${DEMO_WORKSPACE_ID}, 'public-demo', ${tx.json(state.results.slice(-500))},
-          ${tx.json(state.metrics)}, ${tx.json(state.failedActions)}, ${state.index}, now()
+          ${DEMO_WORKSPACE_ID}, 'public-demo', ${JSON.stringify(state.results.slice(-500))}::jsonb,
+          ${JSON.stringify(state.metrics)}::jsonb, ${JSON.stringify(state.failedActions)}::jsonb, ${state.index}, now()
         )
         ON CONFLICT (workspace_id, session_key) DO UPDATE SET
           results = EXCLUDED.results,

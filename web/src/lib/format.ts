@@ -56,6 +56,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   model: 'LLM reasoning',
   policy: 'Policy',
   offline: 'Heuristic',
+  fallback: 'Local fallback',
 }
 
 export const SOURCE_TONE: Record<string, 'ok' | 'brand' | 'info' | 'warn' | 'muted'> = {
@@ -64,4 +65,5 @@ export const SOURCE_TONE: Record<string, 'ok' | 'brand' | 'info' | 'warn' | 'mut
   model: 'info',
   policy: 'warn',
   offline: 'muted',
+  fallback: 'warn',
 }

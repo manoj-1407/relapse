@@ -26,6 +26,7 @@ export interface MemoryBackend {
 }
 
 const OUTCOME_RE = /the action ([a-z_]+) (worked|failed)/i;
+const INCIDENT_RE = /^On ([a-z0-9_-]+) ([a-z0-9_.-]+), for '([^']+)'/i;
 
 /** Pull a RecalledMemory out of whatever Hindsight returns for a result row. */
 function normalizeTags(value: unknown): string[] {
@@ -47,18 +48,19 @@ export function toRecalled(row: unknown): RecalledMemory {
   const tagValue = (prefix: string) => tags.find((tag) => tag.startsWith(prefix))?.slice(prefix.length);
   const kind = (meta.kind as RecalledMemory['kind']) ??
     (tagValue('kind:') as RecalledMemory['kind'] | undefined) ??
-    'outcome';
+    (r.type === 'observation' ? 'observation' : 'outcome');
   const match = OUTCOME_RE.exec(text);
+  const incident = INCIDENT_RE.exec(text);
   return {
     text,
     kind,
     tags,
     score: typeof r.score === 'number' ? r.score : undefined,
     action: (meta.action as string) ?? tagValue('action:') ?? match?.[1],
-    version: (meta.version as string) ?? tagValue('version:'),
+    version: (meta.version as string) ?? tagValue('version:') ?? incident?.[2],
     outcome: (meta.outcome as Outcome) ?? (tagValue('outcome:') as Outcome | undefined) ?? (match?.[2]?.toLowerCase() as Outcome | undefined),
-    serviceId: (meta.service as string) ?? tagValue('service:'),
-    signatureId: (meta.signature as string) ?? tagValue('sig:'),
+    serviceId: (meta.service as string) ?? tagValue('service:') ?? incident?.[1],
+    signatureId: (meta.signature as string) ?? tagValue('sig:') ?? incident?.[3],
     at: typeof meta.at === 'string' ? meta.at : typeof r.timestamp === 'string' ? r.timestamp : undefined,
   };
 }
@@ -92,9 +94,9 @@ class HindsightMemory implements MemoryBackend {
     try {
       await this.client.createBank(bankId, {
         name: 'Relapse On-Call',
-        mission:
-          'You are the long-term memory of an on-call SRE agent. Remember which remediation actions worked ' +
-          'and which failed, on which service version, so the agent never repeats a failed fix.',
+        background:
+          'Long-term memory for an on-call SRE agent. Remember which remediation actions worked ' +
+          'and which failed, on which service version, so the agent avoids repeating failed fixes.',
         disposition: { skepticism: 4, literalism: 5, empathy: 2 },
       });
     } catch (error) {

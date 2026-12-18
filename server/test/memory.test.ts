@@ -42,6 +42,19 @@ describe('Hindsight recall normalization', () => {
     expect(matchesTags(recalled, ['sig:db-pool-exhaustion', 'kind:outcome'])).toBe(true);
   });
 
+  it('extracts service, version, signature and outcome from retained text when metadata is omitted', () => {
+    const recalled = toRecalled({
+      text: "On checkout-api v2, for 'db-pool-exhaustion' (pool errors), the action kill_long_transactions worked.",
+      type: 'experience',
+    });
+
+    expect(recalled.serviceId).toBe('checkout-api');
+    expect(recalled.version).toBe('v2');
+    expect(recalled.signatureId).toBe('db-pool-exhaustion');
+    expect(recalled.action).toBe('kill_long_transactions');
+    expect(recalled.outcome).toBe('worked');
+  });
+
   it('supports tag objects returned by the memory API', () => {
     const recalled = toRecalled({
       text: 'A paraphrased memory.',

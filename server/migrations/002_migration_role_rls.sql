@@ -1,8 +1,8 @@
 CREATE OR REPLACE FUNCTION app_is_migration_role() RETURNS boolean
 LANGUAGE sql STABLE
-AS $$$$
+AS $$
   SELECT current_user = 'relapse_migrator'
-$$$$;
+$$;
 
 DROP POLICY IF EXISTS workspace_scope ON workspaces;
 CREATE POLICY workspace_scope ON workspaces USING (app_is_migration_role() OR id = app_current_workspace_id()) WITH CHECK (app_is_migration_role() OR id = app_current_workspace_id());

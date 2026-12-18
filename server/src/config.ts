@@ -17,6 +17,7 @@ for (const candidate of [
 const flag = (value: string | undefined) => value === '1' || value === 'true' || value === 'yes';
 
 const forcedOffline = flag(process.env.RELAPSE_OFFLINE);
+const geminiOnly = Boolean(process.env.GEMINI_API_KEY && !process.env.LLM_API_KEY && !process.env.OPENAI_API_KEY);
 
 export const config = {
   port: Number(process.env.PORT ?? 8787),
@@ -28,10 +29,10 @@ export const config = {
   },
 
   llm: {
-    apiKey: process.env.LLM_API_KEY ?? process.env.GEMINI_API_KEY ?? process.env.OPENAI_API_KEY ?? '',
-    baseUrl: process.env.LLM_BASE_URL ?? 'https://api.groq.com/openai/v1',
-    model: process.env.LLM_MODEL ?? 'openai/gpt-oss-120b',
-    fallbackModel: process.env.LLM_FALLBACK_MODEL ?? 'qwen/qwen3-32b',
+    apiKey: process.env.LLM_API_KEY ?? process.env.OPENAI_API_KEY ?? process.env.GEMINI_API_KEY ?? '',
+    baseUrl: process.env.LLM_BASE_URL ?? (geminiOnly ? 'https://generativelanguage.googleapis.com/v1beta/openai/' : 'https://api.groq.com/openai/v1'),
+    model: process.env.LLM_MODEL ?? (geminiOnly ? 'gemini-2.5-flash' : 'openai/gpt-oss-120b'),
+    fallbackModel: process.env.LLM_FALLBACK_MODEL ?? (geminiOnly ? 'gemini-2.0-flash-lite' : 'qwen/qwen3-32b'),
   },
 
   forcedOffline,

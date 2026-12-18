@@ -136,6 +136,7 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
 export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
   const [snap, setSnap] = useState<MemorySnapshot | null>(null)
   const [busy, setBusy] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const memoryRows = snap?.memories.filter((row) => row.kind === 'outcome') ?? []
   const rows = memoryRows.length ? memoryRows : snap?.ledger ?? []
 
@@ -143,8 +144,9 @@ export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
     setBusy(true)
     try {
       setSnap(await api.memory())
-    } catch {
-      /* ignore */
+      setLoadError(null)
+    } catch (e: unknown) {
+      setLoadError(e instanceof Error ? e.message : 'Could not load the memory bank.')
     } finally {
       setBusy(false)
     }
@@ -168,7 +170,12 @@ export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
         </div>
       }
     >
-      {!snap ? (
+      {!snap && loadError ? (
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-[12.5px] text-[var(--warn)]">{loadError}</p>
+          <button type="button" className="btn btn-sm" onClick={load}>Retry</button>
+        </div>
+      ) : !snap ? (
         <SkeletonText lines={6} />
       ) : snap.error ? (
         <p className="text-[12.5px] text-[var(--warn)]">{snap.error}</p>

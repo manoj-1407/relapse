@@ -55,6 +55,17 @@ describe('Hindsight recall normalization', () => {
     expect(recalled.outcome).toBe('worked');
   });
 
+  it('normalizes timestamps and fact types from paginated Hindsight memory records', () => {
+    const recalled = toRecalled({
+      text: outcomeText,
+      fact_type: 'experience',
+      date: '2026-12-17T10:30:00.000Z',
+    });
+
+    expect(recalled.kind).toBe('outcome');
+    expect(recalled.at).toBe('2026-12-17T10:30:00.000Z');
+  });
+
   it('supports tag objects returned by the memory API', () => {
     const recalled = toRecalled({
       text: 'A paraphrased memory.',
@@ -104,6 +115,18 @@ describe('OfflineMemory', () => {
     const all = await mem.list('bank');
     expect(all).toHaveLength(3);
     expect(all[0]!.text).toContain('pool size must track');
+  });
+
+  it('filters and paginates retained outcomes by exact tags', async () => {
+    const mem = await seeded();
+    const first = await mem.list('bank', 1, { tags: ['sig:db-pool-exhaustion', 'kind:outcome'] });
+    const second = await mem.list('bank', 1, { tags: ['sig:db-pool-exhaustion', 'kind:outcome'], offset: 1 });
+
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(first[0]!.kind).toBe('outcome');
+    expect(second[0]!.kind).toBe('outcome');
+    expect(first[0]!.text).not.toBe(second[0]!.text);
   });
 
   it('reflects honestly when empty and summarises once trained', async () => {

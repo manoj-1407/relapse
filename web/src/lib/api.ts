@@ -128,9 +128,11 @@ export async function streamIncident(
         case 'done':
           handlers.onDone?.(payload as { metrics: Metrics })
           break
-        case 'error':
-          handlers.onError?.(payload as { message: string })
-          break
+        case 'error': {
+          const error = payload as { message: string }
+          handlers.onError?.(error)
+          throw new Error(error.message)
+        }
         default:
           break
       }

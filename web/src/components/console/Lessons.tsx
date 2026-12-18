@@ -203,7 +203,7 @@ export function BankInspector({ refreshKey = 0 }: { refreshKey?: number }) {
                   <td className="num py-1.5 pr-3 text-dim">{row.version ?? '—'}</td>
                   <td className="num py-1.5 pr-3">{row.action ?? '—'}</td>
                   <td className="py-1.5 pr-3">
-                    <Pill tone={row.outcome === 'worked' ? 'ok' : row.outcome === 'failed' ? 'bad' : 'muted'}>{row.outcome ?? row.kind ?? 'unknown'}</Pill>
+                    <Pill tone={row.outcome === 'worked' ? 'ok' : row.outcome === 'failed' ? 'bad' : 'muted'}>{row.outcome ?? ('kind' in row ? row.kind : 'unknown')}</Pill>
                   </td>
                   <td className="py-1.5 pr-3 text-right text-faint">{row.at ? relTime(row.at) : '—'}</td>
                 </tr>

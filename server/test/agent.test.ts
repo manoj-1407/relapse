@@ -99,6 +99,15 @@ describe('Relapse.decide (memory agent)', () => {
     expect(d.transfer).toContain('kill_long_transactions');
   });
 
+  it('escalates when every permitted action has failed on the current version', async () => {
+    const { agent, ledger } = fresh();
+    const actions = ['raise_pool_size', 'kill_long_transactions', 'add_pgbouncer', 'rollback_deploy', 'scale_replicas', 'restart_pods'];
+    actions.forEach((action, index) => ledger.add({ serviceId: INC.serviceId, signatureId: INC.signatureId, version: INC.version, action, outcome: 'failed', at: `t${index}` }));
+    const decision = await agent.decide(INC, { useMemory: true });
+    expect(decision.action).toBe('escalate');
+    expect(decision.banned).toHaveLength(actions.length);
+  });
+
   it('escalates to a human after MAX_STRIKES failed fixes', async () => {
     const { agent, ledger } = fresh();
     const failed = ['raise_pool_size', 'kill_long_transactions', 'add_pgbouncer'];

@@ -9,6 +9,12 @@ VALUES
   ('00000000-0000-4000-8000-000000000002', 'two@example.test', 'Two')
 ON CONFLICT (id) DO NOTHING;
 
+INSERT INTO app_users (id, email, display_name)
+VALUES
+  ('00000000-0000-4000-8000-000000000001', 'one@example.test', 'One'),
+  ('00000000-0000-4000-8000-000000000002', 'two@example.test', 'Two')
+ON CONFLICT (id) DO NOTHING;
+
 INSERT INTO workspaces (id, slug, name)
 VALUES
   ('10000000-0000-4000-8000-000000000001', 'one', 'Workspace One'),

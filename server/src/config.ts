@@ -25,7 +25,7 @@ export const config = {
 
   hindsight: {
     apiKey: process.env.HINDSIGHT_API_KEY ?? '',
-    baseUrl: process.env.HINDSIGHT_BASE_URL ?? 'https://api.hindsight.vectorize.io',
+    baseUrl: process.env.HINDSIGHT_BASE_URL ?? 'https://api.hindsight.ai',
   },
 
   llm: {

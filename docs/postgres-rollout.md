@@ -50,7 +50,7 @@ The server must authenticate the user and verify active workspace membership bef
 
 ## Current status
 
-The schema and runtime repository are implemented, but production activation remains an explicit deployment step. CI validates SQL execution, RLS behavior, outcome persistence and session restoration against ephemeral PostgreSQL instances. A successful CI run does not prove connectivity to the configured Neon database. The demo remains a single shared tenant without end-user authentication.
+The schema and runtime repository are implemented, but production activation remains an explicit deployment step. CI validates SQL execution, RLS behavior, outcome persistence and session restoration against ephemeral PostgreSQL instances. A successful CI run does not prove connectivity to the configured Neon database. The demo remains a single shared tenant without end-user authentication. The outbox currently records transactional events but has no delivery worker; workflow, approval and integration tables are schema foundations, not complete runtime features.
 
 
 ## Runtime persistence implementation

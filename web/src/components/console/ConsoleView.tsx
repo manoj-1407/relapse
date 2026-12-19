@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Activity, ArrowRight, BookOpen, GitBranch, Lightbulb, LockKeyhole, LogIn, LogOut, Network, Repeat, ShieldCheck, TerminalSquare } from 'lucide-react'
+import { Activity, BookOpen, GitBranch, Lightbulb, LockKeyhole, LogIn, LogOut, Network, Repeat, ShieldCheck, TerminalSquare } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { cn } from '../../lib/format'

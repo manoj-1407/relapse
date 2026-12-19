@@ -335,12 +335,18 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     if (!scenario) return reply.code(422).send({ error: 'unknown scenario' });
     const now = Date.now();
     const recent = (scenarioRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
-    if (recent.length >= 5) {
+    const globalRecent = (scenarioRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+    if (recent.length >= 5 || globalRecent.length >= 40) {
       reply.header('retry-after', '600');
       return reply.code(429).send({ error: 'public scenario limit reached; retry in ten minutes' });
     }
     recent.push(now);
+    globalRecent.push(now);
     scenarioRequests.set(req.ip, recent);
+    scenarioRequests.set('__global__', globalRecent);
+    if (scenarioRequests.size > 5000) {
+      for (const [key, timestamps] of scenarioRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) scenarioRequests.delete(key);
+    }
     return runScenario({ memory: ctx.memory, baseBank: ctx.bank }, scenario);
   });
 

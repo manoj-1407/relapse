@@ -107,8 +107,18 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
       '/api/incident', '/api/incident/stream', '/api/postmortem', '/api/reset',
       '/api/memory', '/api/graph', '/api/session', '/api/lessons',
     ]);
-    if (protectedPaths.has(path) && (!config.auth.enabled || !isAuthenticated(request))) {
-      return reply.code(config.auth.enabled ? 401 : 503).send({ error: config.auth.enabled ? 'operator authentication required' : 'operator authentication is not configured; this endpoint is disabled' });
+    if (protectedPaths.has(path)) {
+      const origin = request.headers.origin;
+      if (origin) {
+        try {
+          if (new URL(origin).host !== request.headers.host) return reply.code(403).send({ error: 'cross-origin request denied' });
+        } catch {
+          return reply.code(403).send({ error: 'invalid request origin' });
+        }
+      }
+      if (!config.auth.enabled || !isAuthenticated(request)) {
+        return reply.code(config.auth.enabled ? 401 : 503).send({ error: config.auth.enabled ? 'operator authentication required' : 'operator authentication is not configured; this endpoint is disabled' });
+      }
     }
   });
 
@@ -128,9 +138,13 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
       reply.header('retry-after', '900');
       return reply.code(429).send({ error: 'too many sign-in attempts; retry in fifteen minutes' });
     }
+    if (loginAttempts.size > 5000) {
+      for (const [ip, timestamps] of loginAttempts) if (!timestamps.some((timestamp) => now - timestamp < 15 * 60_000)) loginAttempts.delete(ip);
+    }
     const body = request.body as { email?: unknown; password?: unknown };
     const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body?.password === 'string' ? body.password : '';
+    if (email.length > 320 || password.length > 1024) return reply.code(422).send({ error: 'invalid credentials payload' });
     const supplied = scryptSync(password, config.auth.passwordSalt, 64);
     const expected = Buffer.from(config.auth.passwordHash, 'hex');
     const validPassword = supplied.length === expected.length && timingSafeEqual(supplied, expected);

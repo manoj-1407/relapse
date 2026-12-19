@@ -1,4 +1,5 @@
 import fastifyStatic from '@fastify/static';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -23,6 +24,41 @@ interface IncidentBody {
   version?: string;
 }
 
+function cookieValue(header: string | undefined, name: string): string | null {
+  const item = header?.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
+  return item ? decodeURIComponent(item.slice(name.length + 1)) : null;
+}
+
+function signToken(subject: string): string {
+  const payload = Buffer.from(JSON.stringify({ sub: subject, exp: Math.floor(Date.now() / 1000) + 60 * 60 * 8 })).toString('base64url');
+  const signature = createHmac('sha256', config.auth.secret).update(payload).digest('base64url');
+  return `${payload}.${signature}`;
+}
+
+function validToken(token: string | null): boolean {
+  if (!token || !config.auth.enabled) return false;
+  const [payload, signature] = token.split('.');
+  if (!payload || !signature) return false;
+  const expected = createHmac('sha256', config.auth.secret).update(payload).digest();
+  let actual: Buffer;
+  try {
+    actual = Buffer.from(signature, 'base64url');
+  } catch {
+    return false;
+  }
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return false;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { sub?: string; exp?: number };
+    return claims.sub === config.auth.email && typeof claims.exp === 'number' && claims.exp > Date.now() / 1000;
+  } catch {
+    return false;
+  }
+}
+
+function isAuthenticated(request: { headers: { cookie?: string } }): boolean {
+  return validToken(cookieValue(request.headers.cookie, 'relapse_session'));
+}
+
 function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
   if (!body?.serviceId || !body?.signatureId || !body?.version) return null;
   const service = SERVICES.find((s) => s.id === body.serviceId);
@@ -39,22 +75,62 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     await ctx.database?.close();
   });
   app.addHook('onRequest', async (request, reply) => {
-    if (request.method !== 'POST' || !request.url.startsWith('/api/')) return;
-    const now = Date.now();
-    const key = request.ip;
-    const recent = (requests.get(key) ?? []).filter((timestamp) => now - timestamp < 60_000);
-    if (recent.length >= 30) {
-      reply.header('retry-after', '60');
-      return reply.code(429).send({ error: 'rate limit exceeded; retry in one minute' });
+    if (!request.url.startsWith('/api/')) return;
+    if (request.method === 'POST') {
+      const now = Date.now();
+      const key = request.ip;
+      const recent = (requests.get(key) ?? []).filter((timestamp) => now - timestamp < 60_000);
+      if (recent.length >= 30) {
+        reply.header('retry-after', '60');
+        return reply.code(429).send({ error: 'rate limit exceeded; retry in one minute' });
+      }
+      recent.push(now);
+      requests.set(key, recent);
+      if (requests.size > 5000) {
+        for (const [ip, timestamps] of requests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) requests.delete(ip);
+      }
     }
-    recent.push(now);
-    requests.set(key, recent);
-    if (requests.size > 5000) {
-      for (const [ip, timestamps] of requests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) requests.delete(ip);
+
+    const path = request.url.split('?')[0];
+    const protectedPaths = new Set([
+      '/api/incident', '/api/incident/stream', '/api/postmortem', '/api/reset',
+      '/api/memory', '/api/graph', '/api/session', '/api/lessons',
+    ]);
+    if (config.auth.enabled && protectedPaths.has(path) && !isAuthenticated(request)) {
+      return reply.code(401).send({ error: 'operator authentication required' });
     }
   });
 
   const offline = !config.memoryOnline && !config.llmOnline;
+
+  app.get('/api/auth/session', async (request) => ({
+    configured: config.auth.enabled,
+    authenticated: isAuthenticated(request),
+    email: isAuthenticated(request) ? config.auth.email : null,
+  }));
+
+  app.post('/api/auth/login', async (request, reply) => {
+    if (!config.auth.enabled) return reply.code(503).send({ error: 'Operator authentication is not configured on this deployment.' });
+    const body = request.body as { email?: unknown; password?: unknown };
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    const supplied = createHash('sha256').update(password).digest();
+    const expected = Buffer.from(config.auth.passwordHash, 'hex');
+    const validPassword = supplied.length === expected.length && timingSafeEqual(supplied, expected);
+    if (email !== config.auth.email.toLowerCase() || !validPassword) {
+      return reply.code(401).send({ error: 'Invalid email or password.' });
+    }
+    const token = signToken(config.auth.email);
+    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    reply.header('set-cookie', `relapse_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure}`);
+    return { authenticated: true, email: config.auth.email };
+  });
+
+  app.post('/api/auth/logout', async (_request, reply) => {
+    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    reply.header('set-cookie', `relapse_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`);
+    return { authenticated: false };
+  });
 
   app.get('/api/health', async () => ({ ok: true, uptime: process.uptime(), database: ctx.database?.ready ?? false }));
 
@@ -80,6 +156,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     ledgerSize: ctx.ledger.size,
     versions: VERSIONS,
     forcedOffline: config.forcedOffline,
+    auth: { configured: config.auth.enabled },
     database: { configured: Boolean(process.env.DATABASE_URL), enabled: config.database.enabled, online: Boolean(ctx.database?.ready && !ctx.database.error), error: ctx.database?.error ? 'unavailable' : null },
   }));
 

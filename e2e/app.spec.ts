@@ -45,14 +45,14 @@ test('public visitor is restricted to the isolated scenario lab', async ({ page 
 
 test('operator can replay a scenario and inspect memory views', async ({ page }) => {
   await page.getByRole('button', { name: 'Open operator console' }).click();
-  await page.getByRole('button', { name: /Scenarios/ }).click();
+  await page.getByRole('tab', { name: /Scenarios/ }).click();
   await page.getByRole('button', { name: 'Run scenario' }).click();
   await expect(page.getByRole('heading', { name: /The v2 migration/ })).toBeVisible({ timeout: 60_000 });
 
   await page.request.post('/api/incident', { data: { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' } });
-  await page.getByRole('button', { name: /Memory graph/ }).click();
+  await page.getByRole('tab', { name: /Memory graph/ }).click();
   await expect(page.locator('svg[viewBox="0 0 900 540"]')).toBeVisible({ timeout: 30_000 });
 
-  await page.getByRole('button', { name: /Learning journal/ }).click();
+  await page.getByRole('tab', { name: /Learning journal/ }).click();
   await expect(page.getByText('Ask the agent what it has learned')).toBeVisible();
 });

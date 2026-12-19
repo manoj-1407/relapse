@@ -102,7 +102,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
       }
     }
 
-    const path = request.url.split('?')[0];
+    const path = request.url.split('?')[0] ?? '';
     const protectedPaths = new Set([
       '/api/incident', '/api/incident/stream', '/api/postmortem', '/api/reset',
       '/api/memory', '/api/graph', '/api/session', '/api/lessons',

@@ -9,10 +9,19 @@ import { buildServer } from '../src/server.js';
 describe('HTTP API', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
   let ctx: Context;
+  let authCookie = '';
+  const request = (options: Parameters<typeof app.inject>[0]) => request({
+    ...options,
+    headers: { ...(options.headers as Record<string, string> | undefined), cookie: authCookie },
+  });
 
   beforeAll(async () => {
     ctx = new Context();
     app = await buildServer(ctx);
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'operator@example.test', password: 'test-operator-password' } });
+    expect(login.statusCode).toBe(200);
+    const cookie = login.headers['set-cookie'];
+    authCookie = Array.isArray(cookie) ? cookie[0]?.split(';')[0] ?? '' : cookie?.split(';')[0] ?? '';
   });
 
   afterAll(async () => {
@@ -47,6 +56,7 @@ describe('HTTP API', () => {
     expect(body.forcedOffline).toBe(true);
     expect(body.bank).toBe(ctx.bank);
     expect(body.versions).toEqual(['v1', 'v2', 'v3']);
+    expect(body.auth.configured).toBe(true);
   });
 
   it('GET /api/catalog describes the world', async () => {

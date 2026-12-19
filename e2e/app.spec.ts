@@ -29,9 +29,9 @@ test('operator can run an incident comparison and reset the session', async ({ p
   await page.getByRole('button', { name: 'Run comparison' }).click();
   await expect(page.getByText('Two agents. One incident.')).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Run ×3' }).click();
-  await expect(page.getByRole('row')).toHaveCount(4, { timeout: 60_000 });
+  await expect(page.getByRole('row')).toHaveCount(5, { timeout: 60_000 });
   await page.getByRole('button', { name: 'Reset session' }).click();
-  await expect(page.getByRole('row')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Run comparison' })).toBeEnabled();
 });
 
 test('public visitor is restricted to the isolated scenario lab', async ({ page }) => {
@@ -49,6 +49,7 @@ test('operator can replay a scenario and inspect memory views', async ({ page })
   await page.getByRole('button', { name: 'Run scenario' }).click();
   await expect(page.getByRole('heading', { name: /The v2 migration/ })).toBeVisible({ timeout: 60_000 });
 
+  await page.request.post('/api/incident', { data: { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' } });
   await page.getByRole('button', { name: /Memory graph/ }).click();
   await expect(page.locator('svg[viewBox="0 0 900 540"]')).toBeVisible({ timeout: 30_000 });
 

@@ -422,62 +422,26 @@ function DemoSkeleton() {
 }
 
 /* ── 5. Why it wins ────────────────────────────────────────────────────────── */
-const CRITERIA = [
-  {
-    icon: <Trophy size={16} />,
-    weight: '30%',
-    label: 'Innovation',
-    body: 'Most “agent” demos are stateless with extra steps. Ours has a longitudinal memory that changes its behaviour over time, plus a cross-service transfer mechanism that makes the whole fleet smarter from any single team’s bad night.',
-  },
-  {
-    icon: <Brain size={16} />,
-    weight: '25%',
-    label: 'Use of Hindsight memory',
-    body: 'All four primitives are load-bearing: createBank for disposition, retain with structured tags and metadata for every outcome, scoped recall before each decision, and reflect for the on-call journal. Remove Hindsight and the agent measurably degenerates to the baseline.',
-  },
-  {
-    icon: <LibraryBig size={16} />,
-    weight: '20%',
-    label: 'Technical implementation',
-    body: 'A typed TypeScript monorepo — Fastify API, SSE incident streaming, a dual-agent A/B harness, a deterministic offline fallback so the demo never dies on stage, and unit + smoke tests over the engine.',
-  },
-  {
-    icon: <Wrench size={16} />,
-    weight: '15%',
-    label: 'User experience',
-    body: 'This page. A dark/light operator console with live reasoning traces, a memory force-graph, side-by-side scenario comparison and skeleton-loaded streaming — the interface an on-call engineer would actually keep open.',
-  },
-  {
-    icon: <Timer size={16} />,
-    weight: '10%',
-    label: 'Real-world impact',
-    body: 'Incident response is one of the clearest places where institutional memory pays for itself. Fewer repeat mistakes and a shorter MTTR is directly measurable in the simulation — and directly recognisable to anyone who has carried a pager.',
-  },
+const PRINCIPLES = [
+  { icon: <ShieldCheck size={17} />, title: 'Evidence before action', body: 'The agent does not get to call a fix proven because it sounds plausible. A simulated outcome or verified operator record must support the claim.' },
+  { icon: <GitBranch size={17} />, title: 'Version-scoped knowledge', body: 'A remediation result is tied to the service, failure signature and software version where it was observed. Old success is stale evidence, not a universal rule.' },
+  { icon: <CircleCheck size={17} />, title: 'Human control stays explicit', body: 'Relapse is decision support. It does not run shell commands, deploy changes, restart services or make production changes on its own.' },
+  { icon: <Database size={17} />, title: 'Traceable operational memory', body: 'The decision trace shows what was recalled, which actions were excluded, why a choice was made and what outcome was observed.' },
 ]
 
 function WhySection() {
   return (
     <Section
       id="why"
-      eyebrow="Why this matters"
-      title="Built against the scorecard, not around it"
-      lead="Every judging axis, and the concrete thing in the product that answers it."
+      eyebrow="Built for responsible operations"
+      title={<>Useful memory needs <span className="gradient-text">boundaries.</span></>}
+      lead="An incident-response agent should be able to explain the evidence behind a recommendation—and know when that evidence is not enough."
     >
-      <div className="grid gap-4 lg:grid-cols-2">
-        {CRITERIA.map((c, i) => (
-          <Reveal key={c.label} delay={i * 70}>
-            <Panel
-              className="h-full"
-              bodyClassName="px-5 pb-5 pt-4"
-              icon={c.icon}
-              title={
-                <span className="flex items-center gap-2">
-                  <span className="text-[14px]">{c.label}</span>
-                  <Pill tone="brand">{c.weight}</Pill>
-                </span>
-              }
-            >
-              <p className="text-[13px] leading-relaxed text-muted">{c.body}</p>
+      <div className="grid gap-4 md:grid-cols-2">
+        {PRINCIPLES.map((item, index) => (
+          <Reveal key={item.title} delay={index * 70}>
+            <Panel className="h-full" bodyClassName="px-5 pb-5 pt-4" icon={item.icon} title={item.title}>
+              <p className="text-[13px] leading-relaxed text-muted">{item.body}</p>
             </Panel>
           </Reveal>
         ))}

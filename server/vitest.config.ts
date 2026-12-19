@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 import { scryptSync } from 'node:crypto';
 
 const passwordSalt = '00112233445566778899aabbccddeeff';
-const passwordHash = scryptSync('test-operator-password', passwordSalt, 64).toString('hex');
+const passwordHash = scryptSync('test-operator-password', Buffer.from(passwordSalt, 'hex'), 64).toString('hex');
 
 // The whole stack has a deterministic offline mode, so tests never need network
 // access or an API key. RELAPSE_OFFLINE pins the runtime to that path.

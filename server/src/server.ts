@@ -75,6 +75,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   const scenarioRequests = new Map<string, number[]>();
   const loginAttempts = new Map<string, number[]>();
   app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('cache-control', 'no-store');
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'strict-origin-when-cross-origin');
     reply.header('x-frame-options', 'DENY');

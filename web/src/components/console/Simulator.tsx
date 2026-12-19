@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowDown, ArrowRight, BrainCircuit, CircleHelp, Clock3, Loader2, Play, RotateCcw, Send, ShieldCheck, Sparkles, Zap } from 'lucide-react'
+import { Activity, ArrowRight, BrainCircuit, CircleHelp, Clock3, Loader2, Play, RotateCcw, Send, ShieldCheck, Sparkles, Zap } from 'lucide-react'
 import { api, streamIncident } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { cn, mins } from '../../lib/format'

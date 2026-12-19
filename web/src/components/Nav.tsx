@@ -51,7 +51,7 @@ export function Nav({ view, onView }: { view: View; onView: (v: View) => void })
                 {config.offline ? 'Offline engine' : 'Hindsight connected'}
               </Pill>
             )}
-            <button type="button" className="btn btn-primary h-10 px-3.5" onClick={() => onView('console')}>
+            <button type="button" className="btn btn-primary h-10 px-3.5" onClick={() => onView('console')} aria-current={view === 'console' ? 'page' : undefined}>
               <TerminalSquare size={14} /> <span className="hidden sm:inline">Open console</span><span className="sm:hidden">Console</span><ArrowUpRight size={13} />
             </button>
             <ThemeToggle />

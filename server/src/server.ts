@@ -72,6 +72,7 @@ function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
 export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
   const requests = new Map<string, number[]>();
+  const scenarioRequests = new Map<string, number[]>();
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'strict-origin-when-cross-origin');
@@ -308,6 +309,14 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     const body = req.body as { id?: string };
     const scenario = scenarioById(body?.id ?? '');
     if (!scenario) return reply.code(422).send({ error: 'unknown scenario' });
+    const now = Date.now();
+    const recent = (scenarioRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+    if (recent.length >= 5) {
+      reply.header('retry-after', '600');
+      return reply.code(429).send({ error: 'public scenario limit reached; retry in ten minutes' });
+    }
+    recent.push(now);
+    scenarioRequests.set(req.ip, recent);
     return runScenario({ memory: ctx.memory, baseBank: ctx.bank }, scenario);
   });
 

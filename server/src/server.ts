@@ -96,8 +96,8 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
       '/api/incident', '/api/incident/stream', '/api/postmortem', '/api/reset',
       '/api/memory', '/api/graph', '/api/session', '/api/lessons',
     ]);
-    if (config.auth.enabled && protectedPaths.has(path) && !isAuthenticated(request)) {
-      return reply.code(401).send({ error: 'operator authentication required' });
+    if (protectedPaths.has(path) && (!config.auth.enabled || !isAuthenticated(request))) {
+      return reply.code(config.auth.enabled ? 401 : 503).send({ error: config.auth.enabled ? 'operator authentication required' : 'operator authentication is not configured; this endpoint is disabled' });
     }
   });
 

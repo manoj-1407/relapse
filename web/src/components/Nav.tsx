@@ -1,4 +1,4 @@
-import { ArrowUpRight, Moon, Sun, TerminalSquare, BookOpen } from 'lucide-react'
+import { ArrowUpRight, Moon, Sun, TerminalSquare } from 'lucide-react'
 import { cn } from '../lib/format'
 import { useTheme } from '../lib/theme'
 import { useApp } from '../lib/app-context'

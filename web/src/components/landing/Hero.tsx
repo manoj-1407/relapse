@@ -1,213 +1,132 @@
-import { useEffect, useRef } from 'react'
-import { ArrowRight, Brain, Play, Sparkles } from 'lucide-react'
-import { usePrefersReducedMotion } from '../../lib/hooks'
+import { ArrowRight, ArrowUpRight, BrainCircuit, Check, CircleX, GitBranch, ShieldCheck, TerminalSquare } from 'lucide-react'
 import { Pill } from '../ui/Primitives'
 
-const CHIPS: { label: string; ok: boolean }[] = [
-  { label: 'raise_pool_size', ok: true },
-  { label: 'restart_pods', ok: false },
-  { label: 'kill_long_transactions', ok: true },
-  { label: 'rollback_deploy', ok: false },
-  { label: 'warm_cache', ok: true },
-  { label: 'rotate_cert', ok: true },
-  { label: 'add_pgbouncer', ok: true },
-  { label: 'restart_pods', ok: false },
-]
-
-const MEMO = [
-  { text: 'raise_pool_size worked on checkout-api v1', tone: 'ok' as const },
-  { text: 'restart_pods failed on edge-gateway v2', tone: 'bad' as const },
-  { text: 'kill_long_transactions worked on payments v2', tone: 'brand' as const },
+const EVIDENCE = [
+  { label: 'restart_pods', detail: 'failed · checkout-api · v2', state: 'BANNED', tone: 'bad' },
+  { label: 'raise_pool_size', detail: 'verified · checkout-api · v2', state: 'PROVEN', tone: 'ok' },
+  { label: 'kill_long_transactions', detail: 'worked · payments · v1', state: 'STALE', tone: 'warn' },
 ]
 
 export function Hero({ onConsole, onScroll }: { onConsole: () => void; onScroll: (id: string) => void }) {
   return (
-    <section className="relative overflow-hidden pt-14 pb-10 sm:pt-20">
-      <div className="wrap-wide grid items-center gap-12 lg:grid-cols-[1.05fr_0.95fr]">
-        {/* Copy */}
+    <section className="relative overflow-hidden pb-16 pt-14 sm:pb-20 sm:pt-20 lg:pt-24">
+      <div className="pointer-events-none absolute left-1/2 top-0 h-[520px] w-[900px] -translate-x-1/2 rounded-full opacity-30 blur-3xl" style={{ background: 'radial-gradient(ellipse, color-mix(in oklab, var(--brand-2) 22%, transparent), transparent 68%)' }} />
+      <div className="wrap-wide relative grid items-center gap-12 lg:grid-cols-[0.92fr_1.08fr] lg:gap-16">
         <div className="animate-rise">
-          <Pill tone="brand" dot className="mb-6">
-            <Sparkles size={12} /> Hindsight memory · Band AI · SRE on-call
-          </Pill>
+          <div className="mb-7 flex flex-wrap items-center gap-2">
+            <Pill tone="brand" dot>Hindsight-powered incident memory</Pill>
+            <span className="eyebrow">SRE / DECISION INTELLIGENCE</span>
+          </div>
 
-          <h1 className="balance max-w-[19ch] text-[clamp(38px,5.4vw,66px)] font-semibold leading-[1.02] tracking-[-0.035em]">
-            The on-call agent that <span className="gradient-text animate-gradient">remembers</span> which fixes failed.
+          <h1 className="balance max-w-[13ch] text-[clamp(42px,6.2vw,76px)] font-semibold leading-[0.99] tracking-[-0.055em]">
+            Stop making the <span className="gradient-text">same fix</span> twice.
           </h1>
 
-          <p className="balance mt-6 max-w-[56ch] text-[16px] leading-relaxed text-muted">
-            Every SRE team has the same scar: the same incident, the same wrong fix, the same 3&nbsp;a.m. page. Relapse gives
-            your on-call agent a <span className="font-medium text-[var(--fg)]">longitudinal memory</span> — it records what
-            actually happened, uses service and version history to avoid repeating failed fixes, reuses verified actions,
-            and transfers relevant lessons across services.
+          <p className="balance mt-7 max-w-[54ch] text-[15.5px] leading-[1.85] text-muted sm:text-[17px]">
+            Relapse gives incident-response agents a memory of what actually happened. Failed fixes are blocked, verified fixes are reused, and old evidence is checked against the running version before it influences the next decision.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">
-            <button type="button" className="btn btn-primary" onClick={onConsole}>
-              <Play size={15} /> Open the live console
+            <button type="button" className="btn btn-primary h-12 px-5" onClick={onConsole}>
+              <TerminalSquare size={16} /> Open operator console <ArrowUpRight size={15} />
             </button>
-            <button type="button" className="btn" onClick={() => onScroll('demo')}>
-              See the learning curve <ArrowRight size={15} />
+            <button type="button" className="btn h-12 px-5" onClick={() => onScroll('how')}>
+              Explore the decision loop <ArrowRight size={15} />
             </button>
           </div>
 
-          <div className="mt-9 flex flex-wrap gap-x-8 gap-y-4">
-            <MiniStat value="−57%" label="less MTTR on the same 20 incidents" />
-            <MiniStat value="0 tokens" label="to reuse a proven fix from memory" />
-            <MiniStat value="4 verbs" label="retain · recall · reflect · bank" />
+          <div className="mt-10 grid max-w-[560px] grid-cols-3 border-y border-[var(--stroke-2)] py-4">
+            <div className="pr-3">
+              <div className="num text-[22px] font-semibold tracking-tight">04</div>
+              <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.13em] text-faint">Evidence states</div>
+            </div>
+            <div className="border-l border-[var(--stroke)] px-4">
+              <div className="num text-[22px] font-semibold tracking-tight">0</div>
+              <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.13em] text-faint">LLM calls for proven reuse</div>
+            </div>
+            <div className="border-l border-[var(--stroke)] pl-4">
+              <div className="num text-[22px] font-semibold tracking-tight">1</div>
+              <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.13em] text-faint">Closed learning loop</div>
+            </div>
           </div>
+          <p className="mt-3 text-[10.5px] text-faint">Controlled incident simulation · No live infrastructure changes</p>
         </div>
 
-        {/* 3D memory core */}
-        <MemoryCore />
+        <div className="relative mx-auto w-full max-w-[650px] animate-rise" style={{ animationDelay: '120ms' }}>
+          <div className="absolute -inset-5 rounded-[32px] opacity-60 blur-2xl" style={{ background: 'linear-gradient(135deg, color-mix(in oklab, var(--brand-2) 18%, transparent), transparent 55%, color-mix(in oklab, var(--brand-1) 14%, transparent))' }} />
+          <div className="glass-2 relative overflow-hidden rounded-[22px]">
+            <div className="flex items-center justify-between border-b border-[var(--stroke)] px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)] text-[var(--brand-2)]"><BrainCircuit size={18} /></span>
+                <div>
+                  <div className="text-[12px] font-semibold">Decision memory</div>
+                  <div className="num mt-0.5 text-[10px] text-faint">BANK / SRE-ON-CALL</div>
+                </div>
+              </div>
+              <Pill tone="ok" dot>Memory active</Pill>
+            </div>
+
+            <div className="p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="eyebrow">RECURRING INCIDENT</div>
+                  <div className="mt-1 text-[17px] font-semibold tracking-tight">Database pool exhaustion</div>
+                </div>
+                <span className="rounded-lg border border-[var(--stroke-2)] bg-[var(--panel)] px-2.5 py-1.5 num text-[11px] text-muted">checkout-api / v2</span>
+              </div>
+
+              <div className="my-6 grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2">
+                <FlowStep icon={<TerminalSquare size={15} />} label="Incident" />
+                <ArrowRight size={14} className="text-faint" />
+                <FlowStep icon={<BrainCircuit size={15} />} label="Recall" active />
+                <ArrowRight size={14} className="text-faint" />
+                <FlowStep icon={<ShieldCheck size={15} />} label="Policy" />
+              </div>
+
+              <div className="mb-3 flex items-center justify-between">
+                <span className="eyebrow">RECALLED EVIDENCE</span>
+                <span className="num text-[10px] text-faint">3 MATCHING RECORDS</span>
+              </div>
+              <div className="space-y-2">
+                {EVIDENCE.map((item) => (
+                  <div key={item.label} className="flex items-center gap-3 rounded-xl border border-[var(--stroke)] bg-[var(--panel)] px-3 py-3">
+                    <span className={item.tone === 'bad' ? 'text-[var(--bad)]' : item.tone === 'ok' ? 'text-[var(--ok)]' : 'text-[var(--warn)]'}>
+                      {item.tone === 'bad' ? <CircleX size={16} /> : item.tone === 'ok' ? <Check size={16} /> : <GitBranch size={16} />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="num truncate text-[11.5px] font-semibold">{item.label}</div>
+                      <div className="mt-0.5 truncate text-[10.5px] text-faint">{item.detail}</div>
+                    </div>
+                    <span className={item.tone === 'bad' ? 'pill pill-bad' : item.tone === 'ok' ? 'pill pill-ok' : 'pill pill-warn'}>{item.state}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-5 rounded-xl border border-[color-mix(in_oklab,var(--ok)_30%,transparent)] bg-[var(--ok-bg)] p-4">
+                <div className="flex items-center gap-2 text-[var(--ok)]">
+                  <ShieldCheck size={15} />
+                  <span className="num text-[10px] font-bold tracking-[0.12em]">DECISION POLICY APPLIED</span>
+                </div>
+                <div className="mt-2 text-[13px] font-semibold">Known failed action removed from choices.</div>
+                <p className="mt-1 text-[11px] leading-relaxed text-muted">A version-matched proven action can be reused directly. Otherwise, the agent chooses from the remaining allowed actions.</p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between border-t border-[var(--stroke)] px-5 py-3">
+              <span className="num text-[10px] text-faint">RELAPSE / MEMORY-TO-POLICY</span>
+              <span className="flex items-center gap-1.5 text-[10px] text-faint"><span className="dot" style={{ background: 'var(--ok)' }} /> SIMULATED WORKFLOW</span>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   )
 }
 
-function MiniStat({ value, label }: { value: string; label: string }) {
+function FlowStep({ icon, label, active = false }: { icon: React.ReactNode; label: string; active?: boolean }) {
   return (
-    <div>
-      <div className="num text-[20px] font-semibold tracking-tight gradient-text">{value}</div>
-      <div className="mt-0.5 max-w-[22ch] text-[11.5px] leading-snug text-faint">{label}</div>
-    </div>
-  )
-}
-
-function MemoryCore() {
-  const stage = useRef<HTMLDivElement | null>(null)
-  const reduced = usePrefersReducedMotion()
-
-  // Cursor-driven parallax, applied straight to the DOM node so following the
-  // pointer never re-renders the hero.
-  useEffect(() => {
-    if (reduced) return
-    const el = stage.current
-    if (!el) return
-    let raf = 0
-    let tx = 0
-    let ty = 0
-    const flush = () => {
-      raf = 0
-      el.style.transform = `rotateX(${-ty * 8}deg) rotateY(${tx * 14}deg)`
-    }
-    const on = (e: PointerEvent) => {
-      tx = (e.clientX / window.innerWidth) * 2 - 1
-      ty = (e.clientY / window.innerHeight) * 2 - 1
-      if (!raf) raf = requestAnimationFrame(flush)
-    }
-    window.addEventListener('pointermove', on, { passive: true })
-    return () => {
-      window.removeEventListener('pointermove', on)
-      if (raf) cancelAnimationFrame(raf)
-    }
-  }, [reduced])
-
-  return (
-    <div className="relative grid place-items-center" style={{ perspective: '1200px' }}>
-      {/* ambient glow */}
-      <div
-        className="pointer-events-none absolute h-[360px] w-[360px] rounded-full"
-        style={{ background: 'radial-gradient(circle, color-mix(in oklab, var(--brand-2) 34%, transparent), transparent 68%)', filter: 'blur(30px)' }}
-      />
-
-      <div
-        ref={stage}
-        className="relative grid h-[420px] w-full max-w-[460px] place-items-center"
-        style={{ transformStyle: 'preserve-3d', transition: 'transform .3s ease-out', willChange: 'transform' }}
-      >
-        {/* tilted orbit rings */}
-        {[
-          { size: 300, rot: 74, dur: 22, opacity: 0.55 },
-          { size: 232, rot: 68, dur: 15, opacity: 0.4 },
-          { size: 158, rot: 80, dur: 30, opacity: 0.3 },
-        ].map((r, i) => (
-          <div
-            key={i}
-            className="absolute rounded-full border"
-            style={{
-              width: r.size,
-              height: r.size,
-              borderColor: `color-mix(in oklab, var(--brand-${(i % 3) + 1}) ${r.opacity * 100}%, transparent)`,
-              transform: `rotateX(${r.rot}deg) rotateZ(${i * 22}deg)`,
-              animation: `spin-slow ${r.dur}s linear infinite`,
-              boxShadow: '0 0 40px -12px color-mix(in oklab, var(--brand-2) 45%, transparent)',
-            }}
-          />
-        ))}
-
-        {/* rotating 3D chip carousel */}
-        <div
-          className="absolute"
-          style={{ transformStyle: 'preserve-3d', animation: 'spin-slow 34s linear infinite' }}
-        >
-          {CHIPS.map((chip, i) => {
-            const angle = (i * 360) / CHIPS.length
-            return (
-              <div
-                key={`${chip.label}-${i}`}
-                className="absolute left-1/2 top-1/2"
-                style={{ transform: `translate(-50%,-50%) rotateY(${angle}deg) translateZ(196px)` }}
-              >
-                <span
-                  className="num whitespace-nowrap rounded-full border px-2.5 py-[3px] text-[10.5px] font-medium backdrop-blur"
-                  style={{
-                    borderColor: chip.ok ? 'color-mix(in oklab, var(--ok) 45%, transparent)' : 'color-mix(in oklab, var(--bad) 45%, transparent)',
-                    background: chip.ok ? 'var(--ok-bg)' : 'var(--bad-bg)',
-                    color: chip.ok ? 'var(--ok)' : 'var(--bad)',
-                    transform: `rotateY(${-angle}deg)`,
-                  }}
-                >
-                  {chip.ok ? '✓' : '✗'} {chip.label}
-                </span>
-              </div>
-            )
-          })}
-        </div>
-
-        {/* core orb */}
-        <div
-          className="glass-2 relative z-10 grid h-[150px] w-[150px] place-items-center rounded-full text-center"
-          style={{ transform: 'translateZ(46px)', boxShadow: '0 0 60px -10px color-mix(in oklab, var(--brand-2) 60%, transparent)' }}
-        >
-          <div className="absolute inset-2 animate-spin-slow rounded-full border border-dashed border-[var(--stroke-2)]" />
-          <div className="relative">
-            <Brain size={22} className="mx-auto mb-1 text-[var(--brand-2)]" />
-            <div className="num text-[10px] font-semibold tracking-[0.2em] text-dim">HINDSIGHT</div>
-            <div className="mt-1 text-[11px] font-semibold">Memory bank</div>
-          </div>
-        </div>
-      </div>
-
-      {/* floating memory cards */}
-      <div className="pointer-events-none absolute inset-0 hidden sm:block" style={{ transformStyle: 'preserve-3d' }}>
-        {MEMO.map((m, i) => {
-          const pos = [
-            { left: '2%', top: '12%' },
-            { right: '0%', top: '38%' },
-            { left: '8%', bottom: '6%' },
-          ][i]
-          return (
-            <div
-              key={m.text}
-              className="glass animate-float absolute max-w-[230px] px-3 py-2 text-[11px] leading-snug"
-              style={{
-                ...pos,
-                borderRadius: 14,
-                animationDelay: `${i * -1.7}s`,
-                borderColor:
-                  m.tone === 'ok'
-                    ? 'color-mix(in oklab, var(--ok) 32%, transparent)'
-                    : m.tone === 'bad'
-                      ? 'color-mix(in oklab, var(--bad) 32%, transparent)'
-                      : 'color-mix(in oklab, var(--brand-2) 32%, transparent)',
-              }}
-            >
-              <span className="num text-[10px] text-faint">{m.tone === 'ok' ? 'RETAIN · worked' : m.tone === 'bad' ? 'RETAIN · failed' : 'RECALL · transfer'}</span>
-              <div className="mt-0.5 text-[11.5px] text-muted">{m.text}</div>
-            </div>
-          )
-        })}
-      </div>
+    <div className={active ? 'flex min-w-0 flex-col items-center gap-1.5 text-[var(--brand-2)]' : 'flex min-w-0 flex-col items-center gap-1.5 text-muted'}>
+      <span className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)]">{icon}</span>
+      <span className="text-[10px] font-semibold">{label}</span>
     </div>
   )
 }

@@ -119,6 +119,7 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
             <StatusItem label="Model" value={config?.model ?? '—'} />
             <StatusItem label="Persistence" value={config?.database?.online ? 'PostgreSQL' : config?.database?.enabled ? 'DB unavailable' : 'Process-local'} tone={config?.database?.online ? 'ok' : 'warn'} />
             <StatusItem label="Mode" value="Simulation" tone="brand" />
+            <button type="button" className="btn btn-sm col-span-2 justify-center sm:col-span-4" onClick={() => void signOut()}><LogOut size={13} /> Sign out</button>
           </div>
         </div>
         {error && <div className="relative mt-4 rounded-xl border border-[var(--stroke-2)] bg-[var(--panel)] px-3 py-2 text-[12px] text-[var(--warn)]">Runtime connection: {error}</div>}

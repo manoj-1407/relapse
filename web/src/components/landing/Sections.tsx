@@ -23,7 +23,7 @@ import { useApp } from '../../lib/app-context'
 import { useReveal } from '../../lib/hooks'
 import type { ScenarioRun } from '../../lib/types'
 import { ScenarioView } from '../console/ScenarioView'
-import { Panel, Pill, Reveal } from '../ui/Primitives'
+import { Panel, Reveal } from '../ui/Primitives'
 
 export function Sections({ onConsole }: { onConsole: () => void }) {
   return (

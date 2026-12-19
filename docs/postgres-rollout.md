@@ -50,7 +50,7 @@ The server must authenticate the user and verify active workspace membership bef
 
 ## Current status
 
-The schema and runtime repository are implemented, but production activation remains an explicit deployment step. CI validates SQL execution, RLS behavior, outcome persistence and session restoration against ephemeral PostgreSQL instances. A successful CI run does not prove connectivity to the configured Neon database. The demo remains a single shared tenant without end-user authentication. The outbox currently records transactional events but has no delivery worker; workflow, approval and integration tables are schema foundations, not complete runtime features.
+The schema and runtime repository are implemented, but production activation remains an explicit deployment step. CI validates SQL execution, RLS behavior, outcome persistence and session restoration against ephemeral PostgreSQL instances. A successful CI run does not prove connectivity to the configured Neon database. The current application now has a single-operator login gate for private controls, but the database still maps to a fixed demo workspace/user. The login is not a per-user identity or tenant-membership implementation. The outbox currently records transactional events but has no delivery worker; workflow, approval and integration tables are schema foundations, not complete runtime features.
 
 
 ## Runtime persistence implementation
@@ -73,4 +73,4 @@ GRANT relapse_app TO relapse_runtime;
 GRANT CONNECT ON DATABASE your_database TO relapse_runtime;
 ```
 
-Use the runtime login in `DATABASE_URL` and the migration owner in `DATABASE_MIGRATION_URL`. Never use the migration owner or a superuser as the long-lived application role. The current demo workspace is a single shared demonstration tenant; this does not implement end-user authentication or multi-tenant SaaS access control.
+Use the runtime login in `DATABASE_URL` and the migration owner in `DATABASE_MIGRATION_URL`. Never use the migration owner or a superuser as the long-lived application role. The current demo workspace is a single shared demonstration tenant; the operator login does not implement per-user identity mapping or multi-tenant SaaS access control.

@@ -214,12 +214,19 @@ The GitHub Actions workflow runs dependency installation, typechecking, unit/API
 - **Persistence:** optional PostgreSQL with row-level security and restricted runtime role
 - **Testing:** Vitest, Playwright, smoke tests, reproducible benchmark
 
+## Public demo and operator access
+
+The public deployment exposes a read-only product walkthrough and a rate-limited scenario lab. Scenario runs use isolated, per-run memory banks. Interactive incident execution, postmortem teaching, memory inspection, session history, reflection, and reset require the operator session. The initial login is a single operator account provisioned through Render environment secrets; there is no public registration.
+
+See [Security and operator access](docs/SECURITY.md) for the session model, deployment variables, and remaining hardening requirements.
+
 ## Current scope and limitations
 
 Relapse is a working hackathon build and a controlled demonstration of memory-backed incident reasoning. It is not yet a production SRE automation platform.
 
 - Incident inputs and remediation outcomes are simulated; there is no live Prometheus, Grafana, Datadog, PagerDuty, Kubernetes, or cloud control-plane integration.
-- The hosted demo is a shared demonstration environment, not an authenticated multi-tenant service.
+- The hosted deployment is not a multi-tenant SaaS service. The operator login is single-account; it does not provide per-user workspaces or tenant isolation.
+- Rate limits are process-local and are not distributed across multiple instances.
 - PostgreSQL persistence is implemented and tested, but is not enabled in the hosted deployment by default.
 - The agent recommends and evaluates actions in the simulator; it does not execute changes against real infrastructure.
 - Production deployment would require authenticated users, tenant isolation, live telemetry adapters, approval controls, operational integrations, and a separately validated deployment model.

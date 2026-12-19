@@ -156,6 +156,8 @@ export interface RuntimeConfig {
   ledgerSize: number
   versions: string[]
   forcedOffline: boolean
+  auth?: { configured: boolean }
+  database?: { configured: boolean; enabled: boolean; online: boolean; error: string | null }
 }
 
 export interface ScenarioMeta {

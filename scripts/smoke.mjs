@@ -17,6 +17,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 
 let passed = 0;
 let failed = 0;
+let sessionCookie = '';
 
 function check(name, ok, detail = '') {
   if (ok) {
@@ -43,13 +44,13 @@ async function waitForHealth(timeoutMs = 40_000) {
 }
 
 const get = async (path) => {
-  const res = await fetch(BASE + path);
+  const res = await fetch(BASE + path, { headers: sessionCookie ? { cookie: sessionCookie } : {} });
   return { status: res.status, body: await res.json().catch(() => ({})) };
 };
 const post = async (path, body) => {
   const res = await fetch(BASE + path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...(sessionCookie ? { cookie: sessionCookie } : {}) },
     body: JSON.stringify(body ?? {}),
   });
   return { status: res.status, body: await res.json().catch(() => ({})) };
@@ -59,7 +60,15 @@ console.log(`\nRelapse smoke test \u2192 ${BASE} (forced offline)\n`);
 
 const server = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
   cwd: process.cwd(),
-  env: { ...process.env, PORT: String(PORT), RELAPSE_OFFLINE: '1' },
+  env: {
+    ...process.env,
+    PORT: String(PORT),
+    RELAPSE_OFFLINE: '1',
+    RELAPSE_ADMIN_EMAIL: 'operator@example.test',
+    RELAPSE_ADMIN_PASSWORD_SALT: '00112233445566778899aabbccddeeff',
+    RELAPSE_ADMIN_PASSWORD_SCRYPT: '3cb8e2cd128afbc763920ab27e6f37dfc74ff2f42e21139284be22b04b387a9f6d69b18ed78a0c9f67bf773dd163a951d6733010c4aaf1e1b655aa75b453b3c5',
+    RELAPSE_AUTH_SECRET: 'test-only-secret-with-more-than-32-characters',
+  },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLog = '';
@@ -70,6 +79,15 @@ try {
   if (!(await waitForHealth())) {
     throw new Error(`server never became healthy on ${BASE}\n${serverLog.slice(-1500)}`);
   }
+
+  const auth = await fetch(`${BASE}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'operator@example.test', password: 'test-operator-password' }),
+  });
+  const cookie = auth.headers.get('set-cookie') ?? '';
+  sessionCookie = cookie.split(';')[0] ?? '';
+  check('POST /api/auth/login', auth.status === 200 && sessionCookie.startsWith('relapse_session='));
 
   const health = await get('/api/health');
   check('GET  /api/health', health.status === 200 && health.body.ok === true);

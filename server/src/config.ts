@@ -46,6 +46,16 @@ export const config = {
 
   forcedOffline,
 
+  auth: {
+    email: process.env.RELAPSE_ADMIN_EMAIL ?? '',
+    passwordHash: process.env.RELAPSE_ADMIN_PASSWORD_SCRYPT ?? '',
+    passwordSalt: process.env.RELAPSE_ADMIN_PASSWORD_SALT ?? '',
+    secret: process.env.RELAPSE_AUTH_SECRET ?? '',
+    get enabled(): boolean {
+      return Boolean(this.email && /^[a-f0-9]{128}$/i.test(this.passwordHash) && /^[a-f0-9]{32}$/i.test(this.passwordSalt) && this.secret.length >= 32);
+    },
+  },
+
   database: {
     enabled: databaseEnabled,
     url: databaseUrl,

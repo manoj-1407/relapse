@@ -9,48 +9,66 @@ import { buildServer } from '../src/server.js';
 describe('HTTP API', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
   let ctx: Context;
+  let authCookie = '';
+  const request = (options: { method: 'GET' | 'POST'; url: string; payload?: Record<string, unknown>; headers?: Record<string, string> }) => app.inject({
+    ...options,
+    headers: { ...(options.headers as Record<string, string> | undefined), cookie: authCookie },
+  });
 
   beforeAll(async () => {
     ctx = new Context();
     app = await buildServer(ctx);
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'operator@example.test', password: 'test-operator-password' } });
+    expect(login.statusCode).toBe(200);
+    const cookie = login.headers['set-cookie'];
+    authCookie = Array.isArray(cookie) ? cookie[0]?.split(';')[0] ?? '' : cookie?.split(';')[0] ?? '';
   });
 
   afterAll(async () => {
     await app.close();
   });
 
+  it('blocks private operator data without a valid session', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/memory' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error).toBe('operator authentication required');
+  });
+
   it('GET /api/health', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/health' });
+    const res = await request({ method: 'GET', url: '/api/health' });
     expect(res.statusCode).toBe(200);
     expect(res.json().ok).toBe(true);
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['x-frame-options']).toBe('DENY');
   });
 
   it('GET /api/ready reports readiness when PostgreSQL is disabled', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/ready' });
+    const res = await request({ method: 'GET', url: '/api/ready' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ready: true, database: false });
   });
 
 
   it('GET /api/version exposes deployment metadata', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/version' });
+    const res = await request({ method: 'GET', url: '/api/version' });
     expect(res.statusCode).toBe(200);
     expect(res.json().service).toBe('relapse');
     expect(typeof res.json().commit).toBe('string');
   });
 
   it('GET /api/config reports forced-offline mode', async () => {
-    const body = (await app.inject({ method: 'GET', url: '/api/config' })).json();
+    const body = (await request({ method: 'GET', url: '/api/config' })).json();
     expect(body.memoryMode).toBe('offline');
     expect(body.memoryOnline).toBe(false);
     expect(body.llmOnline).toBe(false);
     expect(body.forcedOffline).toBe(true);
     expect(body.bank).toBe(ctx.bank);
     expect(body.versions).toEqual(['v1', 'v2', 'v3']);
+    expect(body.auth.configured).toBe(true);
   });
 
   it('GET /api/catalog describes the world', async () => {
-    const body = (await app.inject({ method: 'GET', url: '/api/catalog' })).json();
+    const body = (await request({ method: 'GET', url: '/api/catalog' })).json();
     expect(body.services.length).toBeGreaterThanOrEqual(9);
     expect(body.signatures.length).toBeGreaterThanOrEqual(11);
     expect(body.actions.length).toBeGreaterThanOrEqual(20);
@@ -58,14 +76,14 @@ describe('HTTP API', () => {
   });
 
   it('GET /api/scenarios lists the scripted runs', async () => {
-    const body = (await app.inject({ method: 'GET', url: '/api/scenarios' })).json();
+    const body = (await request({ method: 'GET', url: '/api/scenarios' })).json();
     expect(body).toHaveLength(2);
     expect(body.map((s: { id: string }) => s.id).sort()).toEqual(['migration', 'onboarding']);
     expect(body[0].size).toBeGreaterThan(0);
   });
 
   it('POST /api/incident runs the stateless + memory agents together', async () => {
-    const res = await app.inject({
+    const res = await request({
       method: 'POST',
       url: '/api/incident',
       payload: { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' },
@@ -79,26 +97,26 @@ describe('HTTP API', () => {
   });
 
   it('POST /api/incident rejects an unknown service/signature/version', async () => {
-    const res = await app.inject({ method: 'POST', url: '/api/incident', payload: { serviceId: 'nope', signatureId: 'nope', version: 'v9' } });
+    const res = await request({ method: 'POST', url: '/api/incident', payload: { serviceId: 'nope', signatureId: 'nope', version: 'v9' } });
     expect(res.statusCode).toBe(422);
-    const res2 = await app.inject({ method: 'POST', url: '/api/incident', payload: {} });
+    const res2 = await request({ method: 'POST', url: '/api/incident', payload: {} });
     expect(res2.statusCode).toBe(422);
   });
 
   it('POST /api/incident rejects a signature unsupported by the selected service', async () => {
-    const res = await app.inject({ method: 'POST', url: '/api/incident', payload: { serviceId: 'payments-gateway', signatureId: 'cert-expiry', version: 'v1' } });
+    const res = await request({ method: 'POST', url: '/api/incident', payload: { serviceId: 'payments-gateway', signatureId: 'cert-expiry', version: 'v1' } });
     expect(res.statusCode).toBe(422);
   });
 
   it('GET /api/graph reflects the recorded outcomes', async () => {
-    const body = (await app.inject({ method: 'GET', url: '/api/graph' })).json();
+    const body = (await request({ method: 'GET', url: '/api/graph' })).json();
     expect(body.nodes.length).toBeGreaterThan(0);
     expect(Array.isArray(body.links)).toBe(true);
     expect(body.nodes.some((n: { id: string }) => n.id === 'svc:checkout-api')).toBe(true);
   });
 
   it('POST /api/postmortem teaches a note and validates length', async () => {
-    const ok = await app.inject({
+    const ok = await request({
       method: 'POST',
       url: '/api/postmortem',
       payload: { serviceId: 'checkout-api', text: 'Pool size must scale with the replica count after the v2 deploy.' },
@@ -106,12 +124,12 @@ describe('HTTP API', () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.json().ok).toBe(true);
 
-    const short = await app.inject({ method: 'POST', url: '/api/postmortem', payload: { text: 'x' } });
+    const short = await request({ method: 'POST', url: '/api/postmortem', payload: { text: 'x' } });
     expect(short.statusCode).toBe(422);
   });
 
   it('GET /api/lessons returns a reflection', async () => {
-    const body = (await app.inject({ method: 'GET', url: '/api/lessons' })).json();
+    const body = (await request({ method: 'GET', url: '/api/lessons' })).json();
     expect(typeof body.text).toBe('string');
     expect(body.text.length).toBeGreaterThan(0);
     expect(body.memoryMode).toBe('offline');
@@ -124,7 +142,7 @@ describe('HTTP API', () => {
       throw new Error('provider unavailable');
     };
 
-    const res = await app.inject({ method: 'GET', url: '/api/lessons' });
+    const res = await request({ method: 'GET', url: '/api/lessons' });
     expect(res.statusCode).toBe(503);
     expect(res.json().error).toBe('provider unavailable');
 
@@ -132,14 +150,14 @@ describe('HTTP API', () => {
   });
 
   it('GET /api/memory exposes the exact ledger', async () => {
-    const body = (await app.inject({ method: 'GET', url: '/api/memory' })).json();
+    const body = (await request({ method: 'GET', url: '/api/memory' })).json();
     expect(body.mode).toBe('offline');
     expect(Array.isArray(body.ledger)).toBe(true);
     expect(body.ledger.length).toBeGreaterThan(0);
   });
 
   it('POST /api/scenario proves the memory agent learns', async () => {
-    const res = await app.inject({ method: 'POST', url: '/api/scenario', payload: { id: 'migration' } });
+    const res = await request({ method: 'POST', url: '/api/scenario', payload: { id: 'migration' } });
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.on.metrics.ok).toBeGreaterThan(body.off.metrics.ok);
@@ -148,15 +166,15 @@ describe('HTTP API', () => {
   });
 
   it('POST /api/scenario rejects an unknown id', async () => {
-    const res = await app.inject({ method: 'POST', url: '/api/scenario', payload: { id: 'nope' } });
+    const res = await request({ method: 'POST', url: '/api/scenario', payload: { id: 'nope' } });
     expect(res.statusCode).toBe(422);
   });
 
   it('POST /api/reset clears the session', async () => {
-    const res = await app.inject({ method: 'POST', url: '/api/reset', payload: {} });
+    const res = await request({ method: 'POST', url: '/api/reset', payload: {} });
     expect(res.statusCode).toBe(200);
     expect(res.json().ok).toBe(true);
-    const session = (await app.inject({ method: 'GET', url: '/api/session' })).json();
+    const session = (await request({ method: 'GET', url: '/api/session' })).json();
     expect(session.results).toEqual([]);
     expect(session.metrics.incidents).toBe(0);
   });
@@ -164,7 +182,7 @@ describe('HTTP API', () => {
   it('rate limits excessive API mutations', async () => {
     let last;
     for (let i = 0; i < 31; i++) {
-      last = await app.inject({ method: 'POST', url: '/api/postmortem', payload: { serviceId: 'checkout-api', text: `Rate limit test note number ${i}.` } });
+      last = await request({ method: 'POST', url: '/api/postmortem', payload: { serviceId: 'checkout-api', text: `Rate limit test note number ${i}.` } });
     }
     expect(last?.statusCode).toBe(429);
     expect(last?.headers['retry-after']).toBe('60');

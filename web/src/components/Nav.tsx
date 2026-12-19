@@ -43,6 +43,7 @@ export function Nav({ view, onView }: { view: View; onView: (v: View) => void })
             <NavLink onClick={() => jump('problem')}>Problem</NavLink>
             <NavLink onClick={() => jump('memory')}>Memory system</NavLink>
             <NavLink onClick={() => jump('how')}>Architecture</NavLink>
+            <NavLink onClick={() => jump('applications')}>Applications</NavLink>
             <NavLink onClick={() => jump('demo')}>Evaluation</NavLink>
           </nav>
           <div className="ml-auto flex items-center gap-2.5">

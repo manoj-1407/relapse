@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ArrowRight, ArrowUpRight, BrainCircuit, Check, CircleX, GitBranch, ShieldCheck, TerminalSquare } from 'lucide-react'
 import { Pill } from '../ui/Primitives'
 
@@ -63,7 +64,7 @@ export function Hero({ onConsole, onScroll }: { onConsole: () => void; onScroll:
                   <div className="num mt-0.5 text-[10px] text-faint">BANK / SRE-ON-CALL</div>
                 </div>
               </div>
-              <Pill tone="ok" dot>Memory active</Pill>
+              <Pill tone="brand" dot>Policy example</Pill>
             </div>
 
             <div className="p-5 sm:p-6">
@@ -85,7 +86,7 @@ export function Hero({ onConsole, onScroll }: { onConsole: () => void; onScroll:
 
               <div className="mb-3 flex items-center justify-between">
                 <span className="eyebrow">RECALLED EVIDENCE</span>
-                <span className="num text-[10px] text-faint">3 MATCHING RECORDS</span>
+                <span className="num text-[10px] text-faint">3 EXAMPLE RECORDS</span>
               </div>
               <div className="space-y-2">
                 {EVIDENCE.map((item) => (
@@ -113,7 +114,7 @@ export function Hero({ onConsole, onScroll }: { onConsole: () => void; onScroll:
             </div>
             <div className="flex items-center justify-between border-t border-[var(--stroke)] px-5 py-3">
               <span className="num text-[10px] text-faint">RELAPSE / MEMORY-TO-POLICY</span>
-              <span className="flex items-center gap-1.5 text-[10px] text-faint"><span className="dot" style={{ background: 'var(--ok)' }} /> SIMULATED WORKFLOW</span>
+              <span className="flex items-center gap-1.5 text-[10px] text-faint"><span className="dot" style={{ background: 'var(--ok)' }} /> ILLUSTRATIVE TRACE</span>
             </div>
           </div>
         </div>
@@ -122,7 +123,7 @@ export function Hero({ onConsole, onScroll }: { onConsole: () => void; onScroll:
   )
 }
 
-function FlowStep({ icon, label, active = false }: { icon: React.ReactNode; label: string; active?: boolean }) {
+function FlowStep({ icon, label, active = false }: { icon: ReactNode; label: string; active?: boolean }) {
   return (
     <div className={active ? 'flex min-w-0 flex-col items-center gap-1.5 text-[var(--brand-2)]' : 'flex min-w-0 flex-col items-center gap-1.5 text-muted'}>
       <span className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)]">{icon}</span>

@@ -146,7 +146,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body?.password === 'string' ? body.password : '';
     if (email.length > 320 || password.length > 1024) return reply.code(422).send({ error: 'invalid credentials payload' });
-    const supplied = scryptSync(password, config.auth.passwordSalt, 64);
+    const supplied = scryptSync(password, Buffer.from(config.auth.passwordSalt, 'hex'), 64);
     const expected = Buffer.from(config.auth.passwordHash, 'hex');
     const validPassword = supplied.length === expected.length && timingSafeEqual(supplied, expected);
     if (email !== config.auth.email.toLowerCase() || !validPassword) {

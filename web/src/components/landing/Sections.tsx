@@ -399,26 +399,6 @@ function DemoSection({ onConsole }: { onConsole: () => void }) {
   )
 }
 
-function DemoSkeleton() {
-  return (
-    <div className="grid gap-5">
-      <div className="glass-2 p-5">
-        <SkeletonLine w="32%" h={14} />
-        <div className="mt-3"><SkeletonLine w="72%" h={11} /></div>
-        <div className="mt-2"><SkeletonLine w="60%" h={11} /></div>
-      </div>
-      <div className="grid gap-5 lg:grid-cols-2">
-        {[0, 1].map((i) => (
-          <div key={i} className="glass p-5">
-            <SkeletonLine w="40%" h={13} />
-            <div className="mt-4"><SkeletonChart bars={16} height={120} /></div>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 /* ── 5. Why it wins ────────────────────────────────────────────────────────── */
 const PRINCIPLES = [
   { icon: <ShieldCheck size={17} />, title: 'Evidence before action', body: 'The agent does not get to call a fix proven because it sounds plausible. A simulated outcome or verified operator record must support the claim.' },

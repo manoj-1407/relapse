@@ -1,13 +1,14 @@
 import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
+  await page.request.post('/api/auth/login', { data: { email: 'operator@example.test', password: 'test-operator-password' } });
   await page.request.post('/api/reset');
   await page.goto('/');
 });
 
 test('landing navigation, console entry, and theme toggle work', async ({ page }) => {
-  await expect(page.getByRole('heading', { name: /The on-call agent that remembers/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Open the live console' }).first().click();
+  await expect(page.getByRole('heading', { name: /Stop making the same fix twice/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Open operator console' }).first().click();
   await expect(page.getByRole('heading', { name: 'Run the incident loop yourself' })).toBeVisible();
 
   const currentTheme = await page.locator('html').getAttribute('data-theme');
@@ -17,9 +18,9 @@ test('landing navigation, console entry, and theme toggle work', async ({ page }
   await page.getByRole('button', { name: `Switch to ${currentTheme} mode` }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', currentTheme);
 
-  await page.getByRole('button', { name: 'Story', exact: true }).click();
+  await page.getByRole('button', { name: 'Relapse home', exact: true }).click();
   await expect(page.getByRole('heading', { name: /The on-call agent that remembers/ })).toBeVisible();
-  await page.getByRole('button', { name: /See the learning curve/ }).click();
+  await page.getByRole('button', { name: /Explore the decision loop/ }).click();
   await expect(page.locator('#demo')).toBeInViewport();
 });
 

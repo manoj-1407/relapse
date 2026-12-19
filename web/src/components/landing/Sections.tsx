@@ -12,12 +12,10 @@ import {
   Database,
   GitBranch,
   Layers,
-  LibraryBig,
   MessageSquareQuote,
   Play,
   Repeat,
   Timer,
-  Trophy,
   Wrench,
 } from 'lucide-react'
 import { api } from '../../lib/api'

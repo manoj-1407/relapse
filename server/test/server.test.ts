@@ -10,7 +10,7 @@ describe('HTTP API', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
   let ctx: Context;
   let authCookie = '';
-  const request = (options: Parameters<typeof app.inject>[0]) => request({
+  const request = (options: Parameters<typeof app.inject>[0]) => app.inject({
     ...options,
     headers: { ...(options.headers as Record<string, string> | undefined), cookie: authCookie },
   });

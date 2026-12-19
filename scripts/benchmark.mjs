@@ -17,7 +17,7 @@ const output = process.env.BENCHMARK_OUTPUT;
 const base = `http://127.0.0.1:${port}`;
 const server = spawn(process.execPath, ['--import', 'tsx', 'server/src/index.ts'], {
   cwd: process.cwd(),
-  env: { ...process.env, PORT: String(port), RELAPSE_OFFLINE: '1' },
+  env: { ...process.env, PORT: String(port), RELAPSE_OFFLINE: '1', RELAPSE_BENCHMARK: '1' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 

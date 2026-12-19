@@ -32,7 +32,7 @@ const meta: Record<Page, [string,string]> = {
 }
 
 export function Workbench() {
-  const { config, scenarios, error } = useApp()
+  const { config, error } = useApp()
   const [page,setPage] = useState<Page>('overview')
   const [auth,setAuth] = useState<{configured:boolean;authenticated:boolean;email:string|null}|null>(null)
   const [email,setEmail] = useState('')

@@ -73,6 +73,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
   const requests = new Map<string, number[]>();
   const scenarioRequests = new Map<string, number[]>();
+  const loginAttempts = new Map<string, number[]>();
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'strict-origin-when-cross-origin');
@@ -121,6 +122,12 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
 
   app.post('/api/auth/login', async (request, reply) => {
     if (!config.auth.enabled) return reply.code(503).send({ error: 'Operator authentication is not configured on this deployment.' });
+    const now = Date.now();
+    const attempts = (loginAttempts.get(request.ip) ?? []).filter((timestamp) => now - timestamp < 15 * 60_000);
+    if (attempts.length >= 5) {
+      reply.header('retry-after', '900');
+      return reply.code(429).send({ error: 'too many sign-in attempts; retry in fifteen minutes' });
+    }
     const body = request.body as { email?: unknown; password?: unknown };
     const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body?.password === 'string' ? body.password : '';
@@ -128,8 +135,11 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     const expected = Buffer.from(config.auth.passwordHash, 'hex');
     const validPassword = supplied.length === expected.length && timingSafeEqual(supplied, expected);
     if (email !== config.auth.email.toLowerCase() || !validPassword) {
+      attempts.push(now);
+      loginAttempts.set(request.ip, attempts);
       return reply.code(401).send({ error: 'Invalid email or password.' });
     }
+    loginAttempts.delete(request.ip);
     const token = signToken(config.auth.email);
     const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
     reply.header('set-cookie', `relapse_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure}`);

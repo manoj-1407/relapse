@@ -1,5 +1,5 @@
 import fastifyStatic from '@fastify/static';
-import { createHash, createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -26,7 +26,8 @@ interface IncidentBody {
 
 function cookieValue(header: string | undefined, name: string): string | null {
   const item = header?.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
-  return item ? decodeURIComponent(item.slice(name.length + 1)) : null;
+  if (!item) return null;
+  try { return decodeURIComponent(item.slice(name.length + 1)); } catch { return null; }
 }
 
 function signToken(subject: string): string {

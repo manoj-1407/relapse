@@ -114,9 +114,10 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
               Run the same incident through a stateless agent and Relapse. Inspect the evidence, compare their decisions, and see when prior outcomes change what the agent is allowed to do.
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <StatusItem label="Memory" value={config?.memoryMode === 'hindsight' ? 'Hindsight' : config ? 'Offline' : loading ? 'Checking' : 'Unknown'} tone={config?.memoryMode === 'hindsight' ? 'ok' : 'warn'} />
             <StatusItem label="Model" value={config?.model ?? '—'} />
+            <StatusItem label="Persistence" value={config?.database?.online ? 'PostgreSQL' : 'Process-local'} tone={config?.database?.online ? 'ok' : 'warn'} />
             <StatusItem label="Mode" value="Simulation" tone="brand" />
           </div>
         </div>

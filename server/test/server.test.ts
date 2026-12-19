@@ -28,10 +28,18 @@ describe('HTTP API', () => {
     await app.close();
   });
 
+  it('blocks private operator data without a valid session', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/memory' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error).toBe('operator authentication required');
+  });
+
   it('GET /api/health', async () => {
     const res = await request({ method: 'GET', url: '/api/health' });
     expect(res.statusCode).toBe(200);
     expect(res.json().ok).toBe(true);
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['x-frame-options']).toBe('DENY');
   });
 
   it('GET /api/ready reports readiness when PostgreSQL is disabled', async () => {

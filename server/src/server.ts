@@ -1,5 +1,5 @@
 import fastifyStatic from '@fastify/static';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -71,6 +71,14 @@ function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
 export async function buildServer(ctx: Context): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
   const requests = new Map<string, number[]>();
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('referrer-policy', 'strict-origin-when-cross-origin');
+    reply.header('x-frame-options', 'DENY');
+    reply.header('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+    reply.header('cross-origin-resource-policy', 'same-origin');
+    return payload;
+  });
   app.addHook('onClose', async () => {
     await ctx.database?.close();
   });
@@ -114,7 +122,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     const body = request.body as { email?: unknown; password?: unknown };
     const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body?.password === 'string' ? body.password : '';
-    const supplied = createHash('sha256').update(password).digest();
+    const supplied = scryptSync(password, config.auth.passwordSalt, 64);
     const expected = Buffer.from(config.auth.passwordHash, 'hex');
     const validPassword = supplied.length === expected.length && timingSafeEqual(supplied, expected);
     if (email !== config.auth.email.toLowerCase() || !validPassword) {

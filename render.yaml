@@ -19,3 +19,11 @@ services:
         value: "22"
       - key: TRUST_PROXY
         value: "1"
+      - key: RELAPSE_ADMIN_EMAIL
+        sync: false
+      - key: RELAPSE_ADMIN_PASSWORD_SALT
+        sync: false
+      - key: RELAPSE_ADMIN_PASSWORD_SCRYPT
+        sync: false
+      - key: RELAPSE_AUTH_SECRET
+        sync: false

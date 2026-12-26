@@ -56,6 +56,42 @@ describe('HTTP API', () => {
     expect(typeof res.json().commit).toBe('string');
   });
 
+  it('sets production security headers on every response', async () => {
+    const res = await request({ method: 'GET', url: '/api/health' });
+    const csp = res.headers['content-security-policy'] as string;
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+    expect(res.headers['permissions-policy']).toBe('camera=(), microphone=(), geolocation=()');
+    expect(res.headers['cross-origin-opener-policy']).toBe('same-origin');
+    expect(res.headers['cross-origin-resource-policy']).toBe('same-origin');
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(typeof res.headers['x-request-id']).toBe('string');
+  });
+
+  it('GET /api/openapi.json serves the OpenAPI 3.1 contract', async () => {
+    const res = await request({ method: 'GET', url: '/api/openapi.json' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.openapi).toBe('3.1.0');
+    expect(body.info.title).toBe('Relapse API');
+    expect(body.paths['/api/incident']).toBeDefined();
+    expect(body.paths['/api/mental-models']).toBeDefined();
+    expect(body.components.securitySchemes.session.name).toBe('relapse_session');
+  });
+
+  it('GET /api/metrics exposes Prometheus gauges and counters', async () => {
+    const res = await request({ method: 'GET', url: '/api/metrics' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toContain('text/plain; version=0.0.4');
+    const body = res.body;
+    expect(body).toContain('# TYPE relapse_uptime_seconds gauge');
+    expect(body).toContain('relapse_memory_online 0');
+    expect(body).toContain('relapse_ledger_size');
+    expect(body).toContain('# TYPE relapse_http_requests_total counter');
+  });
+
   it('GET /api/config reports forced-offline mode', async () => {
     const body = (await request({ method: 'GET', url: '/api/config' })).json();
     expect(body.memoryMode).toBe('offline');

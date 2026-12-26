@@ -22,6 +22,25 @@ async function main(): Promise<void> {
     llm: config.llmOnline ? config.llm.model : 'offline-heuristic',
     bank: ctx.bank,
   });
+
+  // Drain in-flight requests and release the database pool on shutdown so
+  // rolling deploys and container stops do not drop connections.
+  let closing = false;
+  const shutdown = async (signal: string): Promise<void> => {
+    if (closing) return;
+    closing = true;
+    console.info(`[relapse] received ${signal}, shutting down`);
+    const timer = setTimeout(() => process.exit(1), 10_000);
+    timer.unref();
+    try {
+      await app.close();
+      process.exit(0);
+    } catch (err) {
+      console.error('[relapse] shutdown failed', err);
+      process.exit(1);
+    }
+  };
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void shutdown(signal));
 }
 
 void main().catch((error: unknown) => {

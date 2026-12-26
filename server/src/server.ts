@@ -52,6 +52,9 @@ const openApiSpec = {
       'Incident-response agent API. When RELAPSE_PUBLIC_DEMO=0 every mutating route requires the relapse_session cookie issued by /api/auth/login.',
   },
   servers: [{ url: '/', description: 'Same origin' }],
+  // Every route requires the operator session by default; public routes opt out
+  // with `security: []` so the API explorer can flag which calls need a login.
+  security: [{ session: [] }],
   tags: [
     { name: 'system', description: 'Health, config and the API contract' },
     { name: 'auth', description: 'Operator session management' },
@@ -78,11 +81,11 @@ const openApiSpec = {
     '/api/health': { get: { tags: ['system'], summary: 'Liveness probe', security: [], responses: { '200': { description: 'Service is up' } } } },
     '/api/ready': { get: { tags: ['system'], summary: 'Readiness probe (checks PostgreSQL)', security: [], responses: { '200': { description: 'Ready' }, '503': { description: 'Database unavailable' } } } },
     '/api/version': { get: { tags: ['system'], summary: 'Build metadata', security: [], responses: { '200': { description: 'Commit and service name' } } } },
-    '/api/config': { get: { tags: ['system'], summary: 'Effective runtime configuration', responses: { '200': { description: 'Memory mode, model, catalog versions' } } } },
+    '/api/config': { get: { tags: ['system'], summary: 'Effective runtime configuration', security: [], responses: { '200': { description: 'Memory mode, model, catalog versions' } } } },
     '/api/metrics': { get: { tags: ['system'], summary: 'Prometheus metrics', security: [], responses: { '200': { description: 'text/plain exposition format' } } } },
     '/api/openapi.json': { get: { tags: ['system'], summary: 'This document', security: [], responses: { '200': { description: 'OpenAPI 3.1 contract' } } } },
-    '/api/catalog': { get: { tags: ['system'], summary: 'Services, actions, signatures and versions', responses: { '200': { description: 'Simulation catalog' } } } },
-    '/api/scenarios': { get: { tags: ['system'], summary: 'Scripted scenario metadata', responses: { '200': { description: 'Scenario summaries' } } } },
+    '/api/catalog': { get: { tags: ['system'], summary: 'Services, actions, signatures and versions', security: [], responses: { '200': { description: 'Simulation catalog' } } } },
+    '/api/scenarios': { get: { tags: ['system'], summary: 'Scripted scenario metadata', security: [], responses: { '200': { description: 'Scenario summaries' } } } },
     '/api/auth/session': { get: { tags: ['auth'], summary: 'Current session', security: [], responses: { '200': { description: 'Authenticated flag and email' } } } },
     '/api/auth/login': {
       post: {
@@ -93,7 +96,7 @@ const openApiSpec = {
         responses: { '200': { description: 'Session cookie issued' }, '401': { description: 'Invalid credentials', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } }, '429': { description: 'Too many attempts' } },
       },
     },
-    '/api/auth/logout': { post: { tags: ['auth'], summary: 'Clear the session cookie', responses: { '200': { description: 'Logged out' } } } },
+    '/api/auth/logout': { post: { tags: ['auth'], summary: 'Clear the session cookie', security: [], responses: { '200': { description: 'Logged out' } } } },
     '/api/incident': {
       post: {
         tags: ['incident'],
@@ -104,6 +107,16 @@ const openApiSpec = {
     },
     '/api/incident/stream': { post: { tags: ['incident'], summary: 'Same as /api/incident, streamed as Server-Sent Events', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/IncidentSpec' } } } }, responses: { '200': { description: 'text/event-stream of stage/off/on/done frames' } } } },
     '/api/scenario': { post: { tags: ['incident'], summary: 'Replay a full scripted scenario against a fresh bank', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } } }, responses: { '200': { description: 'Full scenario run' }, '429': { description: 'Public scenario limit reached' } } } },
+    '/api/demo/run': {
+      post: {
+        tags: ['system'],
+        summary: 'Public sandboxed live demo (no sign-in)',
+        description: 'Replays a curated scenario in an ephemeral, isolated memory bank. Rate-limited per client and globally; never touches the operator session.',
+        security: [],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['scenarioId'], properties: { scenarioId: { type: 'string', enum: ['migration', 'onboarding'] } } } } } },
+        responses: { '200': { description: 'Stateless vs memory comparison' }, '422': { description: 'Unknown or non-demo scenario' }, '429': { description: 'Demo limit reached' } },
+      },
+    },
     '/api/session': { get: { tags: ['incident'], summary: 'Live session results and metrics', responses: { '200': { description: 'Session state' } } } },
     '/api/reset': { post: { tags: ['incident'], summary: 'Reset the interactive session (keeps the persistent bank)', responses: { '200': { description: 'Reset' } } } },
     '/api/postmortem': {
@@ -198,6 +211,9 @@ function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
 
 const SANDBOX_LIMIT = 300;
 
+/** Scenarios the unauthenticated marketing-site demo is allowed to replay. */
+const PUBLIC_DEMO_SCENARIOS = new Set(['migration', 'onboarding']);
+
 export async function buildServer(root: Context, options: { publicDemo?: boolean } = {}): Promise<FastifyInstance> {
   const publicDemo = options.publicDemo ?? config.publicDemo;
   const scope = new AsyncLocalStorage<Context>();
@@ -212,6 +228,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
   const requests = new Map<string, number[]>();
   const scenarioRequests = new Map<string, number[]>();
+  const demoRequests = new Map<string, number[]>();
   const loginAttempts = new Map<string, number[]>();
   const httpCounters = new Map<string, number>();
   app.addHook('onSend', async (request, reply, payload) => {
@@ -581,6 +598,32 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       }
     }
     return runScenario({ memory: ctx.memory, baseBank: ctx.bank }, scenario);
+  });
+
+  // ── Public, sandboxed live demo (no sign-in). Each run gets an ephemeral,
+  //    isolated memory bank and never touches the operator session, so the
+  //    marketing site can offer a real experience without weakening the gate. ──
+  app.post('/api/demo/run', async (req, reply) => {
+    const body = req.body as { scenarioId?: string };
+    const scenario = scenarioById(body?.scenarioId ?? '');
+    if (!scenario || !PUBLIC_DEMO_SCENARIOS.has(scenario.id)) return reply.code(422).send({ error: 'unknown demo scenario' });
+    const now = Date.now();
+    const recent = (demoRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+    const globalRecent = (demoRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+    if (recent.length >= 6 || globalRecent.length >= 60) {
+      reply.header('retry-after', '600');
+      return reply.code(429).send({ error: 'demo limit reached; retry in ten minutes' });
+    }
+    recent.push(now);
+    globalRecent.push(now);
+    demoRequests.set(req.ip, recent);
+    demoRequests.set('__global__', globalRecent);
+    if (demoRequests.size > 5000) {
+      for (const [key, timestamps] of demoRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) demoRequests.delete(key);
+    }
+    const sandbox = new Context({ sandbox: { memory: root.memory, visitor: `demo-${randomBytes(8).toString('hex')}` } });
+    const run = await runScenario({ memory: sandbox.memory, baseBank: sandbox.bank }, scenario);
+    return { ...run, demo: true };
   });
 
   app.post('/api/reset', async () => {

@@ -11,10 +11,10 @@ export const GITHUB_URL = 'https://github.com/manoj-1407/relapse'
 export const PRIMARY_NAV: NavLink[] = [
   { label: 'Product', to: '/product' },
   { label: 'How it works', to: '/how-it-works' },
+  { label: 'Live proof', to: '/demo' },
   { label: 'Trust', to: '/trust' },
-  { label: 'Integrations', to: '/integrations' },
+  { label: 'Architecture', to: '/architecture' },
   { label: 'Use cases', to: '/use-cases' },
-  { label: 'Pricing', to: '/pricing' },
   { label: 'Docs', to: '/docs' },
 ]
 
@@ -25,6 +25,8 @@ export const FOOTER_GROUPS: { title: string; links: NavLink[] }[] = [
     links: [
       { label: 'Overview', to: '/product' },
       { label: 'How it works', to: '/how-it-works' },
+      { label: 'Live proof', to: '/demo' },
+      { label: 'Architecture', to: '/architecture' },
       { label: 'Integrations', to: '/integrations' },
       { label: 'Use cases', to: '/use-cases' },
       { label: 'Pricing', to: '/pricing' },
@@ -36,7 +38,7 @@ export const FOOTER_GROUPS: { title: string; links: NavLink[] }[] = [
     links: [
       { label: 'Evidence model', to: '/trust' },
       { label: 'Security', to: '/security' },
-      { label: 'Red-team harness', to: '/trust' },
+      { label: 'Impact', to: '/impact' },
       { label: 'System status', to: '/status' },
     ],
   },
@@ -44,6 +46,7 @@ export const FOOTER_GROUPS: { title: string; links: NavLink[] }[] = [
     title: 'Resources',
     links: [
       { label: 'Documentation', to: '/docs' },
+      { label: 'API explorer', to: '/docs/api' },
       { label: 'Insights', to: '/blog' },
       { label: 'Judge Q&A', to: `${GITHUB_URL}/blob/main/docs/JUDGE_QA.md` },
       { label: 'Source code', to: GITHUB_URL },

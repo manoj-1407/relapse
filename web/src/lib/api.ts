@@ -54,6 +54,7 @@ export const api = {
   postmortem: (body: { serviceId: string; text: string }) =>
     post<{ ok: boolean; serviceId: string }>('/api/postmortem', body),
   scenario: (id: string) => post<ScenarioRun>('/api/scenario', { id }),
+  demoRun: (scenarioId: string) => post<ScenarioRun & { demo: boolean }>('/api/demo/run', { scenarioId }),
   reset: () => post<{ ok: boolean; bank: string }>('/api/reset', {}),
   trust: () => get<TrustReport>('/api/trust'),
   redteam: (body: { serviceId?: string; signatureId?: string; version?: string } = {}) =>

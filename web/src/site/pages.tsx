@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useState, type ComponentType } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -56,28 +56,18 @@ import {
   StatBand,
   Steps,
 } from './blocks'
-import { SiteFooter } from './SiteFooter'
-import { SiteHeader } from './SiteHeader'
 import { GITHUB_URL } from './nav'
-import { usePageMeta } from './usePageMeta'
+import { MarketingPage } from './chrome'
+import { DemoPage } from './DemoLive'
+import { ApiExplorerPage } from './ApiExplorer'
+import { ImpactPage } from './Impact'
+import { ArchitecturePage } from './Architecture'
 
 export interface Route {
   path: string
   title: string
   description: string
   component: ComponentType
-}
-
-/* ── Shared page chrome ─────────────────────────────────────────────────────── */
-function MarketingPage({ title, description, children }: { title: string; description: string; children: ReactNode }) {
-  usePageMeta(title, description)
-  return (
-    <div className="relative min-h-screen">
-      <SiteHeader />
-      <main>{children}</main>
-      <SiteFooter />
-    </div>
-  )
 }
 
 /* ── /product ───────────────────────────────────────────────────────────────── */
@@ -1086,12 +1076,16 @@ function NotFoundPage() {
 export const ROUTES: Route[] = [
   { path: '/product', title: 'Product', description: 'Version-aware decision policy for incident-response agents.', component: ProductPage },
   { path: '/how-it-works', title: 'How it works', description: 'The memory-to-policy loop, stage by stage.', component: HowItWorksPage },
+  { path: '/demo', title: 'Live proof', description: 'Run a real scripted incident: a stateless agent against a memory-backed one.', component: DemoPage },
   { path: '/trust', title: 'Trust', description: 'Evidence over assertion, proven by a live red-team.', component: TrustPage },
+  { path: '/architecture', title: 'Architecture', description: 'The memory-to-policy loop, the evidence model and the deployment topology.', component: ArchitecturePage },
   { path: '/integrations', title: 'Integrations', description: 'The stack Relapse runs on, and the adapters still on the roadmap.', component: IntegrationsPage },
   { path: '/use-cases', title: 'Use cases', description: 'Where operational memory is most valuable.', component: UseCasesPage },
+  { path: '/impact', title: 'Impact', description: 'An illustrative ROI model for memory-backed incident response.', component: ImpactPage },
   { path: '/pricing', title: 'Pricing', description: 'Indicative plans for the Relapse incident-memory agent.', component: PricingPage },
   { path: '/security', title: 'Security', description: 'Session model, defensive headers and the multi-tenant foundation.', component: SecurityPage },
   { path: '/docs', title: 'Documentation', description: 'Guides and architecture notes for Relapse.', component: DocsPage },
+  { path: '/docs/api', title: 'API explorer', description: 'Explore and call the live Relapse API from the browser.', component: ApiExplorerPage },
   { path: '/changelog', title: 'Changelog', description: 'Release history for Relapse.', component: ChangelogPage },
   { path: '/blog', title: 'Insights', description: 'Engineering notes on agent memory and trust.', component: BlogPage },
   { path: '/about', title: 'About', description: 'The idea behind Relapse.', component: AboutPage },

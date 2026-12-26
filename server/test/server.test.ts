@@ -206,6 +206,20 @@ describe('HTTP API', () => {
     expect(res.statusCode).toBe(422);
   });
 
+  it('POST /api/demo/run replays a curated scenario without a session', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/demo/run', payload: { scenarioId: 'migration' } });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.demo).toBe(true);
+    expect(body.on.metrics.ok).toBeGreaterThan(body.off.metrics.ok);
+    expect(body.on.metrics.repeatMistakes).toBe(0);
+  });
+
+  it('POST /api/demo/run rejects scenarios outside the public allowlist', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/demo/run', payload: { scenarioId: 'nope' } });
+    expect(res.statusCode).toBe(422);
+  });
+
   it('POST /api/reset clears the session', async () => {
     const res = await request({ method: 'POST', url: '/api/reset', payload: {} });
     expect(res.statusCode).toBe(200);

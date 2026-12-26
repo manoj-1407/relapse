@@ -6,6 +6,7 @@ import { Background } from './components/Background'
 import { Landing } from './components/Landing'
 import { Workbench } from './components/Workbench'
 import { NotFoundPage, ROUTES } from './site/pages'
+import { CommandPalette } from './site/CommandPalette'
 
 interface BoundaryState { error: Error | null }
 
@@ -38,5 +39,5 @@ function Shell() {
 }
 
 export default function App() {
-  return <ErrorBoundary><AppProvider><Background/><Shell/></AppProvider></ErrorBoundary>
+  return <ErrorBoundary><AppProvider><Background/><Shell/><CommandPalette/></AppProvider></ErrorBoundary>
 }

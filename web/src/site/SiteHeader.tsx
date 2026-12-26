@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUpRight, ExternalLink, Menu, TerminalSquare, X } from 'lucide-react'
+import { ArrowUpRight, ExternalLink, Menu, Search, TerminalSquare, X } from 'lucide-react'
 import { useApp } from '../lib/app-context'
 import { cn } from '../lib/format'
 import { navigate, usePathname } from '../lib/hooks'
@@ -7,6 +7,7 @@ import { Logo } from '../components/Logo'
 import { ThemeToggle } from '../components/Nav'
 import { Pill } from '../components/ui/Primitives'
 import { GITHUB_URL, PRIMARY_NAV } from './nav'
+import { openPalette } from './palette-bus'
 
 /** Header shared by every content page (product, pricing, docs, …). */
 export function SiteHeader() {
@@ -51,6 +52,16 @@ export function SiteHeader() {
               {config.offline ? 'Offline engine' : 'Hindsight live'}
             </Pill>
           )}
+          <button
+            type="button"
+            onClick={() => openPalette()}
+            aria-label="Open command palette"
+            title="Search (Ctrl/Cmd+K)"
+            className="hidden h-9 items-center gap-2 rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)] px-3 text-muted transition-colors hover:text-[var(--fg)] md:flex"
+          >
+            <Search size={15} />
+            <kbd className="num text-[10px] text-faint">⌘K</kbd>
+          </button>
           <a
             href={GITHUB_URL}
             target="_blank"

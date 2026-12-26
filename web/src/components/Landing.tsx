@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, ExternalLink, Menu, Play, ShieldCheck, X } from 'lucide-react'
+import { ArrowUpRight, ExternalLink, Menu, X } from 'lucide-react'
 import { useApp } from '../lib/app-context'
 import { navigate } from '../lib/hooks'
 import { Hero } from './landing/Hero'
@@ -7,6 +7,7 @@ import { Sections } from './landing/Sections'
 import { Logo } from './Logo'
 import { ThemeToggle } from './Nav'
 import { Pill } from './ui/Primitives'
+import { SiteFooter } from '../site/SiteFooter'
 import { cn } from '../lib/format'
 
 const LINKS: { id: string; label: string }[] = [
@@ -116,15 +117,7 @@ export function Landing() {
       <span id="top" />
       <Hero onConsole={toConsole} onScroll={scrollTo} />
       <Sections onConsole={toConsole} />
-
-      <div className="wrap-wide relative z-10 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--stroke)] py-6 text-[11px] text-faint">
-        <span className="flex items-center gap-2">
-          <ShieldCheck size={13} /> Controlled incident simulation · decision support only · no live infrastructure changes
-        </span>
-        <span className="flex items-center gap-2">
-          <Play size={12} /> Hack with Hyderabad 4.0 · Devnovate · powered by Hindsight
-        </span>
-      </div>
+      <SiteFooter />
     </div>
   )
 }

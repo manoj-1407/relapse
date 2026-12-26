@@ -33,7 +33,7 @@ test('landing page, product navigation and theme control work', async ({ page })
   await expect(page.locator('html')).toHaveAttribute('data-theme', nextTheme);
   await page.getByRole('button', { name: `Switch to ${currentTheme} mode` }).click();
 
-  await page.getByRole('button', { name: 'How it works' }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'How it works' }).click();
   await expect(page.locator('#how')).toBeInViewport();
 
   await openConsole(page);
@@ -79,3 +79,48 @@ test('operator can replay a scenario and inspect memory views', async ({ page })
   await page.getByRole('tab', { name: /Learning journal/ }).click();
   await expect(page.getByText('Ask the agent what it has learned')).toBeVisible();
 });
+
+test('marketing pages, footer navigation and deep links resolve', async ({ page }) => {
+  await page.getByRole('contentinfo').getByRole('button', { name: 'Pricing' }).click();
+  await expect(page).toHaveTitle(/Pricing · Relapse/);
+  await expect(page.getByRole('banner').getByRole('button', { name: 'Product' })).toBeVisible();
+
+  await page.goto('/security');
+  await expect(page).toHaveTitle(/Security · Relapse/);
+
+  await page.goto('/trust');
+  await expect(page).toHaveTitle(/Trust · Relapse/);
+
+  await page.goto('/definitely-not-a-page');
+  await expect(page).toHaveTitle(/Page not found · Relapse/);
+});
+
+test('every marketing route renders without runtime errors', async ({ page }) => {
+  const routes = [
+    '/product',
+    '/how-it-works',
+    '/trust',
+    '/integrations',
+    '/use-cases',
+    '/pricing',
+    '/security',
+    '/docs',
+    '/changelog',
+    '/blog',
+    '/about',
+    '/contact',
+    '/status',
+    '/privacy',
+    '/terms',
+  ];
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  for (const route of routes) {
+    await page.goto(route);
+    await expect(page).toHaveTitle(/· Relapse/);
+  }
+
+  expect(errors).toEqual([]);
+});
+

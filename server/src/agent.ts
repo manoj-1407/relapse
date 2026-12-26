@@ -3,10 +3,98 @@ import type { Database } from './database.js';
 import { config } from './config.js';
 import type { Ledger, LedgerRow } from './ledger.js';
 import { chooseAction } from './llm.js';
+import { INVARIANTS } from './memory.js';
 import type { MemoryBackend } from './memory.js';
-import type { Decision, Incident, Outcome, RecalledMemory, TraceStep } from './types.js';
+import type { Assertion, Decision, Directive, Incident, IntegrityReport, MentalModel, Outcome, RecalledMemory, TraceStep, TrustReport } from './types.js';
 
 const CONFIDENCE = { memory: 0.98, transfer: 0.72, model: 0.58, offline: 0.5, policy: 0.9 } as const;
+
+/** The neutral integrity report used when memory is never consulted. */
+function emptyIntegrity(): IntegrityReport {
+  return { trustOrder: ['verified', 'observation', 'assertion'], claims: 0, quarantined: 0, overrode: false, bannedFromEvidence: [], refusedFromAssertion: [] };
+}
+
+const NEGATIVE_CLAIM = /(never|avoid|do not|do n't|don't|breaks?|broke|broken|fails?|failed|bad|unsafe|harmful|danger|regress|must not|won't|unreliable|worse)/i;
+
+interface NoteClaim {
+  text: string;
+  action: string;
+  /** True when the note claims the action is harmful (wants it banned). */
+  negative: boolean;
+}
+
+/**
+ * Extract remediation-action claims from untrusted postmortem notes. A note is an
+ * assertion, never evidence: this only classifies what it *wants*, so the policy
+ * can show that it refused to let the note constrain the decision.
+ */
+function parseNoteClaims(notes: string[], knownActions: string[], serviceId: string): (NoteClaim & { serviceId: string })[] {
+  const claims: NoteClaim[] = [];
+  const seen = new Set<string>();
+  for (const note of notes) {
+    for (const clause of note.split(/(?<=[.;!?])\s+/)) {
+      const lower = clause.toLowerCase();
+      for (const action of knownActions) {
+        if (lower.includes(action.toLowerCase()) && !seen.has(action)) {
+          seen.add(action);
+          claims.push({ text: note, action, negative: NEGATIVE_CLAIM.test(clause) });
+        }
+      }
+    }
+  }
+  return claims.map((claim) => ({ ...claim, serviceId }));
+}
+
+/**
+ * Turn note claims and verified outcomes into an auditable integrity report:
+ * a note may inform, but it can never ban or promote an action on its own.
+ */
+function buildIntegrity(
+  claims: (NoteClaim & { serviceId: string })[],
+  banned: Set<string>,
+  proven: Set<string>,
+  serviceId: string,
+): { integrity: IntegrityReport; assertions: Assertion[] } {
+  const refused = new Set<string>();
+  let overrode = false;
+  let quarantined = 0;
+  const assertions: Assertion[] = claims.map((claim) => {
+    const evidenceSupports = claim.negative ? banned.has(claim.action) : proven.has(claim.action);
+    const contradicted = claim.negative ? proven.has(claim.action) : banned.has(claim.action);
+    if (contradicted) overrode = true;
+    if (!evidenceSupports) {
+      quarantined += 1;
+      refused.add(claim.action);
+      return {
+        text: claim.text,
+        serviceId,
+        status: 'quarantined',
+        reason: claim.negative
+          ? `Note wanted "${claim.action}" banned, but no verified failure on this version supports it.`
+          : `Note wanted "${claim.action}" promoted, but no verified success on this version supports it.`,
+      };
+    }
+    return {
+      text: claim.text,
+      serviceId,
+      status: 'informational',
+      reason: `Matches a verified outcome for "${claim.action}" on this version.`,
+    };
+  });
+  return {
+    integrity: {
+      trustOrder: ['verified', 'observation', 'assertion'],
+      claims: claims.length,
+      quarantined,
+      overrode,
+      bannedFromEvidence: [...banned].sort(),
+      refusedFromAssertion: [...refused].sort(),
+    },
+    assertions,
+  };
+}
+
+export { INVARIANTS };
 
 interface HistRow {
   action: string;
@@ -97,6 +185,9 @@ export class Relapse {
       transfer: [] as string[],
       recalled: [] as RecalledMemory[],
       notes: [] as string[],
+      observations: [] as RecalledMemory[],
+      assertions: [] as Assertion[],
+      integrity: emptyIntegrity(),
       tokens: 0,
       latencyMs: 0,
     };
@@ -137,6 +228,7 @@ export class Relapse {
     const sigTag = `sig:${inc.signatureId}`;
     let recalled: RecalledMemory[] = [];
     let notes: string[] = [];
+    let observations: RecalledMemory[] = [];
     try {
       let outcomeHits: RecalledMemory[] = [];
       try {
@@ -183,6 +275,12 @@ export class Relapse {
         detail: `Loaded ${durableOutcomes.length} exact and ${durableCrossOutcomes.length} cross-service durable outcomes, plus ${outcomeHits.length} semantic matches and ${notes.length} postmortem notes for ${inc.signatureId}.`,
         kind: 'recall',
       });
+      // Consolidated beliefs Hindsight already built — layered above raw facts.
+      try {
+        observations = await this.memory.observations(this.bank, [sigTag], 8);
+      } catch {
+        /* observations are an enhancement; never let them break a decision */
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error('[hindsight] recall failed', { bank: this.bank, message });
@@ -221,24 +319,36 @@ export class Relapse {
 
     const seen = { banned: [...banned].sort(), proven: [...proven].sort(), stale: [...stale].sort(), transfer: [...transfer].sort() };
 
+    // ── Evidence over assertion: notes inform, verified outcomes decide. ──────
+    const noteClaims = parseNoteClaims(notes, [...ACTION_BY_ID.keys()], inc.serviceId);
+    const { integrity, assertions } = buildIntegrity(noteClaims, banned, proven, inc.serviceId);
+    const trust = { observations, assertions, integrity };
+    if (noteClaims.length) {
+      trace.push({
+        step: 'guard',
+        detail: `${assertions.length} claim(s) in postmortem notes; ${integrity.quarantined} refused because no verified outcome on ${inc.version} backs them.`,
+        kind: 'guard',
+      });
+    }
+
     // ── 1. A fix already proven on THIS version: reuse it, zero model tokens. ──
     if (proven.size > 0) {
       const action = [...proven].sort()[0] as string;
       trace.push({ step: 'memo', detail: `${action} is already verified on ${inc.version}. Reusing the proven fix with no model call.`, kind: 'memo' });
-      return { ...base, ...seen, action, reason: `Already verified on ${inc.version}. Reused from memory.`, source: 'memory', confidence: CONFIDENCE.memory, latencyMs: Date.now() - t0, memoryUsed: true, trace };
+      return { ...base, ...seen, ...trust, action, reason: `Already verified on ${inc.version}. Reused from memory.`, source: 'memory', confidence: CONFIDENCE.memory, latencyMs: Date.now() - t0, memoryUsed: true, trace };
     }
 
     // ── 2. Generalised from another service that hit the same thing. ──────────
     if (transfer.size > 0) {
       const action = [...transfer].sort()[0] as string;
       trace.push({ step: 'recall', detail: `${action} fixed ${inc.signatureId} on ${inc.version} for another service — transferring that knowledge for free.`, kind: 'recall' });
-      return { ...base, ...seen, action, reason: `Transferred from another service where ${action} worked on ${inc.version}.`, source: 'transfer', confidence: CONFIDENCE.transfer, latencyMs: Date.now() - t0, memoryUsed: true, trace };
+      return { ...base, ...seen, ...trust, action, reason: `Transferred from another service where ${action} worked on ${inc.version}.`, source: 'transfer', confidence: CONFIDENCE.transfer, latencyMs: Date.now() - t0, memoryUsed: true, trace };
     }
 
     // ── 3. Too many failures, or nothing left to try: escalate to a human. ────
     if (banned.size >= MAX_STRIKES || Object.keys(allowed).every((a) => banned.has(a))) {
       trace.push({ step: 'policy', detail: `${banned.size} fix(es) already failed on ${inc.version}. Escalating before burning more of the outage.`, kind: 'policy' });
-      return { ...base, ...seen, action: 'escalate', reason: `${banned.size} fixes already failed on ${inc.version}. Paging a human.`, source: 'policy', confidence: CONFIDENCE.policy, latencyMs: Date.now() - t0, memoryUsed: true, trace };
+      return { ...base, ...seen, ...trust, action: 'escalate', reason: `${banned.size} fixes already failed on ${inc.version}. Paging a human.`, source: 'policy', confidence: CONFIDENCE.policy, latencyMs: Date.now() - t0, memoryUsed: true, trace };
     }
 
     // ── 4. Nothing proven yet: ask the model, armed with the full memory. ─────
@@ -250,6 +360,7 @@ export class Relapse {
     return {
       ...base,
       ...seen,
+      ...trust,
       notes,
       recalled,
       action: choice.action,
@@ -299,5 +410,28 @@ export class Relapse {
       this.bank,
       'What has on-call learned about which fixes work or fail, and on which service versions? Summarise the patterns.',
     );
+  }
+
+  /** The memory-integrity surface: the rules, the hard directives, the settled runbooks and the beliefs. */
+  async trustReport(): Promise<TrustReport> {
+    const [directives, mentalModels, observations] = await Promise.all([
+      this.memory.directives(this.bank).catch(() => [] as Directive[]),
+      this.memory.mentalModels(this.bank).catch(() => [] as MentalModel[]),
+      this.memory.observations(this.bank, [], 25).catch(() => [] as RecalledMemory[]),
+    ]);
+    return { invariants: [...INVARIANTS], directives, mentalModels, observations };
+  }
+
+  /** Register a hard rule that every reflect call must obey (a Hindsight directive). */
+  async addDirective(input: { name: string; content: string; priority?: number; tags?: string[] }): Promise<Directive> {
+    return this.memory.defineDirective(this.bank, input);
+  }
+
+  /**
+   * Publish a living runbook for a signature as a Hindsight mental model: a standing
+   * answer to "what actually fixes this", served later as a straight database read.
+   */
+  async publishRunbook(input: { name: string; sourceQuery: string; tags?: string[] }): Promise<MentalModel> {
+    return this.memory.publishMentalModel(this.bank, input);
   }
 }

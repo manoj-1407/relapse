@@ -53,6 +53,9 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', (
       transfer: [],
       recalled: [],
       notes: [],
+      observations: [],
+      assertions: [],
+      integrity: { trustOrder: ['verified', 'observation', 'assertion'], claims: 0, quarantined: 0, overrode: false, bannedFromEvidence: [], refusedFromAssertion: [] },
       tokens: 0,
       latencyMs: 2,
       memoryUsed: true,
@@ -80,6 +83,13 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', (
       recall: async () => { throw new Error('Simulated Hindsight outage'); },
       reflect: async () => ({ text: '', basedOn: [] }),
       list: async () => [],
+      observations: async () => [],
+      directives: async () => [],
+      defineDirective: async (_bank, input) => ({ id: 'dir', name: input.name, content: input.content, priority: input.priority ?? 0, active: true, tags: input.tags ?? [] }),
+      mentalModels: async () => [],
+      publishMentalModel: async (_bank, input) => ({ id: 'model', name: input.name, sourceQuery: input.sourceQuery, content: '', stale: false }),
+      readMentalModel: async () => null,
+      refreshMentalModel: async () => null,
     };
     const agent = new Relapse({ bank: 'test-bank', memory, ledger: new Ledger(), database });
     const transferred = await agent.decide(incident, { useMemory: true });

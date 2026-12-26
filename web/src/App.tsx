@@ -1,7 +1,9 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { AppProvider } from './lib/app-context'
+import { usePathname } from './lib/hooks'
 import { Background } from './components/Background'
+import { Landing } from './components/Landing'
 import { Workbench } from './components/Workbench'
 
 interface BoundaryState { error: Error | null }
@@ -16,6 +18,13 @@ class ErrorBoundary extends Component<{ children: ReactNode }, BoundaryState> {
   }
 }
 
+/** Public marketing site at `/`, the operator workbench under `/console`. */
+function Shell() {
+  const path = usePathname()
+  const inConsole = path.startsWith('/console')
+  return <div className="relative z-10">{inConsole ? <Workbench /> : <Landing />}</div>
+}
+
 export default function App() {
-  return <ErrorBoundary><AppProvider><Background/><div className="relative z-10"><Workbench/></div></AppProvider></ErrorBoundary>
+  return <ErrorBoundary><AppProvider><Background/><Shell/></AppProvider></ErrorBoundary>
 }

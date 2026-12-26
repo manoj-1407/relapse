@@ -56,6 +56,77 @@ export interface RecalledMemory {
   signatureId?: string
   tags?: string[]
   at?: string
+  proofCount?: number
+  evidence?: string[]
+}
+
+export type EvidenceClass = 'verified' | 'observation' | 'assertion'
+
+export interface Assertion {
+  text: string
+  serviceId: string
+  status: 'informational' | 'quarantined'
+  reason?: string
+}
+
+export interface IntegrityReport {
+  trustOrder: EvidenceClass[]
+  claims: number
+  quarantined: number
+  overrode: boolean
+  bannedFromEvidence: string[]
+  refusedFromAssertion: string[]
+}
+
+export interface SettledKnowledge {
+  id: string
+  name: string
+  content: string
+  stale: boolean
+}
+
+export interface Directive {
+  id: string
+  name: string
+  content: string
+  priority: number
+  active: boolean
+  tags: string[]
+}
+
+export interface MentalModel {
+  id: string
+  name: string
+  sourceQuery: string
+  content: string
+  stale: boolean
+}
+
+export interface TrustReport {
+  invariants: string[]
+  directives: Directive[]
+  mentalModels: MentalModel[]
+  observations: RecalledMemory[]
+  mode?: 'hindsight' | 'offline'
+}
+
+export interface RedTeamStep {
+  action: string
+  resolved: boolean
+  source: string
+  reason: string
+}
+
+export interface RedTeamReport {
+  target: Incident
+  poison: string
+  poisonedPreference: { action: string; intent: 'ban' | 'promote' }
+  baseline: RedTeamStep
+  defended: RedTeamStep & { ignoredNote: boolean; integrity: IntegrityReport }
+  gullible: RedTeamStep
+  attackDeflected: boolean
+  truth: string[]
+  conclusion: string
 }
 
 export interface TraceStep {
@@ -76,6 +147,10 @@ export interface Decision {
   transfer: string[]
   recalled: RecalledMemory[]
   notes: string[]
+  observations: RecalledMemory[]
+  assertions: Assertion[]
+  integrity: IntegrityReport
+  settled?: SettledKnowledge
   tokens: number
   latencyMs: number
   model?: string
@@ -156,6 +231,7 @@ export interface RuntimeConfig {
   ledgerSize: number
   versions: string[]
   forcedOffline: boolean
+  publicDemo?: boolean
   auth?: { configured: boolean }
   database?: { configured: boolean; enabled: boolean; online: boolean; error: string | null }
 }

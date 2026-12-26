@@ -8,15 +8,20 @@ import { Database } from './database.js';
 
 /** Mutable application context: memory backend, exact ledger, session, and the agent. */
 export class Context {
-  readonly memory: MemoryBackend = getMemory();
+  readonly memory: MemoryBackend;
   readonly ledger = new Ledger();
   readonly session = new Session();
-  readonly database = config.database.url ? new Database(config.database.url) : null;
+  readonly database: Database | null;
+  private readonly sandboxBase: string | null;
+  private generation = 0;
   bank: string;
   agent: Relapse;
 
-  constructor() {
-    this.bank = Context.newBank();
+  constructor(opts: { sandbox?: { memory: MemoryBackend; visitor: string } } = {}) {
+    this.memory = opts.sandbox?.memory ?? getMemory();
+    this.database = opts.sandbox ? null : config.database.url ? new Database(config.database.url) : null;
+    this.sandboxBase = opts.sandbox ? `${config.bankId}-sbx-${opts.sandbox.visitor}` : null;
+    this.bank = this.nextBank();
     this.agent = new Relapse({ bank: this.bank, memory: this.memory, ledger: this.ledger, database: this.database ?? undefined });
   }
 
@@ -51,15 +56,15 @@ export class Context {
     }
   }
 
-  private static newBank(): string {
-    return config.bankId;
+  private nextBank(): string {
+    return this.sandboxBase ? `${this.sandboxBase}-${this.generation++}` : config.bankId;
   }
 
   /** Reset the local session while keeping the persistent Hindsight bank. */
   reset(): void {
     this.ledger.clear();
     this.session.reset();
-    this.bank = Context.newBank();
+    this.bank = this.nextBank();
     this.agent = new Relapse({ bank: this.bank, memory: this.memory, ledger: this.ledger, database: this.database ?? undefined });
   }
 }

@@ -111,6 +111,23 @@ Hindsight provides semantic memory and reflection. Relapse also has an exact out
 
 The current hosted demo should not be mistaken for a fully provisioned PostgreSQL deployment. Without PostgreSQL activation, exact local ledger state is process-local; Hindsight remains the persistent memory layer when configured. See [PostgreSQL rollout](docs/postgres-rollout.md) and [data integrity notes](docs/data-integrity.md).
 
+### The memory trust surface
+
+Relapse uses more of Hindsight than retain, recall, and reflect. It also reads consolidated **observations** (beliefs Hindsight builds from raw facts, each carrying a proof count), registers hard **directives** that are injected into every reflection, and publishes **mental models** — living runbooks that Hindsight keeps current after each consolidation. These deeper primitives are surfaced through an operator-only trust surface:
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/trust` | Returns the invariants, directives, mental models, and consolidated observations behind the current memory. |
+| `POST /api/directives` | Registers a hard rule (a Hindsight directive) that every reflection must obey. |
+| `POST /api/mental-models` | Publishes a living runbook for a service (and optional failure signature) as a Hindsight mental model. |
+| `POST /api/redteam` | Runs a live memory-poisoning attack and returns the defence report. |
+
+### Evidence over assertion
+
+Memory is not trusted uniformly. Relapse enforces an explicit trust order — **verified outcomes outrank consolidated observations, which outrank assertions** — so an action can be banned or promoted **only** by a verified outcome on a service version. An operator postmortem note is an assertion: it informs the decision but can never ban or promote an action on its own. Every memory-backed decision carries an integrity report showing which note claims were quarantined and which bans came from evidence.
+
+`POST /api/redteam` proves this. It writes a poisoned note that slanders a fix which actually works, then shows that the decision is unchanged, the note is refused, and a note-trusting agent would have switched to the attacker's decoy and failed. See [Why Relapse is different](docs/DIFFERENTIATION.md) for the trust tiers and the threat model.
+
 ## What you can explore in the demo
 
 **Live application:** https://relapse-k19v.onrender.com

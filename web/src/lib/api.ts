@@ -1,15 +1,19 @@
 import type {
   Catalog,
+  Directive,
   Graph,
   IncidentResponse,
   IncidentSpec,
   Lessons,
   MemorySnapshot,
+  MentalModel,
   Metrics,
+  RedTeamReport,
   RuntimeConfig,
   ScenarioMeta,
   ScenarioRun,
   Session,
+  TrustReport,
 } from './types'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -51,6 +55,13 @@ export const api = {
     post<{ ok: boolean; serviceId: string }>('/api/postmortem', body),
   scenario: (id: string) => post<ScenarioRun>('/api/scenario', { id }),
   reset: () => post<{ ok: boolean; bank: string }>('/api/reset', {}),
+  trust: () => get<TrustReport>('/api/trust'),
+  redteam: (body: { serviceId?: string; signatureId?: string; version?: string } = {}) =>
+    post<RedTeamReport>('/api/redteam', body),
+  defineDirective: (body: { name: string; content: string; priority?: number }) =>
+    post<Directive>('/api/directives', body),
+  publishRunbook: (body: { serviceId: string; signatureId?: string }) =>
+    post<MentalModel>('/api/mental-models', body),
 }
 
 export interface StreamHandlers {

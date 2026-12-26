@@ -37,3 +37,33 @@ export function usePrefersReducedMotion(): boolean {
   }, [])
   return reduced
 }
+
+/**
+ * Minimal pathname router. The app is a single bundle served for every route,
+ * so we read the URL, listen for back/forward, and re-render on change.
+ * Programmatic navigation goes through `navigate()` which pushes history and
+ * dispatches a change event the hook is listening for.
+ */
+const NAV_EVENT = 'relapse:navigate'
+
+export function usePathname(): string {
+  const [path, setPath] = useState(() =>
+    typeof window === 'undefined' ? '/' : window.location.pathname,
+  )
+  useEffect(() => {
+    const update = () => setPath(window.location.pathname)
+    window.addEventListener('popstate', update)
+    window.addEventListener(NAV_EVENT, update)
+    return () => {
+      window.removeEventListener('popstate', update)
+      window.removeEventListener(NAV_EVENT, update)
+    }
+  }, [])
+  return path
+}
+
+export function navigate(to: string): void {
+  if (typeof window === 'undefined' || window.location.pathname === to) return
+  window.history.pushState({}, '', to)
+  window.dispatchEvent(new Event(NAV_EVENT))
+}

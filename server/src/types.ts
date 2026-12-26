@@ -72,6 +72,72 @@ export interface RecalledMemory {
   signatureId?: string;
   tags?: string[];
   at?: string;
+  /** Consolidated observations only: how many source facts back this belief. */
+  proofCount?: number;
+  /** Consolidated observations only: the source facts the belief was built from. */
+  evidence?: string[];
+}
+
+/** The three trust tiers Relapse recognises, strongest first. */
+export type EvidenceClass = 'verified' | 'observation' | 'assertion';
+
+/** A claim found in an untrusted postmortem note, and what the policy did with it. */
+export interface Assertion {
+  text: string;
+  serviceId: string;
+  status: 'informational' | 'quarantined';
+  reason?: string;
+}
+
+/** What evidence was allowed to constrain the decision, and what was refused. */
+export interface IntegrityReport {
+  /** Strongest evidence class first. */
+  trustOrder: EvidenceClass[];
+  /** Assertion claims that named a remediation action. */
+  claims: number;
+  /** Claims that tried to promote or forbid an action without a verified outcome. */
+  quarantined: number;
+  /** True when a verified outcome overrode something a note claimed. */
+  overrode: boolean;
+  /** Actions banned because a verified outcome failed, not because a note said so. */
+  bannedFromEvidence: string[];
+  /** Actions a note wanted banned, but no verified outcome supports it. */
+  refusedFromAssertion: string[];
+}
+
+/** Knowledge served straight from a Hindsight mental model (a database read, no LLM). */
+export interface SettledKnowledge {
+  id: string;
+  name: string;
+  content: string;
+  stale: boolean;
+}
+
+/** A Hindsight directive: a hard rule injected into every reflect call. */
+export interface Directive {
+  id: string;
+  name: string;
+  content: string;
+  priority: number;
+  active: boolean;
+  tags: string[];
+}
+
+/** A Hindsight mental model: a standing answer to a question we ask often. */
+export interface MentalModel {
+  id: string;
+  name: string;
+  sourceQuery: string;
+  content: string;
+  stale: boolean;
+}
+
+/** The memory-integrity surface shown to operators and judges. */
+export interface TrustReport {
+  invariants: string[];
+  directives: Directive[];
+  mentalModels: MentalModel[];
+  observations: RecalledMemory[];
 }
 
 export interface Decision {
@@ -91,6 +157,14 @@ export interface Decision {
   /** Raw recalled memory text used to build the context. */
   recalled: RecalledMemory[];
   notes: string[];
+  /** Consolidated Hindsight observations relevant to this incident, with evidence. */
+  observations: RecalledMemory[];
+  /** Claims found in untrusted postmortem notes and how they were treated. */
+  assertions: Assertion[];
+  /** Which evidence was allowed to constrain this decision. */
+  integrity: IntegrityReport;
+  /** Settled knowledge served from a Hindsight mental model, if one existed. */
+  settled?: SettledKnowledge;
   tokens: number;
   latencyMs: number;
   model?: string;

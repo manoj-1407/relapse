@@ -18,7 +18,8 @@
     "test:e2e": "playwright test",
     "test:postgres": "npm run test:postgres -w server",
     "migrate": "npm run migrate -w server",
-    "benchmark": "node scripts/benchmark.mjs"
+    "benchmark": "node scripts/benchmark.mjs",
+    "experiment": "node --import tsx scripts/hindsight-experiment.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

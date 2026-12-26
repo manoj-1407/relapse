@@ -1,5 +1,6 @@
 import fastifyStatic from '@fastify/static';
-import { createHmac, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -7,11 +8,12 @@ import { fileURLToPath } from 'node:url';
 
 import { ACTIONS, SERVICES, SIGNATURES, VERSIONS } from './catalog.js';
 import { config } from './config.js';
-import type { Context } from './context.js';
+import { Context } from './context.js';
 import { runIncident, runScenario } from './engine.js';
 import { buildGraph } from './graph.js';
 import type { LedgerRow } from './ledger.js';
 import { memoryMode } from './memory.js';
+import { runRedTeam } from './redteam.js';
 import { SCENARIOS, scenarioById } from './scenarios.js';
 import type { IncidentSpec } from './scenarios.js';
 
@@ -69,7 +71,19 @@ function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
   return { serviceId: body.serviceId, signatureId: body.signatureId, version: body.version };
 }
 
-export async function buildServer(ctx: Context): Promise<FastifyInstance> {
+const SANDBOX_LIMIT = 300;
+
+export async function buildServer(root: Context, options: { publicDemo?: boolean } = {}): Promise<FastifyInstance> {
+  const publicDemo = options.publicDemo ?? config.publicDemo;
+  const scope = new AsyncLocalStorage<Context>();
+  const sandboxes = new Map<string, Context>();
+  const ctx = new Proxy(root, {
+    get(_target, prop) {
+      const active = scope.getStore() ?? root;
+      const value = Reflect.get(active, prop, active);
+      return typeof value === 'function' ? value.bind(active) : value;
+    },
+  });
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
   const requests = new Map<string, number[]>();
   const scenarioRequests = new Map<string, number[]>();
@@ -84,7 +98,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     return payload;
   });
   app.addHook('onClose', async () => {
-    await ctx.database?.close();
+    await root.database?.close();
   });
   app.addHook('onRequest', async (request, reply) => {
     if (!request.url.startsWith('/api/')) return;
@@ -107,6 +121,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     const protectedPaths = new Set([
       '/api/incident', '/api/incident/stream', '/api/postmortem', '/api/reset',
       '/api/memory', '/api/graph', '/api/session', '/api/lessons',
+      '/api/trust', '/api/directives', '/api/mental-models', '/api/redteam',
     ]);
     if (protectedPaths.has(path)) {
       const origin = request.headers.origin;
@@ -117,18 +132,34 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
           return reply.code(403).send({ error: 'invalid request origin' });
         }
       }
-      if (!config.auth.enabled || !isAuthenticated(request)) {
+      if (!publicDemo && (!config.auth.enabled || !isAuthenticated(request))) {
         return reply.code(config.auth.enabled ? 401 : 503).send({ error: config.auth.enabled ? 'operator authentication required' : 'operator authentication is not configured; this endpoint is disabled' });
       }
     }
   });
 
+  app.addHook('onRequest', (request, reply, done) => {
+    if (!publicDemo || !(request.url.split('?')[0] ?? '').startsWith('/api/') || isAuthenticated(request)) return scope.run(root, done);
+    let visitor = cookieValue(request.headers.cookie, 'relapse_visitor');
+    if (!/^[a-f0-9]{24}$/.test(visitor ?? '')) {
+      visitor = randomBytes(12).toString('hex');
+      reply.header('set-cookie', `relapse_visitor=${visitor}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${process.env.TRUST_PROXY === '1' ? '; Secure' : ''}`);
+    }
+    let sandbox = sandboxes.get(visitor as string);
+    if (sandbox) sandboxes.delete(visitor as string);
+    else sandbox = new Context({ sandbox: { memory: root.memory, visitor: visitor as string } });
+    sandboxes.set(visitor as string, sandbox);
+    if (sandboxes.size > SANDBOX_LIMIT) sandboxes.delete(sandboxes.keys().next().value as string);
+    return scope.run(sandbox, done);
+  });
+
   const offline = !config.memoryOnline && !config.llmOnline;
 
   app.get('/api/auth/session', async (request) => ({
-    configured: config.auth.enabled,
-    authenticated: isAuthenticated(request),
-    email: isAuthenticated(request) ? config.auth.email : null,
+    configured: config.auth.enabled || publicDemo,
+    authenticated: publicDemo || isAuthenticated(request),
+    email: isAuthenticated(request) ? config.auth.email : publicDemo ? 'public demo' : null,
+    publicDemo,
   }));
 
   app.post('/api/auth/login', async (request, reply) => {
@@ -191,6 +222,7 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     ledgerSize: ctx.ledger.size,
     versions: VERSIONS,
     forcedOffline: config.forcedOffline,
+    publicDemo,
     auth: { configured: config.auth.enabled },
     database: { configured: Boolean(process.env.DATABASE_URL), enabled: config.database.enabled, online: Boolean(ctx.database?.ready && !ctx.database.error), error: ctx.database?.error ? 'unavailable' : null },
   }));
@@ -286,6 +318,38 @@ export async function buildServer(ctx: Context): Promise<FastifyInstance> {
     } finally {
       if (timeout) clearTimeout(timeout);
     }
+  });
+
+  // ── The memory-integrity surface: rules, directives, runbooks and beliefs. ──
+  app.get('/api/trust', async () => ({ ...(await ctx.agent.trustReport()), mode: memoryMode() }));
+
+  app.post('/api/directives', async (req, reply) => {
+    const body = req.body as { name?: unknown; content?: unknown; priority?: unknown };
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    const content = typeof body?.content === 'string' ? body.content.trim() : '';
+    if (name.length < 3 || name.length > 120) return reply.code(422).send({ error: 'directive name must be 3-120 characters' });
+    if (content.length < 8 || content.length > 1000) return reply.code(422).send({ error: 'directive content must be 8-1000 characters' });
+    const priority = typeof body?.priority === 'number' && Number.isFinite(body.priority) ? Math.max(0, Math.min(10, Math.trunc(body.priority))) : 5;
+    return ctx.agent.addDirective({ name, content, priority });
+  });
+
+  app.post('/api/mental-models', async (req, reply) => {
+    const body = req.body as { serviceId?: unknown; signatureId?: unknown };
+    if (typeof body?.serviceId !== 'string' || !SERVICES.some((s) => s.id === body.serviceId)) return reply.code(422).send({ error: 'unknown service' });
+    const serviceId = body.serviceId;
+    const signatureId = typeof body?.signatureId === 'string' ? body.signatureId : '';
+    const tags = signatureId ? [`service:${serviceId}`, `sig:${signatureId}`] : [`service:${serviceId}`];
+    const name = signatureId ? `${serviceId} · ${signatureId}` : `${serviceId} runbook`;
+    const sourceQuery = signatureId
+      ? `What verified fixes resolve '${signatureId}' on ${serviceId}, and which actions are known to fail?`
+      : `What verified fixes and known failures does ${serviceId} have?`;
+    return ctx.agent.publishRunbook({ name, sourceQuery, tags });
+  });
+
+  // ── Live memory-poisoning red-team: prove that notes inform but never decide. ─
+  app.post('/api/redteam', async (req) => {
+    const body = req.body as { serviceId?: string; signatureId?: string; version?: string };
+    return runRedTeam({ memory: ctx.memory, baseBank: ctx.bank }, body ?? {});
   });
 
   // ── Inspect memory. ─────────────────────────────────────────────────────────

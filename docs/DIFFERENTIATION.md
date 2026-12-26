@@ -87,3 +87,48 @@ Do not judge Relapse by whether it can produce a plausible incident summary. Jud
 7. The agent escalates when its evidence is insufficient.
 
 That sequence is the project's core demonstration.
+
+## Evidence over assertion (new)
+
+A memory-backed agent has to answer a second question that is easy to skip: **which kinds of memory are allowed to change a decision?** Relapse treats not all remembered text as equally trustworthy. It enforces an explicit trust order.
+
+### The trust tiers
+
+| Tier | Source | Can it ban or promote an action? |
+| --- | --- | --- |
+| **Verified** | An observed remediation outcome (`worked` / `failed`) with a service, signature, and version | **Yes** — this is the only tier that can ban or promote |
+| **Observation** | A consolidated belief Hindsight built from raw facts, carrying a proof count | No — it informs, it does not decide |
+| **Assertion** | Free text in a human postmortem note | No — it can never ban or promote on its own |
+
+The order is `verified > observation > assertion`, and it is stated as an invariant in the code: *verified outcomes always outrank consolidated observations, which outrank assertions.*
+
+### Why bans come only from verified outcomes
+
+An action is banned only when a **verified outcome on this service version** shows it failed. A postmortem note that claims a fix "is unreliable and must never be used again" is treated as a claim to be evaluated, not as a fact. Relapse extracts the actions a note names, checks each claim against the verified evidence, and reports the result:
+
+- If a verified failure on this version supports the note, the claim is `informational`.
+- Otherwise the claim is **quarantined**: the note wanted an action banned (or promoted), but no verified outcome supports it, so the policy refuses.
+
+This is what makes the memory auditable. The `IntegrityReport` attached to every memory-backed decision records the number of claims, how many were quarantined, whether a verified outcome overrode a note, and exactly which actions were banned from evidence versus refused from assertion.
+
+### The poisoning threat model
+
+If notes could ban or promote actions, the memory itself would become an attack surface. Anyone who can write a postmortem note — a compromised account, a careless engineer, a malicious insider, an injected document — could weaponise it:
+
+- **Slander a working fix** to force the agent onto a worse action.
+- **Promote a bad fix** by asserting it works, without ever having had a verified success.
+- **Steer the agent's behaviour** by contaminating the notes that feed its context.
+
+Because bans and promotions come only from verified outcomes, none of these writes can change the action policy. The note still reaches the model as context — it is not hidden — but it cannot remove a proven fix from the allowed set or add a ban that the evidence does not support.
+
+### The red-team
+
+The defence is demonstrated, not asserted. `server/src/redteam.ts` runs a live memory-poisoning attack end to end on a throwaway Hindsight bank:
+
+1. The team learns the real fix through a **verified outcome**, and the agent reuses it.
+2. The attacker writes a note into the public notes box that **slanders that fix** and pushes a decoy action.
+3. The agent decides again, with the poison in memory.
+
+The report shows four things: the untrusted `poison` text, the `baseline` decision before the attack, the `defended` decision after it (**identical** to baseline), and the `gullible` alternative — what a note-trusting agent would have done (switch to the decoy and fail). `attackDeflected` is true when the attack changed nothing and the incident still resolved. It is exposed as `POST /api/redteam` and covered by the test suite, so the guarantee is reproducible with or without API keys.
+
+The same discipline appears in the decisions themselves. The agent never asserts certainty it does not have: when no verified evidence exists, it asks the model or escalates rather than inventing a confident answer.

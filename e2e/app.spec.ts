@@ -4,19 +4,28 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/');
 });
 
-async function signIn(page: Page) {
+/** Landing CTA opens the operator console boundary. */
+async function openConsole(page: Page) {
   await page.getByRole('button', { name: 'Open operator console' }).click();
+}
+
+/** Open the console, sign in and wait for the operator shell to mount. */
+async function signIn(page: Page) {
+  await openConsole(page);
   await page.getByLabel('Email').fill('operator@example.test');
   await page.getByLabel('Password').fill('test-operator-password');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Enter workspace' }).click();
+  await expect(page.getByRole('button', { name: 'Incident lab', exact: true })).toBeVisible();
+}
+
+/** Navigate to the incident lab page (the memory comparison surface). */
+async function openIncidentLab(page: Page) {
+  await page.getByRole('button', { name: 'Incident lab', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'See what memory changes.' })).toBeVisible();
-  await page.getByRole('button', { name: 'Reset session' }).click();
 }
 
 test('landing page, product navigation and theme control work', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /Stop making the same fix twice/ })).toBeVisible();
-  await signIn(page);
-  await page.getByRole('button', { name: 'Relapse home' }).click();
 
   const currentTheme = await page.locator('html').getAttribute('data-theme');
   const nextTheme = currentTheme === 'light' ? 'dark' : 'light';
@@ -24,29 +33,38 @@ test('landing page, product navigation and theme control work', async ({ page })
   await expect(page.locator('html')).toHaveAttribute('data-theme', nextTheme);
   await page.getByRole('button', { name: `Switch to ${currentTheme} mode` }).click();
 
-  await page.getByRole('button', { name: 'Applications' }).click();
-  await expect(page.locator('#applications')).toBeInViewport();
+  await page.getByRole('button', { name: 'How it works' }).click();
+  await expect(page.locator('#how')).toBeInViewport();
+
+  await openConsole(page);
+  await expect(page.getByRole('heading', { name: /Make every incident teach the next one/ })).toBeVisible();
 });
 
 test('operator can run an incident comparison and reset the session', async ({ page }) => {
   await signIn(page);
+  await openIncidentLab(page);
+
   await page.getByRole('button', { name: 'Run comparison' }).click();
   await expect(page.getByText('Two agents. One incident.')).toBeVisible({ timeout: 60_000 });
+
   await page.getByRole('button', { name: 'Run ×3' }).click();
   await expect(page.getByRole('row')).toHaveCount(5, { timeout: 60_000 });
+
   await page.getByRole('button', { name: 'Reset session' }).click();
   await expect(page.getByRole('button', { name: 'Run comparison' })).toBeEnabled();
 });
 
-test('public visitor is restricted to the isolated scenario lab', async ({ page }) => {
-  await page.getByRole('button', { name: 'Open operator console' }).click();
-  await expect(page.getByRole('heading', { name: /Incident memory, with an operator boundary/ })).toBeVisible();
+test('public visitor is presented with the operator boundary', async ({ page }) => {
+  await openConsole(page);
+  await expect(page.getByRole('heading', { name: /Make every incident teach the next one/ })).toBeVisible();
   await expect(page.getByText('Operator sign in')).toBeVisible();
-  await expect(page.getByText('There is no public self-registration.')).toBeVisible();
+  await expect(page.getByText('No public registration')).toBeVisible();
 });
 
 test('operator can replay a scenario and inspect memory views', async ({ page }) => {
   await signIn(page);
+  await openIncidentLab(page);
+
   await page.getByRole('tab', { name: /Scenarios/ }).click();
   await page.getByRole('button', { name: 'Run scenario' }).click();
   await expect(page.getByRole('heading', { name: /The v2 migration/ })).toBeVisible({ timeout: 60_000 });

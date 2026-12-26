@@ -45,6 +45,7 @@ export const config = {
   },
 
   forcedOffline,
+  publicDemo: flag(process.env.RELAPSE_PUBLIC_DEMO),
 
   auth: {
     email: process.env.RELAPSE_ADMIN_EMAIL ?? '',

@@ -21,8 +21,9 @@ services:
         value: production
       - key: TRUST_PROXY
         value: "1"
+      # Production stays login-gated. Set to "1" only for an open, per-visitor sandbox demo.
       - key: RELAPSE_PUBLIC_DEMO
-        value: "1"
+        value: "0"
       - key: RELAPSE_ADMIN_EMAIL
         sync: false
       - key: RELAPSE_ADMIN_PASSWORD_SALT

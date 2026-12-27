@@ -276,6 +276,7 @@ back to without them.
 ## Project documentation
 
 - [Why Relapse is different](docs/DIFFERENTIATION.md)
+- [Agent Guard reference](docs/GUARD.md)
 - [Business narrative](docs/BUSINESS.md)
 - [Integrations (stub)](docs/INTEGRATIONS.md)
 - [Demo walkthrough and narration](docs/DEMO_GUIDE.md)

@@ -66,6 +66,7 @@ import { BenchmarkPage } from './Benchmark'
 import { ReplayPage } from './Replay'
 import { LoginPage, SignUpPage } from './AuthPages'
 import { ComparePage, RoadmapPage } from './compare'
+import { FaqPage, GlossaryPage } from './reference'
 
 export interface Route {
   path: string
@@ -1075,6 +1076,8 @@ export const ROUTES: Route[] = [
   { path: '/security', title: 'Security', description: 'Session model, defensive headers and the multi-tenant foundation.', component: SecurityPage },
   { path: '/docs', title: 'Documentation', description: 'Guides and architecture notes for Relapse.', component: DocsPage },
   { path: '/docs/api', title: 'API explorer', description: 'Explore and call the live Relapse API from the browser.', component: ApiExplorerPage },
+  { path: '/glossary', title: 'Glossary', description: 'The vocabulary of Relapse: evidence states, version scope, the memory-to-policy loop and the guardrails.', component: GlossaryPage },
+  { path: '/faq', title: 'Frequently asked questions', description: 'The questions reviewers actually ask about Relapse, answered directly.', component: FaqPage },
   { path: '/changelog', title: 'Changelog', description: 'Release history for Relapse.', component: ChangelogPage },
   { path: '/blog', title: 'Insights', description: 'Engineering notes on agent memory and trust.', component: BlogPage },
   { path: '/about', title: 'About', description: 'The idea behind Relapse.', component: AboutPage },

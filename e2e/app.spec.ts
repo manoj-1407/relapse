@@ -112,6 +112,18 @@ test('marketing pages, footer navigation and deep links resolve', async ({ page 
   await expect(page).toHaveTitle(/Page not found · Relapse/);
 });
 
+test('reference pages explain the vocabulary and answer reviewer questions', async ({ page }) => {
+  await page.getByRole('contentinfo').getByRole('button', { name: 'Glossary' }).click();
+  await expect(page).toHaveURL(/\/glossary$/);
+  await expect(page.getByRole('heading', { name: /defined exactly/ })).toBeVisible();
+  await expect(page.getByText('PROVEN', { exact: true }).first()).toBeVisible();
+
+  await page.getByRole('contentinfo').getByRole('button', { name: 'FAQ', exact: true }).click();
+  await expect(page).toHaveURL(/\/faq$/);
+  await expect(page.getByRole('heading', { name: /actually get asked/ })).toBeVisible();
+  await expect(page.getByText('What is Relapse, in one sentence?')).toBeVisible();
+});
+
 test('every marketing route renders without runtime errors', async ({ page }) => {
   const routes = [
     '/product',
@@ -128,6 +140,8 @@ test('every marketing route renders without runtime errors', async ({ page }) =>
     '/security',
     '/docs',
     '/docs/api',
+    '/glossary',
+    '/faq',
     '/changelog',
     '/blog',
     '/about',

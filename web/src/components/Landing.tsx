@@ -15,6 +15,7 @@ const LINKS: { id: string; label: string }[] = [
   { id: 'memory', label: 'Memory' },
   { id: 'how', label: 'How it works' },
   { id: 'demo', label: 'Live demo' },
+  { id: 'firewall', label: 'Firewall' },
   { id: 'why', label: 'Principles' },
 ]
 

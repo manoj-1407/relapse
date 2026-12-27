@@ -12,6 +12,7 @@ import { loadRecording, loadRepos, runCodingDemo } from './coding.js';
 import { config } from './config.js';
 import { Context } from './context.js';
 import { runIncident, runScenario } from './engine.js';
+import { FIREWALL_SAMPLES, MAX_SCAN_LENGTH, scanFirewall } from './firewall.js';
 import { llmGateSnapshot } from './gate.js';
 import { buildGraph } from './graph.js';
 import { Ledger, type LedgerRow } from './ledger.js';
@@ -174,6 +175,37 @@ const openApiSpec = {
           '413': { description: 'The upload is too large' },
           '422': { description: 'No usable rows' },
         },
+      },
+    },
+    '/api/firewall/scan': {
+      post: {
+        tags: ['integrity'],
+        summary: 'Scan untrusted text before storing it',
+        description:
+          'Score any note, Slack message, tool output or model summary for the attack classes the Integrity lab is built around: instruction injection, role injection, fake outcome claims, tag spoofing, homoglyph/unicode smuggling, sleeper instructions, fake versions and oversized content. Returns the classes that fired with the exact patterns that matched, a verdict, and a redacted preview — never the raw text. Heuristic, public and it stores nothing.',
+        security: [],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { type: 'object', required: ['text'], properties: { text: { type: 'string', description: 'The untrusted text to scan' } } },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Firewall report: verdict, classes, findings, redacted preview' },
+          '413': { description: 'The text exceeds the scan limit' },
+          '422': { description: 'No text to scan' },
+        },
+      },
+    },
+    '/api/firewall/samples': {
+      get: {
+        tags: ['integrity'],
+        summary: 'One labelled sample per attack class',
+        description: 'The representative samples the firewall UI and tests run against — one per attack class plus a clean note.',
+        security: [],
+        responses: { '200': { description: 'Labelled samples' } },
       },
     },
     '/api/auth/session': { get: { tags: ['auth'], summary: 'Current session', security: [], responses: { '200': { description: 'Authenticated flag and email' } } } },
@@ -395,6 +427,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   const demoRequests = new Map<string, number[]>();
   const codingRequests = new Map<string, number[]>();
   const replayRequests = new Map<string, number[]>();
+  const firewallRequests = new Map<string, number[]>();
   const loginAttempts = new Map<string, number[]>();
   const httpCounters = new Map<string, number>();
   app.addHook('onSend', async (request, reply, payload) => {
@@ -669,6 +702,39 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
 
     const report = await replayIncidents({ records: parsed.records, memory: ctx.memory, assumptions, source });
     return { ...report, parseErrors: parsed.errors.slice(0, 10) };
+  });
+
+  // ── Memory firewall: scan untrusted text before it is ever stored. Public and
+  //    rate-limited; it stores nothing and returns classes + the exact patterns
+  //    that matched, plus a redacted preview — never the raw input. ────────────
+  app.get('/api/firewall/samples', async () => ({ samples: FIREWALL_SAMPLES }));
+
+  app.post('/api/firewall/scan', async (req, reply) => {
+    const body = (req.body ?? {}) as { text?: unknown };
+    if (process.env.RELAPSE_BENCHMARK !== '1') {
+      const now = Date.now();
+      const recent = (firewallRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 60_000);
+      const globalRecent = (firewallRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 60_000);
+      if (recent.length >= 60 || globalRecent.length >= 600) {
+        reply.header('retry-after', '60');
+        return reply.code(429).send({ error: 'scan limit reached; retry in a minute' });
+      }
+      recent.push(now);
+      globalRecent.push(now);
+      firewallRequests.set(req.ip, recent);
+      firewallRequests.set('__global__', globalRecent);
+      if (firewallRequests.size > 5000) {
+        for (const [key, timestamps] of firewallRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 60_000)) firewallRequests.delete(key);
+      }
+    }
+
+    if (typeof body.text !== 'string' || !body.text.trim()) {
+      return reply.code(422).send({ error: 'provide some text to scan' });
+    }
+    if (body.text.length > MAX_SCAN_LENGTH) {
+      return reply.code(413).send({ error: `the text is too long to scan (limit ${MAX_SCAN_LENGTH} characters)` });
+    }
+    return scanFirewall(body.text);
   });
 
   // ── Fire a single incident: the stateless agent vs the memory agent. ─────────

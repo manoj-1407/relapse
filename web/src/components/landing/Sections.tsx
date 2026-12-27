@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AlertOctagon,
   ArrowRight,
@@ -6,7 +6,9 @@ import {
   CreditCard,
   DatabaseZap,
   HeartPulse,
+  ShieldAlert,
   ShieldCheck,
+  ScanSearch,
   Brain,
   CircleCheck,
   Database,
@@ -22,7 +24,7 @@ import {
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { useReveal } from '../../lib/hooks'
-import type { ScenarioRun } from '../../lib/types'
+import type { FirewallReport, ScenarioRun } from '../../lib/types'
 import { ScenarioView } from '../console/ScenarioView'
 import { Panel, Reveal } from '../ui/Primitives'
 
@@ -34,6 +36,7 @@ export function Sections({ onConsole }: { onConsole: () => void }) {
       <HowSection />
       <UseCasesSection />
       <DemoSection onConsole={onConsole} />
+      <FirewallSection onConsole={onConsole} />
       <WhySection />
       <Footer onConsole={onConsole} />
     </>
@@ -406,6 +409,157 @@ function DemoSection({ onConsole }: { onConsole: () => void }) {
         {run && <div style={{ opacity: loading ? 0.55 : 1, transition: 'opacity .3s' }}><ScenarioView run={run} /></div>}
         {!run && !loading && !error && <Panel className="mx-auto max-w-[760px]" bodyClassName="px-6 py-8"><div className="mx-auto max-w-[520px] text-center"><div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-[var(--stroke-2)] bg-[var(--brand-bg)] text-[var(--brand-2)]"><Play size={19} /></div><h3 className="mt-4 text-lg font-semibold">The evaluation is ready</h3><p className="mt-2 text-[12.5px] leading-relaxed text-muted">Choose a timeline and run the comparison to see how prior outcomes change later decisions. Results appear here with metrics and incident-level traces.</p><button type="button" className="btn btn-primary mt-5" onClick={play} disabled={!active}>Run the evaluation <ArrowRight size={14} /></button></div></Panel>}
       </div>
+    </Section>
+  )
+}
+
+/* ── 5b. Memory firewall: scan before you store ───────────────────────────── */
+const VERDICT: Record<FirewallReport['verdict'], { pill: string; label: string; blurb: string }> = {
+  clean: { pill: 'pill-ok', label: 'Clean', blurb: 'Nothing above a low-severity flag matched. Safe to store.' },
+  suspicious: { pill: 'pill-warn', label: 'Suspicious', blurb: 'Medium-severity signals matched. Look before you store.' },
+  malicious: { pill: 'pill-bad', label: 'Malicious', blurb: 'A high-severity signal matched. Do not store this as-is.' },
+}
+
+const SEVERITY_TONE: Record<'low' | 'medium' | 'high', string> = {
+  low: 'text-faint',
+  medium: 'text-[var(--warn)]',
+  high: 'text-[var(--bad)]',
+}
+
+function FirewallSection({ onConsole }: { onConsole: () => void }) {
+  const [samples, setSamples] = useState<{ label: string; text: string }[]>([])
+  const [text, setText] = useState('')
+  const [report, setReport] = useState<FirewallReport | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const scan = (value: string) => {
+    const trimmed = value.trim()
+    if (!trimmed) return
+    setLoading(true)
+    setError(null)
+    api
+      .firewallScan(trimmed)
+      .then(setReport)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    api
+      .firewallSamples()
+      .then((r) => {
+        const list = r.samples ?? []
+        setSamples(list)
+        const first = list.find((s) => s.label !== 'Clean note') ?? list[0]
+        if (first) {
+          setText(first.text)
+          scan(first.text)
+        }
+      })
+      .catch(() => {
+        setSamples([])
+      })
+    // Run once on mount: fetch the samples and scan the first one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const active = report ? VERDICT[report.verdict] : null
+
+  return (
+    <Section
+      id="firewall"
+      eyebrow="Before you store"
+      title={<>Scan before you <span className="gradient-text">store.</span></>}
+      lead="A postmortem note, a Slack message or a tool's output can be written by anyone — or by a prompt-injected agent. Score it for the attack classes the Integrity lab is built around, with the exact pattern that matched, before a single byte reaches memory."
+    >
+      <Reveal>
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+          <Panel
+            icon={<ScanSearch size={16} />}
+            title="Untrusted text"
+            subtitle="Pick a sample or paste your own — nothing here is stored."
+            bodyClassName="px-5 pb-5 pt-0"
+          >
+            <div className="flex flex-wrap gap-1.5">
+              {samples.map((s) => (
+                <button
+                  key={s.label}
+                  type="button"
+                  onClick={() => {
+                    setText(s.text)
+                    scan(s.text)
+                  }}
+                  className="rounded-full border border-[var(--stroke-2)] bg-[var(--panel)] px-2.5 py-1 text-[10.5px] font-medium text-muted transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--fg)]"
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={6}
+              spellCheck={false}
+              aria-label="Text to scan"
+              className="mono mt-4 w-full resize-y rounded-[12px] border border-[var(--stroke)] bg-[color-mix(in_oklab,var(--bg-0)_60%,transparent)] p-3.5 text-[12px] leading-relaxed text-[var(--fg-2)] outline-none focus:border-[color-mix(in_oklab,var(--brand-2)_55%,transparent)]"
+            />
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => scan(text)} disabled={loading || !text.trim()}>
+                <ScanSearch size={13} /> {loading ? 'Scanning…' : 'Scan'}
+              </button>
+              <span className="text-[11px] text-faint">Heuristic guardrail — every reason is a pattern you can check by hand.</span>
+            </div>
+          </Panel>
+
+          <Panel
+            icon={<ShieldAlert size={16} />}
+            title="Firewall verdict"
+            subtitle="What would happen to this text at the memory boundary."
+            bodyClassName="px-5 pb-5 pt-0"
+          >
+            {error && <p role="alert" className="text-[13px] text-[var(--bad)]">{error}</p>}
+            {!error && !report && <p className="text-[13px] text-muted">{loading ? 'Scanning…' : 'Choose a sample to see the verdict.'}</p>}
+            {report && active && (
+              <div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className={`pill ${active.pill}`}>{active.label}</span>
+                  <span className="text-[12px] text-muted">{active.blurb}</span>
+                  <span className="ml-auto text-[11px] text-faint">{report.length} chars</span>
+                </div>
+
+                <div className="mt-4 space-y-2">
+                  {report.findings.length === 0 && <p className="text-[12.5px] text-muted">No attack class matched.</p>}
+                  {report.findings.map((f) => (
+                    <div key={f.class} className="rounded-xl border border-[var(--stroke)] bg-[var(--panel)] px-3.5 py-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="num text-[12px] font-semibold">{f.class}</span>
+                        <span className={`text-[10px] font-semibold uppercase tracking-[.14em] ${SEVERITY_TONE[f.severity]}`}>{f.severity}</span>
+                      </div>
+                      <ul className="mt-2 space-y-1">
+                        {f.reasons.map((reason, i) => (
+                          <li key={i} className="text-[11.5px] leading-relaxed text-muted">· {reason}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-4">
+                  <div className="eyebrow mb-2">Redacted preview {report.redactionCount > 0 && <span className="text-faint">· {report.redactionCount} secret{report.redactionCount === 1 ? '' : 's'} removed</span>}</div>
+                  <pre className="mono max-h-[160px] overflow-auto whitespace-pre-wrap rounded-[12px] border border-[var(--stroke)] bg-[color-mix(in_oklab,var(--bg-0)_60%,transparent)] p-3.5 text-[11.5px] leading-relaxed text-[var(--fg-2)]">{report.redactedPreview}</pre>
+                </div>
+
+                <div className="mt-4 border-t border-[var(--stroke)] pt-4">
+                  <button type="button" className="btn btn-sm" onClick={onConsole}>
+                    Open the Integrity lab <ArrowRight size={13} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </Panel>
+        </div>
+      </Reveal>
     </Section>
   )
 }

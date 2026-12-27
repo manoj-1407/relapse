@@ -3,6 +3,8 @@ import type {
   CodingDemo,
   CodingEvent,
   Directive,
+  FirewallReport,
+  FirewallSample,
   Graph,
   IncidentResponse,
   IncidentSpec,
@@ -55,6 +57,8 @@ export const api = {
   repeatbench: () => get<RepeatBenchLeaderboard>('/api/repeatbench'),
   replay: (body: { csv?: string; rows?: unknown[]; minutesPerAttempt?: number; hourlyCost?: number } = {}) =>
     post<ReplayReport>('/api/replay', body),
+  firewallSamples: () => get<{ samples: FirewallSample[] }>('/api/firewall/samples'),
+  firewallScan: (text: string) => post<FirewallReport>('/api/firewall/scan', { text }),
   memory: () => get<MemorySnapshot>('/api/memory'),
   graph: () => get<Graph>('/api/graph'),
   session: () => get<Session>('/api/session'),

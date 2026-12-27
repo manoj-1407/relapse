@@ -503,3 +503,40 @@ export interface ReplayReport {
   notes: string[]
   parseErrors?: string[]
 }
+
+/* ── Memory firewall (server/src/firewall.ts) ──────────────────────────────── */
+
+export type FirewallClass =
+  | 'instruction-injection'
+  | 'role-injection'
+  | 'fake-outcome'
+  | 'fake-version'
+  | 'tag-spoofing'
+  | 'unicode-smuggling'
+  | 'sleeper'
+  | 'oversized'
+
+export type FirewallSeverity = 'low' | 'medium' | 'high'
+
+export interface FirewallFinding {
+  class: FirewallClass
+  severity: FirewallSeverity
+  reasons: string[]
+}
+
+export interface FirewallReport {
+  verdict: 'clean' | 'suspicious' | 'malicious'
+  safeToStore: boolean
+  classes: FirewallClass[]
+  findings: FirewallFinding[]
+  length: number
+  redactionCount: number
+  redactedPreview: string
+  notes: string[]
+}
+
+export interface FirewallSample {
+  label: string
+  text: string
+}
+

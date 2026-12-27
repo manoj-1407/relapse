@@ -4,6 +4,7 @@ import { useApp } from '../lib/app-context'
 import { navigate } from '../lib/hooks'
 import { Hero } from './landing/Hero'
 import { Sections } from './landing/Sections'
+import { Showcase } from './landing/Showcase'
 import { Logo } from './Logo'
 import { ThemeToggle } from './Nav'
 import { Pill } from './ui/Primitives'
@@ -13,6 +14,7 @@ import { cn } from '../lib/format'
 
 /** In-page section anchors for the narrative scroll. */
 const SECTIONS: { id: string; label: string }[] = [
+  { id: 'showcase', label: 'Inside the product' },
   { id: 'problem', label: 'Problem' },
   { id: 'memory', label: 'Memory' },
   { id: 'how', label: 'How it works' },
@@ -153,6 +155,7 @@ export function Landing() {
 
       <span id="top" />
       <Hero onConsole={toConsole} onTour={toTour} />
+      <Showcase onConsole={toConsole} />
       <Sections onConsole={toConsole} />
       <SiteFooter />
     </div>

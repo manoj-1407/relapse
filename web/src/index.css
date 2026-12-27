@@ -677,6 +677,211 @@ button {
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
 }
 
+/* ─────────────────────────────────────────────────────────────────────────────
+   2026 layer — depth, atmosphere, crafted motion
+   A single additive block so the whole product can adopt the richer
+   treatments without rewriting the surfaces that already work.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+/* Aurora scene: slow, morphing colour fields that sit behind hero content. */
+.aurora {
+  position: absolute;
+  inset: -10% -10% auto -10%;
+  height: 130%;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.aurora-blob {
+  position: absolute;
+  border-radius: 46% 54% 58% 42% / 52% 46% 54% 48%;
+  filter: blur(84px);
+  opacity: 0.5;
+  mix-blend-mode: screen;
+  will-change: transform, border-radius;
+  animation: morph 26s ease-in-out infinite, drift 34s ease-in-out infinite;
+}
+:root[data-theme='light'] .aurora-blob {
+  mix-blend-mode: multiply;
+  opacity: 0.34;
+}
+
+@keyframes morph {
+  0%,
+  100% {
+    border-radius: 46% 54% 58% 42% / 52% 46% 54% 48%;
+  }
+  33% {
+    border-radius: 62% 38% 34% 66% / 44% 62% 38% 56%;
+  }
+  66% {
+    border-radius: 36% 64% 56% 44% / 60% 36% 64% 40%;
+  }
+}
+
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(4%, -7%, 0) scale(1.12);
+  }
+}
+
+/* 3D scene + pointer-driven tilt. */
+.scene {
+  perspective: 1500px;
+}
+.tilt {
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+.tilt-pop {
+  transform: translateZ(54px);
+}
+.tilt-pop-sm {
+  transform: translateZ(28px);
+}
+
+/* Pointer-tracked spotlight that rides on top of a card. */
+.spotlight {
+  position: relative;
+}
+.spotlight::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    340px circle at var(--mx, 50%) var(--my, 0%),
+    color-mix(in oklab, var(--brand-2) 24%, transparent),
+    transparent 70%
+  );
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+}
+.spotlight:hover::after {
+  opacity: 1;
+}
+
+/* A gradient hairline border drawn with a mask — crisp on any radius. */
+.edge {
+  position: relative;
+}
+.edge::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    140deg,
+    color-mix(in oklab, var(--brand-1) 65%, transparent),
+    transparent 38%,
+    transparent 62%,
+    color-mix(in oklab, var(--brand-3) 65%, transparent)
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Sheen sweep for primary actions — reads as "this is the one to press". */
+.sheen {
+  position: relative;
+  overflow: hidden;
+}
+.sheen::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -130%;
+  width: 55%;
+  height: 100%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+  transform: skewX(-18deg);
+  animation: sheen 6s ease-in-out infinite;
+}
+@keyframes sheen {
+  0%,
+  68% {
+    left: -130%;
+  }
+  86%,
+  100% {
+    left: 135%;
+  }
+}
+
+/* Cards that lift on hover. */
+.lift {
+  transition:
+    transform 0.42s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.42s ease,
+    border-color 0.42s ease,
+    background 0.42s ease;
+}
+.lift:hover {
+  transform: translateY(-6px);
+  box-shadow: var(--shadow-lg);
+}
+
+/* Infinite horizontal ticker. */
+.marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee 38s linear infinite;
+}
+.marquee-slow {
+  animation-duration: 60s;
+}
+.marquee-wrap:hover .marquee {
+  animation-play-state: paused;
+}
+
+/* A stat / feature tile with a soft interior light. */
+.tile {
+  border-radius: 18px;
+  border: 1px solid var(--stroke-2);
+  background:
+    linear-gradient(180deg, var(--panel-2), color-mix(in oklab, var(--panel) 55%, transparent));
+  box-shadow: var(--shadow-sm);
+}
+
+/* Vertical rhythm guard so long pages breathe. */
+.section-pad {
+  padding-top: 96px;
+  padding-bottom: 20px;
+}
+
+/* A scan sweep used inside device mocks while content is "loading". */
+.scan-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 130px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    color-mix(in oklab, var(--brand-1) 10%, transparent),
+    transparent
+  );
+  animation: scan 4.5s ease-in-out infinite;
+}
+@keyframes scan {
+  0% {
+    top: -20%;
+  }
+  100% {
+    top: 110%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

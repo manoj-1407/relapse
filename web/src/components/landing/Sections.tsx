@@ -34,6 +34,7 @@ export function Sections({ onConsole }: { onConsole: () => void }) {
       <ProblemSection />
       <MemorySection />
       <HowSection />
+      <ProofSection />
       <UseCasesSection />
       <DemoSection onConsole={onConsole} />
       <FirewallSection onConsole={onConsole} />
@@ -63,9 +64,10 @@ function Section({
     <section id={id} className={className} style={{ paddingTop: 96, paddingBottom: 20 }}>
       <div className="wrap-wide">
         <Reveal>
-          <div className="mx-auto max-w-[74ch] text-center">
+          <div className="mx-auto flex max-w-[74ch] flex-col items-center text-center">
             <div className="eyebrow">{eyebrow}</div>
-            <h2 className="balance mt-3 text-[clamp(26px,3.4vw,40px)] font-semibold leading-tight">{title}</h2>
+            <span className="my-3.5 h-px w-14 rounded-full bg-gradient-to-r from-transparent via-[var(--brand-2)] to-transparent" />
+            <h2 className="balance text-[clamp(26px,3.4vw,40px)] font-semibold leading-tight">{title}</h2>
             {lead && <p className="balance mx-auto mt-4 max-w-[62ch] text-[14.5px] leading-relaxed text-muted">{lead}</p>}
           </div>
         </Reveal>
@@ -265,6 +267,81 @@ function HowSection() {
           </Reveal>
         ))}
       </div>
+    </Section>
+  )
+}
+
+/* ── 3b. Built for real systems ───────────────────────────────────────────── */
+const GUARANTEES = [
+  { icon: <GitBranch size={17} />, title: 'Version-scoped answers', body: 'A fix is only reused for the service and the version where it was actually observed. A success on v1 is not a promise on v2.' },
+  { icon: <ShieldAlert size={17} />, title: 'Deterministic bans', body: 'An action that failed is removed from the agent’s choice set, not merely ranked lower. It cannot be selected by accident.' },
+  { icon: <ShieldCheck size={17} />, title: 'Human approval gate', body: 'Relapse recommends and explains. An operator approves before anything is allowed to change a production system.' },
+  { icon: <Layers size={17} />, title: 'Auditable traces', body: 'Every decision records what was recalled, what was excluded and why, so the reasoning can be reviewed after the fact.' },
+]
+
+const STACK = [
+  'Kubernetes',
+  'PostgreSQL',
+  'Kafka',
+  'Redis',
+  'gRPC',
+  'Terraform',
+  'Datadog',
+  'PagerDuty',
+  'Slack',
+  'GitHub Actions',
+  'ArgoCD',
+  'OpenTelemetry',
+]
+
+function ProofSection() {
+  return (
+    <Section
+      id="proof"
+      eyebrow="Built for real systems"
+      title={<>Runs where incidents <span className="gradient-text">actually happen</span>.</>}
+      lead="Relapse sits beside the tooling an on-call already uses. It carries the operational history those tools throw away, and it stays on the advisory side of the line."
+    >
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {GUARANTEES.map((g, i) => (
+          <Reveal key={g.title} delay={i * 70}>
+            <div className="tile lift spotlight group h-full p-5">
+              <span className="grid h-10 w-10 place-items-center rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)] text-[var(--brand-2)]">
+                {g.icon}
+              </span>
+              <h3 className="mt-4 text-[15px] font-semibold">{g.title}</h3>
+              <p className="mt-2 text-[12.5px] leading-[1.75] text-muted">{g.body}</p>
+            </div>
+          </Reveal>
+        ))}
+      </div>
+
+      <Reveal delay={120}>
+        <div className="marquee-wrap clip-fade mt-6 border-y border-[var(--stroke)] py-3.5">
+          <div className="marquee gap-3">
+            {[...STACK, ...STACK].map((s, i) => (
+              <span
+                key={`${s}-${i}`}
+                className="flex items-center gap-2 whitespace-nowrap rounded-full border border-[var(--stroke)] bg-[var(--panel)] px-3.5 py-1.5 text-[11.5px] font-medium text-dim"
+              >
+                <span className="dot" style={{ background: 'var(--brand-2)', opacity: 0.7 }} />
+                {s}
+              </span>
+            ))}
+          </div>
+        </div>
+      </Reveal>
+
+      <Reveal delay={160}>
+        <div className="mt-5 flex items-start gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--stroke-2)_60%,transparent)] bg-[var(--panel)] px-5 py-4">
+          <ShieldCheck size={17} className="mt-0.5 shrink-0 text-[var(--ok)]" />
+          <p className="text-[12px] leading-relaxed text-muted">
+            <strong className="text-[var(--fg)]">Ecosystem targets, not shipping connectors.</strong> These are the systems Relapse is
+            designed to accompany. Today it evaluates synthetic incidents and produces operator-facing recommendations; the live
+            adapters are on the roadmap, not in the box.
+          </p>
+        </div>
+      </Reveal>
     </Section>
   )
 }

@@ -593,3 +593,57 @@ export interface FirewallSample {
   text: string
 }
 
+/* ── Policy as code and the approval queue (server/src/policy.ts, approvals.ts) */
+
+export type GuardEnv = 'prod' | 'nonprod'
+
+/** The policy rule that tightened a verdict, for the audit trail. */
+export type PolicyRule =
+  | 'blockedActions'
+  | 'allowedActions'
+  | 'neverAutoRunInProd'
+  | 'requireApprovalAtOrAbove'
+  | 'maxStrikes'
+
+export interface DomainPolicy {
+  maxStrikes: number
+  requireApprovalAtOrAbove: Risk
+  neverAutoRunInProd: boolean
+  ttlDays: number
+  allowedActions: string[]
+  blockedActions: string[]
+}
+
+export interface Policy {
+  version: number
+  /** Where the active policy came from, so the UI never has to guess. */
+  source: 'file' | 'default'
+  path: string
+  /** Set when a policy file existed but could not be loaded or validated. */
+  error?: string
+  defaults: DomainPolicy
+  domains: Record<BenchDomain, DomainPolicy>
+}
+
+export type ApprovalDecision = 'approve' | 'deny'
+export type ApprovalStatus = 'pending' | 'approved' | 'denied'
+export type ApprovalRule = PolicyRule | 'memory'
+
+export interface ApprovalEntry {
+  id: string
+  requestId: string
+  domain: BenchDomain
+  subject: string
+  version: string
+  signature: string
+  action: string
+  env: GuardEnv
+  rule: ApprovalRule
+  reason: string
+  at: string
+  status: ApprovalStatus
+  decidedBy?: string
+  decidedAt?: string
+  decisionReason?: string
+}
+

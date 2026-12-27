@@ -1,8 +1,11 @@
 import { Relapse } from './agent.js';
+import { ApprovalQueue } from './approvals.js';
 import { config } from './config.js';
 import { Ledger } from './ledger.js';
 import type { MemoryBackend } from './memory.js';
 import { getMemory } from './memory.js';
+import { loadPolicy } from './policy.js';
+import type { Policy } from './policy.js';
 import { Session } from './session.js';
 import { Database } from './database.js';
 
@@ -11,6 +14,10 @@ export class Context {
   readonly memory: MemoryBackend;
   readonly ledger = new Ledger();
   readonly session = new Session();
+  /** Pending escalations waiting for a human, and the decisions already made. */
+  readonly approvals = new ApprovalQueue();
+  /** The active policy-as-code, loaded once per context. */
+  readonly policy: Policy;
   readonly database: Database | null;
   private readonly sandboxBase: string | null;
   private generation = 0;
@@ -21,8 +28,9 @@ export class Context {
     this.memory = opts.sandbox?.memory ?? getMemory();
     this.database = opts.sandbox ? null : config.database.url ? new Database(config.database.url) : null;
     this.sandboxBase = opts.sandbox ? `${config.bankId}-sbx-${opts.sandbox.visitor}` : null;
+    this.policy = loadPolicy();
     this.bank = this.nextBank();
-    this.agent = new Relapse({ bank: this.bank, memory: this.memory, ledger: this.ledger, database: this.database ?? undefined });
+    this.agent = new Relapse({ bank: this.bank, memory: this.memory, ledger: this.ledger, database: this.database ?? undefined, policy: this.policy });
   }
 
   async initialize(): Promise<void> {
@@ -63,8 +71,9 @@ export class Context {
   /** Reset the local session while keeping the persistent Hindsight bank. */
   reset(): void {
     this.ledger.clear();
+    this.approvals.clear();
     this.session.reset();
     this.bank = this.nextBank();
-    this.agent = new Relapse({ bank: this.bank, memory: this.memory, ledger: this.ledger, database: this.database ?? undefined });
+    this.agent = new Relapse({ bank: this.bank, memory: this.memory, ledger: this.ledger, database: this.database ?? undefined, policy: this.policy });
   }
 }

@@ -96,7 +96,11 @@ const openApiSpec = {
           context: {
             type: 'object',
             required: ['version', 'signature'],
-            properties: { version: { type: 'string' }, signature: { type: 'string' } },
+            properties: {
+              version: { type: 'string' },
+              signature: { type: 'string' },
+              env: { type: 'string', enum: ['prod', 'nonprod'], description: 'Where the action would run. Production actions always need approval.' },
+            },
           },
           proposedAction: { type: 'string' },
         },
@@ -264,6 +268,56 @@ const openApiSpec = {
         responses: { '200': { description: 'Re-verified' }, '404': { description: 'No such ledger row' }, '422': { description: 'Missing row id' } },
       },
     },
+    '/api/policy': {
+      get: {
+        tags: ['guard'],
+        summary: 'The active policy-as-code',
+        description:
+          'The per-domain rules Agent Guard enforces on top of memory: never auto-run in production, blast-radius approval thresholds, max strikes, action allow/blocklists and the memory TTL. Includes where the policy came from (file or default) and any validation error.',
+        security: [],
+        responses: { '200': { description: 'The active policy, its source and any error' } },
+      },
+    },
+    '/api/approvals': {
+      get: {
+        tags: ['guard'],
+        summary: 'Pending escalations and past approval decisions',
+        description: 'Every escalation the guard has raised, with the rule behind it, and the operator decision (approve/deny, who, why) once made.',
+        responses: { '200': { description: 'Pending escalations and the full decision log' } },
+      },
+    },
+    '/api/approvals/decide': {
+      post: {
+        tags: ['guard'],
+        summary: 'Approve or deny a pending escalation',
+        description:
+          'Records an operator decision on an escalation. The decision and approver are retained to memory as a human attestation (an assertion), so they become evidence the guard can recall — never a fabricated verified outcome.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['id', 'decision', 'approver', 'reason'],
+                properties: {
+                  id: { type: 'string' },
+                  decision: { type: 'string', enum: ['approve', 'deny'] },
+                  approver: { type: 'string' },
+                  reason: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Decision recorded' },
+          '404': { description: 'No such approval' },
+          '409': { description: 'Already decided' },
+          '422': { description: 'Invalid decision payload' },
+          '503': { description: 'Read-only mode' },
+        },
+      },
+    },
     '/api/trust': { get: { tags: ['integrity'], summary: 'Invariants, directives, mental models and observations', responses: { '200': { description: 'Memory-integrity report' } } } },
     '/api/directives': {
       post: {
@@ -393,14 +447,16 @@ function parseGuardRequest(raw: unknown): Parsed<GuardRequest> {
   if (typeof body.domain !== 'string' || !GUARD_DOMAINS.has(body.domain as GuardDomain)) return { error: 'domain must be one of sre, coding, ci' };
   const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
   if (subject.length < 1 || subject.length > 200) return { error: 'subject must be 1-200 characters' };
-  const context = (body.context ?? {}) as { version?: unknown; signature?: unknown };
+  const context = (body.context ?? {}) as { version?: unknown; signature?: unknown; env?: unknown };
   const version = typeof context.version === 'string' ? context.version.trim() : '';
   const signature = typeof context.signature === 'string' ? context.signature.trim() : '';
   if (version.length < 1 || version.length > 100) return { error: 'context.version must be 1-100 characters' };
   if (signature.length < 1 || signature.length > 200) return { error: 'context.signature must be 1-200 characters' };
+  if (context.env !== undefined && context.env !== 'prod' && context.env !== 'nonprod') return { error: "context.env must be 'prod' or 'nonprod'" };
+  const env = context.env === 'prod' ? 'prod' as const : context.env === 'nonprod' ? 'nonprod' as const : undefined;
   const proposedAction = typeof body.proposedAction === 'string' ? body.proposedAction.trim() : '';
   if (proposedAction.length < 1 || proposedAction.length > 160) return { error: 'proposedAction must be 1-160 characters' };
-  return { value: { domain: body.domain as GuardDomain, subject, context: { version, signature }, proposedAction } };
+  return { value: { domain: body.domain as GuardDomain, subject, context: { version, signature, ...(env ? { env } : {}) }, proposedAction } };
 }
 
 /** Validate a `POST /api/outcome` body. */
@@ -494,6 +550,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       '/api/lifecycle', '/api/lifecycle/reverify',
       '/api/trust', '/api/directives', '/api/mental-models', '/api/redteam',
       '/api/guard', '/api/outcome',
+      '/api/approvals', '/api/approvals/decide',
     ]);
     if (protectedPaths.has(path)) {
       const origin = request.headers.origin;
@@ -884,7 +941,23 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.post('/api/guard', async (req, reply) => {
     const parsed = parseGuardRequest(req.body);
     if ('error' in parsed) return reply.code(422).send({ error: parsed.error });
-    return ctx.agent.guard(parsed.value);
+    const result = await ctx.agent.guard(parsed.value);
+    // An escalation is a request for a human, so it lands in the queue instead
+    // of being forgotten. The queue is de-duplicated by the queue itself.
+    if (result.verdict === 'escalate') {
+      ctx.approvals.enqueue({
+        requestId: result.requestId,
+        domain: parsed.value.domain,
+        subject: result.subject,
+        version: result.version,
+        signature: parsed.value.context.signature,
+        action: result.action,
+        env: parsed.value.context.env ?? 'nonprod',
+        rule: result.policy?.rule ?? 'memory',
+        reason: result.reason,
+      });
+    }
+    return result;
   });
 
   app.post('/api/outcome', async (req, reply) => {
@@ -998,9 +1071,10 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   // ── Memory lifecycle: which beliefs are still fresh, which contradict, and
-  //    who recorded each one. The honesty layer over the exact ledger. ────────
+  //    who recorded each one. The honesty layer over the exact ledger. The
+  //    freshness window defaults to the policy TTL unless the env overrides it. ─
   app.get('/api/lifecycle', async () =>
-    buildLifecycle(ctx.ledger.all(), { decayDays: decayDaysFromEnv(), reverified: ctx.ledger.reverifications() }),
+    buildLifecycle(ctx.ledger.all(), { decayDays: decayDaysFromEnv(process.env, ctx.policy.defaults.ttlDays), reverified: ctx.ledger.reverifications() }),
   );
 
   app.post('/api/lifecycle/reverify', async (req, reply) => {
@@ -1008,6 +1082,38 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (typeof body.id !== 'string' || !body.id.trim()) return reply.code(422).send({ error: 'provide a ledger row id to re-verify' });
     if (!ctx.ledger.reverify(body.id)) return reply.code(404).send({ error: `no ledger row ${body.id}` });
     return { ok: true, id: body.id };
+  });
+
+  // ── Policy as code: the active rules the guard enforces, and where they came
+  //    from. Read-only and non-sensitive, so the Settings page can render them. ─
+  app.get('/api/policy', async () => ctx.policy);
+
+  // ── The human approval queue: escalations that need a person. Approving or
+  //    denying retains the decision and approver as a human attestation. ───────
+  app.get('/api/approvals', async () => ({ pending: ctx.approvals.pending(), entries: ctx.approvals.list() }));
+
+  app.post('/api/approvals/decide', async (req, reply) => {
+    const body = (req.body ?? {}) as { id?: unknown; decision?: unknown; approver?: unknown; reason?: unknown };
+    const id = typeof body.id === 'string' ? body.id.trim() : '';
+    const decision = body.decision === 'approve' || body.decision === 'deny' ? body.decision : null;
+    const approver = typeof body.approver === 'string' ? body.approver.trim() : '';
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (!id) return reply.code(422).send({ error: 'provide the approval id to decide' });
+    if (!decision) return reply.code(422).send({ error: "decision must be 'approve' or 'deny'" });
+    if (!approver || approver.length > 200) return reply.code(422).send({ error: 'provide the approver identity (1-200 characters)' });
+    if (!reason || reason.length > 2000) return reply.code(422).send({ error: 'a reason of 1-2000 characters is required' });
+
+    const result = ctx.approvals.decide(id, { decision, approver, reason });
+    if (!result.ok) {
+      const message = result.error === 'not-found' ? `no approval ${id}` : `approval ${id} was already decided`;
+      return reply.code(result.error === 'not-found' ? 404 : 409).send({ error: message });
+    }
+    const entry = result.entry;
+    // The decision is retained as a human attestation (an assertion), never a
+    // fabricated verified outcome: it records that a person looked, not that the
+    // action worked. The trust order still refuses to let it move a verdict alone.
+    await ctx.agent.teach(entry.subject, `Operator ${approver} ${entry.status} "${entry.action}" on ${entry.subject} ${entry.version} (${entry.rule}): ${reason}`);
+    return { ok: true, entry };
   });
 
   app.get('/api/session', async () => ({ results: ctx.session.results, metrics: ctx.session.metrics }));

@@ -175,6 +175,35 @@ try {
   const reverifyMissing = await post('/api/lifecycle/reverify', { id: 'mem_99999' });
   check('POST /api/lifecycle/reverify rejects unknown (404)', reverifyMissing.status === 404);
 
+  const policy = await get('/api/policy');
+  check(
+    'GET  /api/policy (source + per-domain rules)',
+    policy.status === 200 && policy.body.source === 'file' && policy.body.domains?.sre?.neverAutoRunInProd === true && policy.body.domains?.coding?.neverAutoRunInProd === false,
+    policy.body.source ? `source=${policy.body.source}` : '',
+  );
+
+  const guardProd = await post('/api/guard', {
+    domain: 'sre',
+    subject: 'smoke-policy-api',
+    context: { version: 'v9', signature: 'db-pool-exhaustion', env: 'prod' },
+    proposedAction: 'raise_pool_size',
+  });
+  check(
+    'POST /api/guard (policy escalates a production action)',
+    guardProd.status === 200 && guardProd.body.verdict === 'escalate' && guardProd.body.policy?.rule === 'neverAutoRunInProd',
+    guardProd.body.verdict ? `verdict=${guardProd.body.verdict} rule=${guardProd.body.policy?.rule}` : '',
+  );
+
+  const approvals = await get('/api/approvals');
+  const pendingApproval = approvals.body.pending?.find((entry) => entry.subject === 'smoke-policy-api');
+  check('GET  /api/approvals (escalation queued for a human)', approvals.status === 200 && !!pendingApproval);
+
+  const decide = await post('/api/approvals/decide', { id: pendingApproval?.id, decision: 'approve', approver: 'smoke@example.test', reason: 'smoke test decision' });
+  check(
+    'POST /api/approvals/decide (records the operator decision)',
+    decide.status === 200 && decide.body.ok === true && decide.body.entry?.status === 'approved' && decide.body.entry?.decidedBy === 'smoke@example.test',
+  );
+
   const reset = await post('/api/reset', {});
   check('POST /api/reset', reset.status === 200 && reset.body.ok === true);
 } catch (err) {

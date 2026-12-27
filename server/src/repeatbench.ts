@@ -239,7 +239,11 @@ export function relapseGuardAdapter(): BenchAdapter {
     reset() {
       taught = new Set();
       verdicts = 0;
-      agent = new Relapse({ bank: bank(), memory: new OfflineMemory(), ledger: new Ledger() });
+      // `policy: null` measures the memory arm in isolation. The deployment
+      // policy overlay (blast-radius gates, prod guards) is a separate axis with
+      // its own suite; folding it in would make this table depend on
+      // `relapse.policy.yaml` and stop the benchmark from comparing like memory.
+      agent = new Relapse({ bank: bank(), memory: new OfflineMemory(), ledger: new Ledger(), policy: null });
     },
     async choose(ctx) {
       const a = agent;

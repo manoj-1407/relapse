@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import { ApprovalQueue } from '../src/approvals.js';
+
+/**
+ * The human approval queue: escalations wait for a person, identical ones are
+ * de-duplicated, and a decision records who decided and why. The queue itself
+ * never touches memory — the caller retains the attestation — so these tests
+ * stay about the queue's own state machine.
+ */
+
+const escalation = {
+  requestId: 'grd_1',
+  domain: 'sre' as const,
+  subject: 'checkout-api',
+  version: 'v2',
+  signature: 'db-pool-exhaustion',
+  action: 'raise_pool_size',
+  env: 'prod' as const,
+  rule: 'neverAutoRunInProd' as const,
+  reason: 'needs a human',
+};
+
+describe('approval queue', () => {
+  it('enqueues a pending escalation with a stable id', () => {
+    const queue = new ApprovalQueue();
+    const entry = queue.enqueue(escalation);
+    expect(entry.id).toBe('apr_00001');
+    expect(entry.status).toBe('pending');
+    expect(entry.at).toBeTruthy();
+    expect(queue.size).toBe(1);
+    expect(queue.pending()).toHaveLength(1);
+  });
+
+  it('de-duplicates identical pending escalations', () => {
+    const queue = new ApprovalQueue();
+    const first = queue.enqueue(escalation);
+    const second = queue.enqueue(escalation);
+    expect(second.id).toBe(first.id);
+    expect(queue.size).toBe(1);
+  });
+
+  it('keeps escalations that differ by action or rule', () => {
+    const queue = new ApprovalQueue();
+    queue.enqueue(escalation);
+    queue.enqueue({ ...escalation, action: 'restart_pods' });
+    queue.enqueue({ ...escalation, rule: 'maxStrikes' });
+    expect(queue.size).toBe(3);
+  });
+
+  it('approves an escalation and records the operator and reason', () => {
+    const queue = new ApprovalQueue();
+    const entry = queue.enqueue(escalation);
+    const result = queue.decide(entry.id, { decision: 'approve', approver: 'ada@example.test', reason: 'low traffic window' });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('expected ok');
+    expect(result.entry.status).toBe('approved');
+    expect(result.entry.decidedBy).toBe('ada@example.test');
+    expect(result.entry.decisionReason).toBe('low traffic window');
+    expect(result.entry.decidedAt).toBeTruthy();
+    expect(queue.pending()).toHaveLength(0);
+    expect(queue.list()).toHaveLength(1);
+  });
+
+  it('denies an escalation', () => {
+    const queue = new ApprovalQueue();
+    const entry = queue.enqueue(escalation);
+    const result = queue.decide(entry.id, { decision: 'deny', approver: 'ada@example.test', reason: 'too risky' });
+    expect(result.ok && result.entry.status).toBe('denied');
+  });
+
+  it('reports a missing entry and refuses to decide twice', () => {
+    const queue = new ApprovalQueue();
+    expect(queue.decide('apr_99999', { decision: 'approve', approver: 'a', reason: 'r' })).toEqual({ ok: false, error: 'not-found' });
+    const entry = queue.enqueue(escalation);
+    queue.decide(entry.id, { decision: 'approve', approver: 'a', reason: 'r' });
+    expect(queue.decide(entry.id, { decision: 'deny', approver: 'b', reason: 'r' })).toEqual({ ok: false, error: 'already-decided' });
+  });
+
+  it('lets an identical escalation be re-queued after a decision', () => {
+    const queue = new ApprovalQueue();
+    const first = queue.enqueue(escalation);
+    queue.decide(first.id, { decision: 'deny', approver: 'a', reason: 'no' });
+    const second = queue.enqueue(escalation);
+    expect(second.id).not.toBe(first.id);
+    expect(queue.size).toBe(2);
+    expect(queue.pending()).toHaveLength(1);
+  });
+
+  it('clears back to empty', () => {
+    const queue = new ApprovalQueue();
+    queue.enqueue(escalation);
+    queue.clear();
+    expect(queue.size).toBe(0);
+    expect(queue.list()).toEqual([]);
+  });
+});

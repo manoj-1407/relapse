@@ -65,9 +65,9 @@ export interface LifecycleReport {
 }
 
 /** Read the decay window from the environment, falling back to the default. */
-export function decayDaysFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+export function decayDaysFromEnv(env: NodeJS.ProcessEnv = process.env, fallback = DEFAULT_DECAY_DAYS): number {
   const raw = Number(env.RELAPSE_DECAY_DAYS);
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_DECAY_DAYS;
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
 }
 
 interface Deploy {

@@ -1,0 +1,48 @@
+# Relapse policy as code.
+#
+# Memory decides what is *known* to work or fail on a version. This file decides
+# what an agent is *allowed* to do without a human. Agent Guard runs these rules
+# after memory, and can only make a verdict stricter — never looser:
+#
+#   allow    -> escalate   when a rule requires human approval
+#   allow    -> block      when an action is outside the domain allowlist
+#
+# Edit this file and restart the server. The Settings page shows the active
+# policy and where it came from, and every rule is covered by a unit test.
+
+version: 1
+
+# Applied to any domain that does not set its own value.
+defaults:
+  # Distinct failed actions on one version before the guard stops trying.
+  maxStrikes: 3
+  # Actions at or above this blast radius need a human approval to run.
+  requireApprovalAtOrAbove: high
+  # When true, no action is ever auto-run in production (env: prod).
+  neverAutoRunInProd: true
+  # How long a verified belief stays fresh before it needs re-verification.
+  ttlDays: 30
+  # Empty means "every action the domain knows about". Non-empty is an allowlist.
+  allowedActions: []
+  # Actions the guard must always block, regardless of memory.
+  blockedActions: []
+
+domains:
+  sre:
+    maxStrikes: 3
+    requireApprovalAtOrAbove: high
+    neverAutoRunInProd: true
+    ttlDays: 30
+
+  coding:
+    # A coding agent may iterate more; a failing patch is cheap and reversible.
+    maxStrikes: 5
+    requireApprovalAtOrAbove: medium
+    neverAutoRunInProd: false
+    ttlDays: 30
+
+  ci:
+    maxStrikes: 4
+    requireApprovalAtOrAbove: high
+    neverAutoRunInProd: true
+    ttlDays: 14

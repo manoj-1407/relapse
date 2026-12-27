@@ -238,12 +238,23 @@ export type GuardDomain = 'sre' | 'coding' | 'ci';
 /** The four things the guard can say about a proposed action. */
 export type GuardVerdict = 'allow' | 'block' | 'stale' | 'escalate';
 
+/** Where a guarded action would run. Production actions are treated with care. */
+export type GuardEnv = 'prod' | 'nonprod';
+
+/** The policy rule that tightened a verdict, for the audit trail. */
+export type PolicyRule =
+  | 'blockedActions'
+  | 'allowedActions'
+  | 'neverAutoRunInProd'
+  | 'requireApprovalAtOrAbove'
+  | 'maxStrikes';
+
 /** An agent asks: may I run this action, here, on this version? */
 export interface GuardRequest {
   domain: GuardDomain;
   /** The thing acting: a service, a repository, a pipeline. */
   subject: string;
-  context: { version: string; signature: string };
+  context: { version: string; signature: string; env?: GuardEnv };
   proposedAction: string;
 }
 
@@ -268,6 +279,14 @@ export interface GuardResult {
   alternatives: string[];
   memoryMode: 'hindsight' | 'offline';
   requestId: string;
+  /** Set when a policy rule (not memory) tightened the verdict. */
+  policy?: GuardPolicyNote;
+}
+
+/** The policy rule behind a tightened verdict, and whether it needs a human. */
+export interface GuardPolicyNote {
+  rule: PolicyRule | 'memory';
+  requiresApproval: boolean;
 }
 
 /** An agent reports what actually happened after a guarded action ran. */

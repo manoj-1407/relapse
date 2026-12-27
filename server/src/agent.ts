@@ -7,7 +7,9 @@ import { chooseAction } from './llm.js';
 import { INVARIANTS, memoryMode } from './memory.js';
 import type { MemoryBackend } from './memory.js';
 import { redact } from './redact.js';
-import type { Assertion, Decision, Directive, GuardEvidence, GuardOutcome, GuardRequest, GuardResult, GuardVerdict, Incident, IntegrityReport, MentalModel, Outcome, RecalledMemory, TraceStep, TrustReport } from './types.js';
+import { evaluatePolicy, loadPolicy } from './policy.js';
+import type { Policy } from './policy.js';
+import type { Assertion, Decision, Directive, GuardEvidence, GuardOutcome, GuardPolicyNote, GuardRequest, GuardResult, GuardVerdict, Incident, IntegrityReport, MentalModel, Outcome, RecalledMemory, TraceStep, TrustReport } from './types.js';
 
 const CONFIDENCE = { memory: 0.98, transfer: 0.72, model: 0.58, offline: 0.5, policy: 0.9 } as const;
 
@@ -149,6 +151,13 @@ export interface RelapseDeps {
   memory: MemoryBackend;
   ledger: Ledger;
   database?: Database;
+  /**
+   * The active policy. `undefined` loads `relapse.policy.yaml` (or the auditable
+   * default); `null` disables the policy overlay entirely, leaving the guard to
+   * decide on memory alone. Benchmarks use `null` so they measure the memory
+   * layer in isolation from any deployment's policy.
+   */
+  policy?: Policy | null;
 }
 
 export class Relapse {
@@ -156,12 +165,14 @@ export class Relapse {
   private memory: MemoryBackend;
   private ledger: Ledger;
   private database?: Database;
+  private policy: Policy | null;
 
   constructor(deps: RelapseDeps) {
     this.bank = deps.bank;
     this.memory = deps.memory;
     this.ledger = deps.ledger;
     this.database = deps.database;
+    this.policy = deps.policy === undefined ? loadPolicy() : deps.policy;
   }
 
   private allowedMap(signatureId: string): Record<string, string> {
@@ -496,7 +507,33 @@ export class Relapse {
       reason = `No verified failure of "${proposedAction}" on ${subject} ${version}. Memory does not block it.`;
     }
 
-    return { verdict, action: proposedAction, subject, version, reason, evidence, alternatives, memoryMode: memoryMode(), requestId };
+    // ── Policy on top of memory: rules that constrain an action memory would
+    //    otherwise clear. Policy can only tighten a verdict, never loosen one.
+    //    Skipped entirely when the overlay is disabled (`policy: null`). ──
+    const outcome = this.policy
+      ? evaluatePolicy(
+          {
+            domain: input.domain,
+            action: proposedAction,
+            env: context.env ?? 'nonprod',
+            risk: ACTION_BY_ID.get(proposedAction)?.risk,
+            verdict,
+            strikes: banned.size,
+          },
+          this.policy,
+        )
+      : null;
+    let policy: GuardPolicyNote | undefined;
+    if (outcome && outcome.verdict !== 'allow') {
+      verdict = outcome.verdict;
+      reason = outcome.reason;
+      policy = { rule: outcome.rule, requiresApproval: outcome.requiresApproval };
+    } else if (verdict === 'escalate') {
+      // A memory-only escalation still needs a human; record why so the queue is honest.
+      policy = { rule: 'memory', requiresApproval: true };
+    }
+
+    return { verdict, action: proposedAction, subject, version, reason, evidence, alternatives, memoryMode: memoryMode(), requestId, ...(policy ? { policy } : {}) };
   }
 
   /** Persist a verified outcome to Hindsight and the exact ledger. */

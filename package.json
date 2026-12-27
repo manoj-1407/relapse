@@ -13,7 +13,7 @@
     "build": "npm run build -w web",
     "start": "npm run start -w server",
     "test": "npm run test -w server",
-    "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web && tsc --noEmit -p packages/sdk/tsconfig.json",
     "smoke": "node scripts/smoke.mjs",
     "test:e2e": "playwright test",
     "test:postgres": "npm run test:postgres -w server",

@@ -1,10 +1,11 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { AppProvider } from './lib/app-context'
-import { usePathname } from './lib/hooks'
+import { usePathname, useSearch, navigate } from './lib/hooks'
 import { Background } from './components/Background'
 import { Landing } from './components/Landing'
 import { Workbench } from './components/Workbench'
+import { JudgeTour } from './components/console/JudgeTour'
 import { NotFoundPage, ROUTES } from './site/pages'
 import { CommandPalette } from './site/CommandPalette'
 
@@ -27,6 +28,8 @@ class ErrorBoundary extends Component<{ children: ReactNode }, BoundaryState> {
  */
 function Shell() {
   const path = usePathname()
+  const search = useSearch()
+  const tour = /(?:^|[?&])tour=1(?:&|$)/.test(search)
   const route = ROUTES.find((r) => r.path === path)
   let view: ReactNode
   if (path.startsWith('/console')) view = <Workbench />
@@ -35,7 +38,12 @@ function Shell() {
     view = <Page />
   } else if (path === '/') view = <Landing />
   else view = <NotFoundPage />
-  return <div className="relative z-10">{view}</div>
+  return (
+    <div className="relative z-10">
+      {view}
+      {tour && <JudgeTour onClose={() => navigate('/console')} />}
+    </div>
+  )
 }
 
 export default function App() {

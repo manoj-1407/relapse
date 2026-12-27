@@ -62,8 +62,27 @@ export function usePathname(): string {
   return path
 }
 
+/** Current query string (including `?`), re-read on navigation. */
+export function useSearch(): string {
+  const [search, setSearch] = useState(() =>
+    typeof window === 'undefined' ? '' : window.location.search,
+  )
+  useEffect(() => {
+    const update = () => setSearch(window.location.search)
+    window.addEventListener('popstate', update)
+    window.addEventListener(NAV_EVENT, update)
+    return () => {
+      window.removeEventListener('popstate', update)
+      window.removeEventListener(NAV_EVENT, update)
+    }
+  }, [])
+  return search
+}
+
 export function navigate(to: string): void {
-  if (typeof window === 'undefined' || window.location.pathname === to) return
+  if (typeof window === 'undefined') return
+  const current = window.location.pathname + window.location.search
+  if (current === to) return
   window.history.pushState({}, '', to)
   window.dispatchEvent(new Event(NAV_EVENT))
 }

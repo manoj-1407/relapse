@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowRight, ArrowUpRight, BrainCircuit, Check, CircleX, GitBranch, ShieldCheck, TerminalSquare } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, BrainCircuit, Check, CircleX, GitBranch, Play, ShieldCheck, TerminalSquare } from 'lucide-react'
 import { Pill } from '../ui/Primitives'
 
 const EVIDENCE = [
@@ -8,7 +8,7 @@ const EVIDENCE = [
   { label: 'kill_long_transactions', detail: 'worked · payments · v1', state: 'STALE', tone: 'warn' },
 ]
 
-export function Hero({ onConsole, onScroll }: { onConsole: () => void; onScroll: (id: string) => void }) {
+export function Hero({ onConsole, onTour }: { onConsole: () => void; onTour: () => void }) {
   return (
     <section className="relative overflow-hidden pb-16 pt-14 sm:pb-20 sm:pt-20 lg:pt-24">
       <div className="pointer-events-none absolute left-1/2 top-0 h-[520px] w-[900px] -translate-x-1/2 rounded-full opacity-30 blur-3xl" style={{ background: 'radial-gradient(ellipse, color-mix(in oklab, var(--brand-2) 22%, transparent), transparent 68%)' }} />
@@ -28,11 +28,11 @@ export function Hero({ onConsole, onScroll }: { onConsole: () => void; onScroll:
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">
-            <button type="button" className="btn btn-primary h-12 px-5" onClick={onConsole}>
-              <TerminalSquare size={16} /> Open operator console <ArrowUpRight size={15} />
+            <button type="button" className="btn btn-primary h-12 px-5" onClick={onTour}>
+              <Play size={16} /> Watch the 90-second story <ArrowUpRight size={15} />
             </button>
-            <button type="button" className="btn h-12 px-5" onClick={() => onScroll('how')}>
-              Explore the decision loop <ArrowRight size={15} />
+            <button type="button" className="btn h-12 px-5" onClick={onConsole}>
+              <TerminalSquare size={16} /> Open the incident lab <ArrowRight size={15} />
             </button>
           </div>
 

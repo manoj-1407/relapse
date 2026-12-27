@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, ExternalLink, Menu, X } from 'lucide-react'
+import { ArrowUpRight, ExternalLink, Menu, Play, X } from 'lucide-react'
 import { useApp } from '../lib/app-context'
 import { navigate } from '../lib/hooks'
 import { Hero } from './landing/Hero'
@@ -31,6 +31,7 @@ export function Landing() {
   }, [])
 
   const toConsole = () => navigate('/console')
+  const toTour = () => navigate('/console?tour=1')
   const scrollTo = (id: string) => {
     setOpen(false)
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -78,6 +79,9 @@ export function Landing() {
               <ExternalLink size={16} />
             </a>
             <ThemeToggle />
+            <button type="button" onClick={toTour} className="btn btn-sm hidden lg:inline-flex">
+              <Play size={13} /> Watch the story
+            </button>
             <button type="button" onClick={toConsole} className="btn btn-primary btn-sm hidden sm:inline-flex">
               Open console <ArrowUpRight size={13} />
             </button>
@@ -106,7 +110,10 @@ export function Landing() {
                   {l.label}
                 </button>
               ))}
-              <button type="button" onClick={toConsole} className="btn btn-primary mt-1 justify-center">
+              <button type="button" onClick={toTour} className="btn mt-1 justify-center">
+                <Play size={14} /> Watch the 90-second story
+              </button>
+              <button type="button" onClick={toConsole} className="btn btn-primary justify-center">
                 Open console <ArrowUpRight size={14} />
               </button>
             </div>
@@ -115,7 +122,7 @@ export function Landing() {
       </header>
 
       <span id="top" />
-      <Hero onConsole={toConsole} onScroll={scrollTo} />
+      <Hero onConsole={toConsole} onTour={toTour} />
       <Sections onConsole={toConsole} />
       <SiteFooter />
     </div>

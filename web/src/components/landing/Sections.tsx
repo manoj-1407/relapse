@@ -15,6 +15,7 @@ import {
   MessageSquareQuote,
   Play,
   Repeat,
+  RotateCcw,
   Timer,
   Wrench,
 } from 'lucide-react'
@@ -359,6 +360,13 @@ function DemoSection({ onConsole }: { onConsole: () => void }) {
       .finally(() => setLoading(false))
   }
 
+  const startFresh = () => {
+    if (loading) return
+    setError(null)
+    setRun(null)
+    api.demoFresh().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+  }
+
   return (
     <Section
       id="demo"
@@ -384,6 +392,9 @@ function DemoSection({ onConsole }: { onConsole: () => void }) {
           ))}
           <button type="button" className="btn btn-sm btn-primary" onClick={play} disabled={loading || !active}>
             <Play size={13} /> {loading ? 'Running…' : run ? 'Run again' : 'Run comparison'}
+          </button>
+          <button type="button" className="btn btn-sm" onClick={startFresh} disabled={loading}>
+            <RotateCcw size={13} /> Start fresh
           </button>
           <button type="button" className="btn btn-sm btn-primary" onClick={onConsole}>
             Full console <ArrowRight size={13} />

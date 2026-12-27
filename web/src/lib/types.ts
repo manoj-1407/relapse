@@ -251,6 +251,7 @@ export interface RuntimeConfig {
   versions: string[]
   forcedOffline: boolean
   publicDemo?: boolean
+  readonly?: boolean
   auth?: { configured: boolean }
   database?: { configured: boolean; enabled: boolean; online: boolean; error: string | null }
 }

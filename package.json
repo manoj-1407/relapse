@@ -21,11 +21,13 @@
     "test:postgres": "npm run test:postgres -w server",
     "migrate": "npm run migrate -w server",
     "benchmark": "node scripts/benchmark.mjs",
+    "loadtest": "node scripts/loadtest.mjs",
     "experiment": "node --import tsx scripts/hindsight-experiment.ts",
     "proof": "node --import tsx scripts/live-proof.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "autocannon": "^7.15.0",
     "concurrently": "^9.1.2"
   },
   "engines": {

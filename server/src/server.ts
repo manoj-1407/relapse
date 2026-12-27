@@ -10,6 +10,7 @@ import { ACTIONS, SERVICES, SIGNATURES, VERSIONS } from './catalog.js';
 import { config } from './config.js';
 import { Context } from './context.js';
 import { runIncident, runScenario } from './engine.js';
+import { llmGateSnapshot } from './gate.js';
 import { buildGraph } from './graph.js';
 import type { LedgerRow } from './ledger.js';
 import { mountMcpHttp } from './mcp.js';
@@ -162,6 +163,7 @@ const openApiSpec = {
         responses: { '200': { description: 'Stateless vs memory comparison' }, '422': { description: 'Unknown or non-demo scenario' }, '429': { description: 'Demo limit reached' } },
       },
     },
+    '/api/demo/fresh': { post: { tags: ['system'], summary: 'Start fresh: reset only the caller’s sandbox', description: 'Drops the caller’s per-visitor sandbox so the next request rebuilds it against a clean bank. Never touches the operator session.', security: [], responses: { '200': { description: 'Sandbox reset for this visitor' } } } },
     '/api/session': { get: { tags: ['incident'], summary: 'Live session results and metrics', responses: { '200': { description: 'Session state' } } } },
     '/api/reset': { post: { tags: ['incident'], summary: 'Reset the interactive session (keeps the persistent bank)', responses: { '200': { description: 'Reset' } } } },
     '/api/postmortem': {
@@ -326,6 +328,8 @@ function parseGuardOutcome(raw: unknown): Parsed<GuardOutcome> {
 }
 
 const SANDBOX_LIMIT = 300;
+/** Per-visitor sandbox contexts are dropped after this long with no traffic. */
+const SANDBOX_TTL_MS = 30 * 60_000;
 
 /** Scenarios the unauthenticated marketing-site demo is allowed to replay. */
 const PUBLIC_DEMO_SCENARIOS = new Set(['migration', 'onboarding']);
@@ -333,7 +337,7 @@ const PUBLIC_DEMO_SCENARIOS = new Set(['migration', 'onboarding']);
 export async function buildServer(root: Context, options: { publicDemo?: boolean } = {}): Promise<FastifyInstance> {
   const publicDemo = options.publicDemo ?? config.publicDemo;
   const scope = new AsyncLocalStorage<Context>();
-  const sandboxes = new Map<string, Context>();
+  const sandboxes = new Map<string, { ctx: Context; seen: number }>();
   const ctx = new Proxy(root, {
     get(_target, prop) {
       const active = scope.getStore() ?? root;
@@ -370,8 +374,16 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
   app.addHook('onRequest', async (request, reply) => {
     const path = request.url.split('?')[0] ?? '';
+    // Global kill-switch: when RELAPSE_READONLY=1 every mutating API route is
+    // refused (auth stays open so the operator can still reach a read-only view).
+    if (config.readonly && request.method !== 'GET' && path.startsWith('/api/') && path !== '/api/auth/login' && path !== '/api/auth/logout') {
+      return reply.code(503).send({ error: 'Relapse is in read-only mode.' });
+    }
     if (!path.startsWith('/api/') && path !== '/mcp') return;
-    if (request.method === 'POST') {
+    // The per-IP write rate limiter is skipped under RELAPSE_BENCHMARK so a
+    // single-host load test can measure serving capacity: a real crowd arrives
+    // from many distinct IPs, so one IP is not a fair stand-in for the shedder.
+    if (request.method === 'POST' && process.env.RELAPSE_BENCHMARK !== '1') {
       const now = Date.now();
       const key = request.ip;
       const recent = (requests.get(key) ?? []).filter((timestamp) => now - timestamp < 60_000);
@@ -416,11 +428,15 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       visitor = randomBytes(12).toString('hex');
       reply.header('set-cookie', `relapse_visitor=${visitor}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${process.env.TRUST_PROXY === '1' ? '; Secure' : ''}`);
     }
-    let sandbox = sandboxes.get(visitor as string);
-    if (sandbox) sandboxes.delete(visitor as string);
-    else sandbox = new Context({ sandbox: { memory: root.memory, visitor: visitor as string } });
-    sandboxes.set(visitor as string, sandbox);
-    if (sandboxes.size > SANDBOX_LIMIT) sandboxes.delete(sandboxes.keys().next().value as string);
+    const now = Date.now();
+    const existing = sandboxes.get(visitor as string);
+    const sandbox = existing?.ctx ?? new Context({ sandbox: { memory: root.memory, visitor: visitor as string } });
+    // Re-inserting moves the entry to the end, so the Map stays LRU-ordered.
+    sandboxes.set(visitor as string, { ctx: sandbox, seen: now });
+    if (sandboxes.size >= SANDBOX_LIMIT) {
+      for (const [key, entry] of sandboxes) if (now - entry.seen > SANDBOX_TTL_MS) sandboxes.delete(key);
+      while (sandboxes.size > SANDBOX_LIMIT) sandboxes.delete(sandboxes.keys().next().value as string);
+    }
     return scope.run(sandbox, done);
   });
 
@@ -498,6 +514,12 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     gauge('relapse_public_demo', '1 when the deployment runs in open per-visitor demo mode.', publicDemo ? 1 : 0);
     gauge('relapse_ledger_size', 'Verified outcomes currently held in the exact ledger.', ctx.ledger.size);
     gauge('relapse_sandboxes', 'Active per-visitor sandbox contexts.', sandboxes.size);
+    const gate = llmGateSnapshot();
+    gauge('relapse_llm_inflight', 'Decision-model calls currently in flight.', gate.inflight);
+    gauge('relapse_llm_queue_depth', 'Decision-model calls waiting for a concurrency slot.', gate.queued);
+    gauge('relapse_llm_circuit_open', '1 when the decision-model circuit breaker is open.', gate.open ? 1 : 0);
+    gauge('relapse_llm_circuit_rejected', 'Calls rejected because the circuit breaker was open.', gate.rejected);
+    gauge('relapse_readonly', '1 when the deployment is in read-only kill-switch mode.', config.readonly ? 1 : 0);
     gauge('relapse_session_incidents', 'Incidents evaluated in the live session.', ctx.session.metrics.incidents);
     gauge('relapse_session_memory_hit_rate', 'Share of decisions that reused recalled memory.', ctx.session.metrics.memoryHitRate);
     lines.push(
@@ -525,6 +547,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     versions: VERSIONS,
     forcedOffline: config.forcedOffline,
     publicDemo,
+    readonly: config.readonly,
     auth: { configured: config.auth.enabled },
     database: { configured: Boolean(process.env.DATABASE_URL), enabled: config.database.enabled, online: Boolean(ctx.database?.ready && !ctx.database.error), error: ctx.database?.error ? 'unavailable' : null },
   }));
@@ -577,6 +600,9 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
 
     try {
       send('stage', { stage: 'ingest', label: 'Reading the incident' });
+
+      const queued = llmGateSnapshot().queued;
+      if (queued > 0) send('stage', { stage: 'queued', label: `Queued behind ${queued} other decision${queued === 1 ? '' : 's'}` });
 
       const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
       send('stage', { stage: 'stateless', label: 'Stateless agent deciding' });
@@ -774,6 +800,18 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const sandbox = new Context({ sandbox: { memory: root.memory, visitor: `demo-${randomBytes(8).toString('hex')}` } });
     const run = await runScenario({ memory: sandbox.memory, baseBank: sandbox.bank }, scenario);
     return { ...run, demo: true };
+  });
+
+  // ── "Start fresh" for one visitor: drop their sandbox so the next request
+  //    rebuilds it against a clean bank. Only ever touches the caller. ──────────
+  app.post('/api/demo/fresh', async (request) => {
+    const visitor = cookieValue(request.headers.cookie, 'relapse_visitor');
+    let reset = false;
+    if (visitor && sandboxes.has(visitor)) {
+      sandboxes.delete(visitor);
+      reset = true;
+    }
+    return { ok: true, fresh: true, reset };
   });
 
   app.post('/api/reset', async () => {

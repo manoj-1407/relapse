@@ -47,6 +47,11 @@ export const config = {
   forcedOffline,
   publicDemo: flag(process.env.RELAPSE_PUBLIC_DEMO),
 
+  /** Global kill-switch: when set, every mutating API route returns 503. */
+  get readonly(): boolean {
+    return flag(process.env.RELAPSE_READONLY);
+  },
+
   auth: {
     email: process.env.RELAPSE_ADMIN_EMAIL ?? '',
     passwordHash: process.env.RELAPSE_ADMIN_PASSWORD_SCRYPT ?? '',

@@ -9,7 +9,7 @@ import { MetricsBoard } from './MetricsBoard'
 import { Panel, Pill } from '../ui/Primitives'
 import { SkeletonCard } from '../ui/Skeleton'
 
-const STAGES = [{ key: 'ingest', label: 'Receive' }, { key: 'stateless', label: 'Baseline' }, { key: 'recall', label: 'Recall' }, { key: 'on', label: 'Decide' }]
+const STAGES = [{ key: 'ingest', label: 'Receive' }, { key: 'queued', label: 'Queued' }, { key: 'stateless', label: 'Baseline' }, { key: 'recall', label: 'Recall' }, { key: 'on', label: 'Decide' }]
 
 export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; onReset: () => Promise<void> }) {
   const { catalog } = useApp()

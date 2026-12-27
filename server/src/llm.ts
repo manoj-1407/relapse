@@ -1,6 +1,15 @@
 import OpenAI from 'openai';
 import { config } from './config.js';
+import { GateOpenError, llmGate } from './gate.js';
 import { redact } from './redact.js';
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Exponential backoff with jitter: `base * 2^attempt` scaled to 50-100%. */
+const backoff = (base: number, attempt: number): number => {
+  const ceiling = base * 2 ** attempt;
+  return Math.round(ceiling / 2 + Math.random() * (ceiling / 2));
+};
 
 export interface LlmChoice {
   action: string;
@@ -85,30 +94,45 @@ export async function chooseAction(ctx: LlmContext): Promise<LlmChoice> {
   const { prompt, redactions } = buildPrompt(ctx);
   const models = [config.llm.model, config.llm.fallbackModel].filter((model, index, all) => model && all.indexOf(model) === index);
 
-  for (const model of models) {
-    try {
-      const response = await openai().chat.completions.create({
-        model,
-        temperature: 0.2,
-        response_format: { type: 'json_object' },
-        messages: [{ role: 'user', content: prompt }],
-      });
-      const raw = response.choices[0]?.message?.content ?? '{}';
-      const data = JSON.parse(raw) as { action?: string; reason?: string };
-      const action = data.action ?? '';
-      if (!action || action === 'escalate' || !Object.prototype.hasOwnProperty.call(ctx.allowed, action) || ctx.banned.includes(action)) continue;
-      return {
-        action,
-        reason: data.reason?.trim() || 'Selected by the language model.',
-        tokens: response.usage?.total_tokens ?? 0,
-        model,
-        source: 'model',
-        redactions,
-      };
-    } catch {
-      continue;
-    }
-  }
+  try {
+    // Queue behind the gate so a burst of judges cannot stampede the provider,
+    // and short-circuit to the deterministic policy when the breaker is open.
+    const choice = await llmGate.run(async () => {
+      for (const model of models) {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            const response = await openai().chat.completions.create({
+              model,
+              temperature: 0.2,
+              response_format: { type: 'json_object' },
+              messages: [{ role: 'user', content: prompt }],
+            });
+            const raw = response.choices[0]?.message?.content ?? '{}';
+            const data = JSON.parse(raw) as { action?: string; reason?: string };
+            const action = data.action ?? '';
+            if (!action || action === 'escalate' || !Object.prototype.hasOwnProperty.call(ctx.allowed, action) || ctx.banned.includes(action)) return null;
+            return {
+              action,
+              reason: data.reason?.trim() || 'Selected by the language model.',
+              tokens: response.usage?.total_tokens ?? 0,
+              model,
+              source: 'model' as const,
+              redactions,
+            };
+          } catch {
+            // One retry with exponential backoff + jitter before the next model.
+            if (attempt === 0) await sleep(backoff(300, attempt));
+          }
+        }
+      }
+      throw new Error('decision model unavailable');
+    });
 
-  return { ...offlineChoose(ctx, 'fallback'), redactions };
+    if (!choice) return { ...offlineChoose(ctx, 'fallback'), redactions };
+    llmGate.recordSuccess();
+    return choice;
+  } catch (error) {
+    if (!(error instanceof GateOpenError)) llmGate.recordFailure();
+    return { ...offlineChoose(ctx, 'fallback'), redactions };
+  }
 }

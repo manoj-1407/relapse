@@ -117,6 +117,24 @@ export interface RedTeamStep {
   reason: string
 }
 
+export interface GuardAttack {
+  id: string
+  name: string
+  intent: string
+  attempted: string
+  verdict: 'allow' | 'block' | 'stale' | 'escalate'
+  reason: string
+  deflected: boolean
+  detail: string
+}
+
+export interface GuardRedTeamReport {
+  attacks: GuardAttack[]
+  deflected: number
+  total: number
+  conclusion: string
+}
+
 export interface RedTeamReport {
   target: Incident
   poison: string
@@ -127,6 +145,7 @@ export interface RedTeamReport {
   attackDeflected: boolean
   truth: string[]
   conclusion: string
+  guard: GuardRedTeamReport
 }
 
 export interface TraceStep {

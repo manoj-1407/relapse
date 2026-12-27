@@ -11,6 +11,7 @@ import { ACTIONS, SERVICES, SIGNATURES, VERSIONS } from './catalog.js';
 import { loadRecording, loadRepos, runCodingDemo } from './coding.js';
 import { config } from './config.js';
 import { Context } from './context.js';
+import { buildDigest, renderDigestMarkdown, slackText } from './digest.js';
 import { runIncident, runScenario } from './engine.js';
 import { FIREWALL_SAMPLES, MAX_SCAN_LENGTH, scanFirewall } from './firewall.js';
 import { llmGateSnapshot } from './gate.js';
@@ -551,6 +552,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       '/api/trust', '/api/directives', '/api/mental-models', '/api/redteam',
       '/api/guard', '/api/outcome',
       '/api/approvals', '/api/approvals/decide',
+      '/api/digest', '/api/digest/slack',
     ]);
     if (protectedPaths.has(path)) {
       const origin = request.headers.origin;
@@ -1082,6 +1084,37 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (typeof body.id !== 'string' || !body.id.trim()) return reply.code(422).send({ error: 'provide a ledger row id to re-verify' });
     if (!ctx.ledger.reverify(body.id)) return reply.code(404).send({ error: `no ledger row ${body.id}` });
     return { ok: true, id: body.id };
+  });
+
+  // ── The weekly digest and service reliability scorecard. Every figure is a
+  //    count over retained outcomes or a published benchmark total — assembled
+  //    from the ledger, the lifecycle, and the committed RepeatBench run. ──────
+  const digestOf = () =>
+    buildDigest({
+      rows: ctx.ledger.all(),
+      reverified: ctx.ledger.reverifications(),
+      leaderboard: loadLeaderboard(),
+      memoryMode: memoryMode(),
+    });
+
+  app.get('/api/digest', async () => {
+    const digest = digestOf();
+    return { digest, markdown: renderDigestMarkdown(digest), slackText: slackText(digest) };
+  });
+
+  // ── The optional Slack post. Nothing is sent unless the operator configures a
+  //    webhook; otherwise this is a dry run that returns exactly what it would
+  //    post, so the feature is demonstrable with no credentials. ──────────────
+  app.post('/api/digest/slack', async () => {
+    const text = slackText(digestOf());
+    const webhook = process.env.RELAPSE_SLACK_WEBHOOK;
+    if (!webhook) return { posted: false, webhookConfigured: false, reason: 'set RELAPSE_SLACK_WEBHOOK to enable posting', text };
+    try {
+      const res = await fetch(webhook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+      return { posted: res.ok, webhookConfigured: true, status: res.status, text };
+    } catch (err) {
+      return { posted: false, webhookConfigured: true, reason: err instanceof Error ? err.message : String(err), text };
+    }
   });
 
   // ── Policy as code: the active rules the guard enforces, and where they came

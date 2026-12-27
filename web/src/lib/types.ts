@@ -647,3 +647,77 @@ export interface ApprovalEntry {
   decisionReason?: string
 }
 
+/* ── Weekly digest + reliability scorecard (server/src/digest.ts) ──────────── */
+
+export interface DigestFailingAction {
+  action: string
+  label: string
+  risk: Risk | null
+  failures: number
+  services: string[]
+}
+
+export interface DigestStaleFix {
+  serviceId: string
+  action: string
+  recordedVersion: string
+  currentVersion: string
+  at: string
+}
+
+export interface DigestServiceScore {
+  serviceId: string
+  name: string
+  tier: Tier
+  recorded: number
+  worked: number
+  failed: number
+  successRate: number
+  verifiedFixes: number
+  staleAfterDeploy: number
+  reverified: number
+  lastActivity: string | null
+  hasVerifiedRunbook: boolean
+}
+
+export interface DigestRepeatPrevention {
+  source: 'repeatbench' | 'none'
+  benchmarkGeneratedAt: string | null
+  baseline: string | null
+  guard: string | null
+  episodes: number
+  repeatedMistakesPrevented: number
+  staleFixesPrevented: number
+  poisonedNotesResisted: number
+  harmReduction: number
+}
+
+export interface Digest {
+  generatedAt: string
+  mode: 'hindsight' | 'offline'
+  from: string | null
+  to: string | null
+  days: number
+  ledgerRows: number
+  totals: { services: number; worked: number; failed: number; staleFixes: number }
+  repeatPrevention: DigestRepeatPrevention
+  topFailingActions: DigestFailingAction[]
+  staleAfterDeploy: DigestStaleFix[]
+  servicesWithoutRunbook: string[]
+  scorecard: DigestServiceScore[]
+}
+
+export interface DigestResponse {
+  digest: Digest
+  markdown: string
+  slackText: string
+}
+
+export interface DigestSlackResult {
+  posted: boolean
+  webhookConfigured: boolean
+  status?: number
+  reason?: string
+  text: string
+}
+

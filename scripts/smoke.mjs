@@ -204,6 +204,20 @@ try {
     decide.status === 200 && decide.body.ok === true && decide.body.entry?.status === 'approved' && decide.body.entry?.decidedBy === 'smoke@example.test',
   );
 
+  const digest = await get('/api/digest');
+  check(
+    'GET  /api/digest (digest + scorecard from real counters)',
+    digest.status === 200 && typeof digest.body.markdown === 'string' && digest.body.markdown.includes('# Relapse') && digest.body.digest?.totals?.services > 0,
+    digest.body.digest ? `services=${digest.body.digest.totals?.services} worked=${digest.body.digest.totals?.worked} failed=${digest.body.digest.totals?.failed}` : '',
+  );
+
+  const digestSlack = await post('/api/digest/slack', {});
+  check(
+    'POST /api/digest/slack (dry run without a webhook)',
+    digestSlack.status === 200 && digestSlack.body.posted === false && digestSlack.body.webhookConfigured === false && typeof digestSlack.body.text === 'string',
+    digestSlack.body.webhookConfigured ? 'webhook configured' : 'no webhook (dry run)',
+  );
+
   const reset = await post('/api/reset', {});
   check('POST /api/reset', reset.status === 200 && reset.body.ok === true);
 } catch (err) {

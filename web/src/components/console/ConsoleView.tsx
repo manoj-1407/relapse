@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Activity, BookOpen, GitBranch, Lightbulb, LockKeyhole, LogIn, LogOut, Network, Repeat, ShieldCheck, TerminalSquare } from 'lucide-react'
+import { Activity, BookOpen, GitBranch, Lightbulb, LockKeyhole, LogIn, LogOut, Network, Newspaper, Repeat, ShieldCheck, TerminalSquare } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { cn } from '../../lib/format'
 import type { Graph, ScenarioRun } from '../../lib/types'
+import { DigestSheet } from './DigestSheet'
 import { BankInspector, ReflectPanel, TeachPanel } from './Lessons'
 import { MemoryGraph } from './MemoryGraph'
 import { ScenarioView } from './ScenarioView'
@@ -11,13 +12,14 @@ import { Simulator } from './Simulator'
 import { Panel, Pill, Segmented } from '../ui/Primitives'
 import { SkeletonGraph } from '../ui/Skeleton'
 
-type Tab = 'simulate' | 'scenarios' | 'graph' | 'journal'
+type Tab = 'simulate' | 'scenarios' | 'graph' | 'journal' | 'digest'
 
 const TABS: { value: Tab; label: string; icon: React.ReactNode; title: string }[] = [
   { value: 'simulate', label: 'Live test', icon: <TerminalSquare size={14} />, title: 'Compare the two agent decisions' },
   { value: 'scenarios', label: 'Scenarios', icon: <Repeat size={14} />, title: 'Replay a scripted incident timeline' },
   { value: 'graph', label: 'Memory graph', icon: <Network size={14} />, title: 'Explore retained memories' },
   { value: 'journal', label: 'Learning journal', icon: <BookOpen size={14} />, title: 'Teach and inspect memory' },
+  { value: 'digest', label: 'Weekly digest', icon: <Newspaper size={14} />, title: 'Digest and service scorecard from real counters' },
 ]
 
 export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; onCommitted: () => void }) {
@@ -141,6 +143,7 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
       {seen.has('scenarios') && <div className={cn(tab === 'scenarios' ? '' : 'hidden')}><ScenariosTab /></div>}
       {seen.has('graph') && <div className={cn(tab === 'graph' ? '' : 'hidden')}><GraphTab refreshKey={refreshKey} /></div>}
       {seen.has('journal') && <div className={cn(tab === 'journal' ? '' : 'hidden')}><JournalTab refreshKey={refreshKey} onCommitted={onCommitted} /></div>}
+      {seen.has('digest') && <div className={cn(tab === 'digest' ? '' : 'hidden')}><DigestSheet refreshKey={refreshKey} /></div>}
       <div className="flex flex-col gap-2 border-t border-[var(--stroke)] pt-4 text-[10.5px] leading-relaxed text-faint sm:flex-row sm:items-center sm:justify-between">
         <span>Relapse · Hindsight-powered incident memory</span>
         <span>Simulation only · No live infrastructure changes are performed</span>

@@ -3,6 +3,8 @@ import type {
   CodingDemo,
   CodingEvent,
   Directive,
+  DigestResponse,
+  DigestSlackResult,
   FirewallReport,
   FirewallSample,
   Graph,
@@ -66,6 +68,8 @@ export const api = {
   graph: () => get<Graph>('/api/graph'),
   lifecycle: () => get<LifecycleReport>('/api/lifecycle'),
   reverify: (id: string) => post<{ ok: boolean; id: string }>('/api/lifecycle/reverify', { id }),
+  digest: () => get<DigestResponse>('/api/digest'),
+  digestSlack: () => post<DigestSlackResult>('/api/digest/slack', {}),
   policy: () => get<Policy>('/api/policy'),
   approvals: () => get<{ pending: ApprovalEntry[]; entries: ApprovalEntry[] }>('/api/approvals'),
   decideApproval: (body: { id: string; decision: 'approve' | 'deny'; approver: string; reason: string }) =>

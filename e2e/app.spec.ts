@@ -34,10 +34,23 @@ test('landing page, product navigation and theme control work', async ({ page })
   await page.getByRole('button', { name: `Switch to ${currentTheme} mode` }).click();
 
   await page.getByRole('banner').getByRole('button', { name: 'How it works' }).click();
-  await expect(page.locator('#how')).toBeInViewport();
+  await expect(page).toHaveURL(/\/how-it-works$/);
+  await expect(page.getByRole('heading', { name: /A decision loop that closes on itself/ })).toBeVisible();
 
   await openConsole(page);
   await expect(page.getByRole('heading', { name: /Make every incident teach the next one/ })).toBeVisible();
+});
+
+test('sign-in and get-access pages are reachable from the front door', async ({ page }) => {
+  await page.getByRole('banner').getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole('heading', { name: /Sign in to the/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Request access' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Request access' }).click();
+  await expect(page).toHaveURL(/\/signup$/);
+  await expect(page.getByRole('heading', { name: /Two ways in/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open the demo console' })).toBeVisible();
 });
 
 test('operator can run an incident comparison and reset the session', async ({ page }) => {

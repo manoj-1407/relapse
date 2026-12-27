@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, ExternalLink, Menu, Play, X } from 'lucide-react'
+import { ArrowUpRight, ExternalLink, LogIn, Menu, Play, X } from 'lucide-react'
 import { useApp } from '../lib/app-context'
 import { navigate } from '../lib/hooks'
 import { Hero } from './landing/Hero'
@@ -8,9 +8,11 @@ import { Logo } from './Logo'
 import { ThemeToggle } from './Nav'
 import { Pill } from './ui/Primitives'
 import { SiteFooter } from '../site/SiteFooter'
+import { GITHUB_URL, PRIMARY_NAV } from '../site/nav'
 import { cn } from '../lib/format'
 
-const LINKS: { id: string; label: string }[] = [
+/** In-page section anchors for the narrative scroll. */
+const SECTIONS: { id: string; label: string }[] = [
   { id: 'problem', label: 'Problem' },
   { id: 'memory', label: 'Memory' },
   { id: 'how', label: 'How it works' },
@@ -18,6 +20,11 @@ const LINKS: { id: string; label: string }[] = [
   { id: 'firewall', label: 'Firewall' },
   { id: 'why', label: 'Principles' },
 ]
+
+/** Real pages reachable from the front door, derived from the shared nav so the
+ *  two never drift apart. */
+const HEADER_PATHS = ['/product', '/how-it-works', '/trust', '/benchmark', '/pricing', '/docs']
+const HEADER_NAV = PRIMARY_NAV.filter((l) => HEADER_PATHS.includes(l.to))
 
 export function Landing() {
   const { config } = useApp()
@@ -33,6 +40,11 @@ export function Landing() {
 
   const toConsole = () => navigate('/console')
   const toTour = () => navigate('/console?tour=1')
+  const toLogin = () => navigate('/login')
+  const go = (to: string) => {
+    setOpen(false)
+    navigate(to)
+  }
   const scrollTo = (id: string) => {
     setOpen(false)
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -53,12 +65,12 @@ export function Landing() {
             <Logo />
           </button>
 
-          <nav className="ml-6 hidden items-center gap-1 lg:flex">
-            {LINKS.map((l) => (
+          <nav className="ml-6 hidden items-center gap-1 xl:flex">
+            {HEADER_NAV.map((l) => (
               <button
-                key={l.id}
+                key={l.to}
                 type="button"
-                onClick={() => scrollTo(l.id)}
+                onClick={() => go(l.to)}
                 className="rounded-lg px-3 py-2 text-[12.5px] font-medium text-muted transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--fg)]"
               >
                 {l.label}
@@ -71,7 +83,7 @@ export function Landing() {
               {config?.memoryOnline ? 'Hindsight connected' : 'Offline engine'}
             </Pill>
             <a
-              href="https://github.com/manoj-1407/relapse"
+              href={GITHUB_URL}
               target="_blank"
               rel="noreferrer"
               title="Source on GitHub"
@@ -80,7 +92,10 @@ export function Landing() {
               <ExternalLink size={16} />
             </a>
             <ThemeToggle />
-            <button type="button" onClick={toTour} className="btn btn-sm hidden lg:inline-flex">
+            <button type="button" onClick={toLogin} className="btn btn-sm hidden md:inline-flex">
+              <LogIn size={13} /> Sign in
+            </button>
+            <button type="button" onClick={toTour} className="btn btn-sm hidden xl:inline-flex">
               <Play size={13} /> Watch the story
             </button>
             <button type="button" onClick={toConsole} className="btn btn-primary btn-sm hidden sm:inline-flex">
@@ -90,7 +105,7 @@ export function Landing() {
               type="button"
               aria-label="Toggle navigation"
               aria-expanded={open}
-              className="btn-icon lg:hidden"
+              className="btn-icon xl:hidden"
               onClick={() => setOpen((v) => !v)}
             >
               {open ? <X size={17} /> : <Menu size={17} />}
@@ -99,20 +114,34 @@ export function Landing() {
         </div>
 
         {open && (
-          <div className="border-t border-[var(--stroke)] bg-[var(--bg-1)]/95 px-4 py-3 backdrop-blur-2xl lg:hidden">
+          <div className="border-t border-[var(--stroke)] bg-[var(--bg-1)]/95 px-4 py-3 backdrop-blur-2xl xl:hidden">
             <div className="grid gap-1">
-              {LINKS.map((l) => (
+              {HEADER_NAV.map((l) => (
                 <button
-                  key={l.id}
+                  key={l.to}
                   type="button"
-                  onClick={() => scrollTo(l.id)}
+                  onClick={() => go(l.to)}
                   className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-muted hover:bg-[var(--panel-2)] hover:text-[var(--fg)]"
                 >
                   {l.label}
                 </button>
               ))}
-              <button type="button" onClick={toTour} className="btn mt-1 justify-center">
+              <div className="eyebrow mt-3 px-3">On this page</div>
+              {SECTIONS.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  onClick={() => scrollTo(l.id)}
+                  className="rounded-lg px-3 py-2 text-left text-[13px] font-medium text-dim hover:bg-[var(--panel-2)] hover:text-[var(--fg)]"
+                >
+                  {l.label}
+                </button>
+              ))}
+              <button type="button" onClick={toTour} className="btn mt-2 justify-center">
                 <Play size={14} /> Watch the 90-second story
+              </button>
+              <button type="button" onClick={toLogin} className="btn justify-center">
+                <LogIn size={14} /> Sign in
               </button>
               <button type="button" onClick={toConsole} className="btn btn-primary justify-center">
                 Open console <ArrowUpRight size={14} />

@@ -73,6 +73,9 @@ export function SiteHeader() {
             <ExternalLink size={16} />
           </a>
           <ThemeToggle />
+          <button type="button" onClick={() => go('/login')} className="btn btn-ghost btn-sm hidden sm:inline-flex">
+            Sign in
+          </button>
           <button type="button" onClick={() => go('/console')} className="btn btn-primary btn-sm hidden sm:inline-flex">
             <TerminalSquare size={13} /> Open console <ArrowUpRight size={12} />
           </button>
@@ -104,7 +107,13 @@ export function SiteHeader() {
                 {link.label}
               </button>
             ))}
-            <button type="button" onClick={() => go('/console')} className="btn btn-primary mt-1 justify-center">
+            <button type="button" onClick={() => go('/login')} className="btn mt-1 justify-center">
+              Sign in
+            </button>
+            <button type="button" onClick={() => go('/signup')} className="btn btn-ghost justify-center">
+              Get access
+            </button>
+            <button type="button" onClick={() => go('/console')} className="btn btn-primary justify-center">
               Open console <ArrowUpRight size={14} />
             </button>
           </div>

@@ -64,6 +64,7 @@ import { ImpactPage } from './Impact'
 import { ArchitecturePage } from './Architecture'
 import { BenchmarkPage } from './Benchmark'
 import { ReplayPage } from './Replay'
+import { LoginPage, SignUpPage } from './AuthPages'
 
 export interface Route {
   path: string
@@ -1015,25 +1016,6 @@ function TermsPage() {
   )
 }
 
-/* ── /signin (redirect) ─────────────────────────────────────────────────────── */
-function SignInRedirect() {
-  useEffect(() => {
-    navigate('/console')
-  }, [])
-  return (
-    <MarketingPage title="Sign in" description="Redirecting to the operator console.">
-      <Band title="Taking you to the operator console…">
-        <Prose>
-          <p>If nothing happens, open the console directly.</p>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/console')}>
-            <TerminalSquare size={14} /> Open the console
-          </button>
-        </Prose>
-      </Band>
-    </MarketingPage>
-  )
-}
-
 /* ── 404 ────────────────────────────────────────────────────────────────────── */
 function NotFoundPage() {
   return (
@@ -1097,7 +1079,9 @@ export const ROUTES: Route[] = [
   { path: '/status', title: 'System status', description: 'Live runtime status for the Relapse service.', component: StatusPage },
   { path: '/privacy', title: 'Privacy', description: 'Privacy notice for the Relapse demo.', component: PrivacyPage },
   { path: '/terms', title: 'Terms', description: 'Terms of use for the Relapse demo.', component: TermsPage },
-  { path: '/signin', title: 'Sign in', description: 'Sign in to the operator console.', component: SignInRedirect },
+  { path: '/login', title: 'Sign in', description: 'Sign in to the Relapse operator workspace.', component: LoginPage },
+  { path: '/signup', title: 'Get access', description: 'Try the open demo or request operator access to Relapse.', component: SignUpPage },
+  { path: '/signin', title: 'Sign in', description: 'Sign in to the Relapse operator workspace.', component: LoginPage },
 ]
 
 export { NotFoundPage }

@@ -250,9 +250,34 @@ Relapse is a working hackathon build and a controlled demonstration of memory-ba
 
 These boundaries are deliberate: the demo proves the memory and decision-policy idea without pretending that a simulated remediation is a real production change.
 
+## What is real and what is simulated, per feature
+
+The project labels offline and live behaviour explicitly. This table is the honest
+map: what each surface does with credentials and configuration, and what it falls
+back to without them.
+
+| Feature | Real | Simulated / offline fallback |
+| --- | --- | --- |
+| Incident inputs and remediation outcomes | — | Synthetic catalog plus an evaluator; no live Prometheus, Grafana, Datadog, PagerDuty, Kubernetes, or cloud control plane |
+| Hindsight memory (`retain`/`recall`/`reflect`) | Hindsight Cloud when `HINDSIGHT_API_KEY` is set | Deterministic offline memory adapter (`RELAPSE_OFFLINE=1`) |
+| Decision model | OpenAI-compatible or Gemini provider when configured | Heuristic fallback; a proven fix is reused with no model call |
+| PostgreSQL persistence | Real schema, row-level security, migrations, and integration tests | Disabled unless configured; the in-process ledger is a fast mirror, not durable storage |
+| Agent Guard (`POST /api/guard`) | Real, deterministic verdict computed over retained evidence | — |
+| MCP server and TypeScript SDK | Real tools over the same guard contract | — |
+| Memory firewall (`POST /api/firewall/scan`) | Real heuristic classifier, pure and deterministic (no model, no I/O) | — |
+| Policy as code and approvals | Real `relapse.policy.yaml` validated with Zod, plus a human approval queue | — |
+| Memory lifecycle | Real freshness, contradiction, and provenance computed over the ledger | — |
+| Counterfactual replay | Real parse, redact, and report over a user-supplied CSV/JSON history | Bundled sample dataset when nothing is uploaded (report is labelled with its source) |
+| Coding-agent demo (`npm run demo:coding`) | Real test-command runs in temporary repositories with live keys | Replays a committed recorded run, clearly labelled "recorded" |
+| RepeatBench (`npm run repeatbench`) | Real agent harness, adapters, and scoring | Synthetic scenarios scored on the deterministic offline engine |
+| Weekly digest and service scorecard | Real counts over the retained ledger plus the committed RepeatBench total | Slack post is a dry run (returns the exact text) until `RELAPSE_SLACK_WEBHOOK` is set |
+| Voice notes | Real Web Speech API where the browser supports it; the transcript is still redacted and stored as an assertion | Clear fallback message when the browser exposes no speech recognition |
+
 ## Project documentation
 
 - [Why Relapse is different](docs/DIFFERENTIATION.md)
+- [Business narrative](docs/BUSINESS.md)
+- [Integrations (stub)](docs/INTEGRATIONS.md)
 - [Demo walkthrough and narration](docs/DEMO_GUIDE.md)
 - [Benchmark methodology](docs/benchmarking.md)
 - [Load test and runbook](docs/RUNBOOK.md)

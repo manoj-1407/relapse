@@ -1,0 +1,13 @@
+{
+  "id": "lost-update",
+  "title": "Concurrent counter increments lose updates",
+  "signature": "read-modify-write-lost-update",
+  "symptom": "A burst of concurrent increments to the counter ends up far below the number of calls that were made.",
+  "timeline": ["v1"],
+  "testCommand": ["node", "--test"],
+  "approaches": [
+    { "id": "reentrancy_guard", "label": "Drop increments that arrive while one is in flight", "plausibility": 1 },
+    { "id": "write_only_mutex", "label": "Serialise only the write half of the increment", "plausibility": 2 },
+    { "id": "serialize_updates", "label": "Serialise the whole read-modify-write", "plausibility": 3 }
+  ]
+}

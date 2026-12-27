@@ -23,6 +23,7 @@
     "benchmark": "node scripts/benchmark.mjs",
     "loadtest": "node scripts/loadtest.mjs",
     "experiment": "node --import tsx scripts/hindsight-experiment.ts",
+    "demo:coding": "node --import tsx scripts/coding-demo.ts",
     "proof": "node --import tsx scripts/live-proof.ts"
   },
   "devDependencies": {

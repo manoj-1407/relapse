@@ -1,5 +1,7 @@
 import type {
   Catalog,
+  CodingDemo,
+  CodingEvent,
   Directive,
   Graph,
   IncidentResponse,
@@ -66,6 +68,13 @@ export const api = {
     post<Directive>('/api/directives', body),
   publishRunbook: (body: { serviceId: string; signatureId?: string }) =>
     post<MentalModel>('/api/mental-models', body),
+  codingRecording: () => get<CodingRecording>('/api/coding/recording'),
+}
+
+export interface CodingRecording {
+  recorded: true
+  file: string
+  demo: CodingDemo
 }
 
 export interface StreamHandlers {
@@ -160,6 +169,86 @@ export async function streamIncident(
     buffer += decoder.decode().replace(/\r\n/g, '\n')
     if (buffer.trim()) handleFrame(buffer)
     if (!completed) throw new Error('The incident stream ended before the server confirmed completion. Refresh the session and retry.')
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+export interface CodingStreamHandlers {
+  onEvent?: (event: CodingEvent) => void
+  onError?: (message: string) => void
+}
+
+/**
+ * Stream a live coding-agent run. Each SSE frame is one `CodingEvent`, so the
+ * caller sees every mode, repository, attempt, episode and final total as they
+ * happen. A `done` event carries the full run for the summary tables.
+ */
+export async function streamCodingDemo(
+  spec: { repos?: string[]; sessions?: number },
+  handlers: CodingStreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch('/api/coding/demo', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(spec),
+    signal,
+  })
+  if (!res.ok || !res.body) {
+    let message = `stream failed: ${res.status}`
+    try {
+      const body = await res.json() as { error?: string }
+      if (body.error) message = body.error
+    } catch {
+      message = `${res.status} ${res.statusText}`
+    }
+    throw new Error(message)
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let completed = false
+
+  const handleFrame = (frame: string) => {
+    let event = 'message'
+    let data = ''
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim()
+      else if (line.startsWith('data:')) data += line.slice(5).trim()
+    }
+    if (!data) return
+    let payload: CodingEvent
+    try {
+      payload = JSON.parse(data) as CodingEvent
+    } catch {
+      throw new Error('The coding stream returned invalid data.')
+    }
+    if (event === 'error') {
+      const message = (payload as unknown as { message?: string }).message ?? 'The coding run failed.'
+      handlers.onError?.(message)
+      throw new Error(message)
+    }
+    if (event === 'done') completed = true
+    handlers.onEvent?.(payload)
+  }
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+      let sep = buffer.indexOf('\n\n')
+      while (sep >= 0) {
+        handleFrame(buffer.slice(0, sep))
+        buffer = buffer.slice(sep + 2)
+        sep = buffer.indexOf('\n\n')
+      }
+    }
+    buffer += decoder.decode().replace(/\r\n/g, '\n')
+    if (buffer.trim()) handleFrame(buffer)
+    if (!completed) throw new Error('The coding stream ended before the run finished.')
   } finally {
     reader.releaseLock()
   }

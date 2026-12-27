@@ -1,0 +1,13 @@
+{
+  "id": "stale-cache-key",
+  "title": "Feature cache serves values under a stale key",
+  "signature": "feature-cache-stale-key",
+  "symptom": "After the schema version advances, the feature cache keeps returning the flag value that was resolved for the previous version.",
+  "timeline": ["v1", "v2"],
+  "testCommand": ["node", "--test"],
+  "approaches": [
+    { "id": "composite_key", "label": "Key the cache by flag and schema version", "plausibility": 1 },
+    { "id": "bounded_cache", "label": "Key by flag and version and cap the cache size", "plausibility": 2 },
+    { "id": "clear_each_get", "label": "Clear the cache before every lookup", "plausibility": 3 }
+  ]
+}

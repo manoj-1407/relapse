@@ -1,0 +1,13 @@
+{
+  "id": "leaky-handle",
+  "title": "Handle pool leaks a slot when a task throws",
+  "signature": "handle-pool-leak-on-error-path",
+  "symptom": "After a single task throws, the handle pool reports 'no free handles' even though every borrowed handle should have been returned.",
+  "timeline": ["v1"],
+  "testCommand": ["node", "--test"],
+  "approaches": [
+    { "id": "force_reset", "label": "Make close() reset the in-use count to zero", "plausibility": 1 },
+    { "id": "catch_and_release", "label": "Catch the task error and release the handle there", "plausibility": 2 },
+    { "id": "finally_release", "label": "Release the handle in a finally block", "plausibility": 3 }
+  ]
+}

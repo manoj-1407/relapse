@@ -1,0 +1,13 @@
+{
+  "id": "flaky-retry",
+  "title": "Retry helper gives up before the flaky dependency recovers",
+  "signature": "retry-budget-too-small",
+  "symptom": "Requests to the flaky dependency still fail with the last retry error even though one more attempt would have succeeded.",
+  "timeline": ["v1"],
+  "testCommand": ["node", "--test"],
+  "approaches": [
+    { "id": "bump_attempts_to_three", "label": "Raise the default retry budget from two to three", "plausibility": 1 },
+    { "id": "return_error", "label": "Return the last error object instead of throwing it", "plausibility": 2 },
+    { "id": "raise_default_budget", "label": "Raise the default retry budget to five attempts", "plausibility": 3 }
+  ]
+}

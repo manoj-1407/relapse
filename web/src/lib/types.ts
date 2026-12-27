@@ -344,3 +344,74 @@ export interface IncidentSpec {
   signatureId: string
   version: string
 }
+
+/* ── Coding-agent demo (server/src/coding.ts) ──────────────────────────────── */
+
+export type GuardVerdict = 'allow' | 'block' | 'stale' | 'escalate'
+
+export interface CodingAttempt {
+  n: number
+  approach: string
+  label: string
+  verdict: GuardVerdict | 'none'
+  applied: boolean
+  passed: boolean
+  exitCode: number | null
+  timedOut: boolean
+  ms: number
+  output: string
+  decision: string
+}
+
+export interface CodingEpisode {
+  repo: string
+  title: string
+  version: string
+  episode: number
+  green: boolean
+  attempts: number
+  testRuns: number
+  blockedByMemory: number
+  staleSkipped: number
+  repeatedFailedPatches: number
+  obsoleteFixApplied: number
+  tokens: number
+  wallMs: number
+  list: CodingAttempt[]
+}
+
+export interface CodingTotals {
+  episodes: number
+  green: number
+  attempts: number
+  testRuns: number
+  blockedByMemory: number
+  staleSkipped: number
+  repeatedFailedPatches: number
+  obsoleteFixApplied: number
+  tokens: number
+  wallMs: number
+}
+
+export interface CodingRun {
+  mode: 'naive' | 'guard'
+  episodes: CodingEpisode[]
+  totals: CodingTotals
+}
+
+export interface CodingDemo {
+  generatedAt: string
+  backend: 'hindsight' | 'offline'
+  proposer: 'model' | 'heuristic'
+  model: string
+  repos: string[]
+  runs: CodingRun[]
+}
+
+export type CodingEvent =
+  | { type: 'mode'; mode: 'naive' | 'guard'; label: string }
+  | { type: 'repo'; repo: string; title: string; episode: number; version: string }
+  | { type: 'attempt'; repo: string; episode: number; version: string; attempt: CodingAttempt }
+  | { type: 'episode'; episode: CodingEpisode }
+  | { type: 'totals'; mode: 'naive' | 'guard'; totals: CodingTotals }
+  | { type: 'done'; demo: CodingDemo }

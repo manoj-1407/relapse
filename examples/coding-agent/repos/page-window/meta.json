@@ -1,0 +1,13 @@
+{
+  "id": "page-window",
+  "title": "Pagination drops the last item of every page",
+  "signature": "pagination-off-by-one-window",
+  "symptom": "Paged API responses are always one item short, so the last row of each page silently disappears.",
+  "timeline": ["v1"],
+  "testCommand": ["node", "--test"],
+  "approaches": [
+    { "id": "clamp_end", "label": "Clamp the slice end to the array length", "plausibility": 1 },
+    { "id": "zero_based_pages", "label": "Treat the page argument as zero-based", "plausibility": 2 },
+    { "id": "fix_slice_end", "label": "Slice from start to start + pageSize", "plausibility": 3 }
+  ]
+}

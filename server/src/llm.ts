@@ -89,6 +89,43 @@ function offlineChoose(ctx: LlmContext, source: LlmChoice['source'] = 'offline')
   return { action, reason, tokens: 0, model: source === 'fallback' ? 'heuristic-after-llm-error' : 'offline-heuristic', source, redactions: 0 };
 }
 
+/**
+ * A single JSON-mode chat turn against the same provider, gate and backoff the
+ * decision core uses. Returns `null` when no model is configured or the provider
+ * is unavailable, so every caller can fall back deterministically instead of
+ * inventing an answer.
+ */
+export async function chatJson(prompt: string, temperature = 0.2): Promise<{ raw: string; tokens: number; model: string } | null> {
+  if (!config.llmOnline) return null;
+  const models = [config.llm.model, config.llm.fallbackModel].filter((model, index, all) => model && all.indexOf(model) === index);
+
+  try {
+    const result = await llmGate.run(async () => {
+      for (const model of models) {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            const response = await openai().chat.completions.create({
+              model,
+              temperature,
+              response_format: { type: 'json_object' },
+              messages: [{ role: 'user', content: prompt }],
+            });
+            return { raw: response.choices[0]?.message?.content ?? '{}', tokens: response.usage?.total_tokens ?? 0, model };
+          } catch {
+            if (attempt === 0) await sleep(backoff(300, attempt));
+          }
+        }
+      }
+      throw new Error('decision model unavailable');
+    });
+    llmGate.recordSuccess();
+    return result;
+  } catch (error) {
+    if (!(error instanceof GateOpenError)) llmGate.recordFailure();
+    return null;
+  }
+}
+
 export async function chooseAction(ctx: LlmContext): Promise<LlmChoice> {
   if (!config.llmOnline) return offlineChoose(ctx);
   const { prompt, redactions } = buildPrompt(ctx);

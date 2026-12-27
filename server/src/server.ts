@@ -3,18 +3,20 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { AsyncLocalStorage } from 'node:async_hooks';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { Relapse } from './agent.js';
 import { ACTIONS, SERVICES, SIGNATURES, VERSIONS } from './catalog.js';
+import { loadRecording, loadRepos, runCodingDemo } from './coding.js';
 import { config } from './config.js';
 import { Context } from './context.js';
 import { runIncident, runScenario } from './engine.js';
 import { llmGateSnapshot } from './gate.js';
 import { buildGraph } from './graph.js';
-import type { LedgerRow } from './ledger.js';
+import { Ledger, type LedgerRow } from './ledger.js';
 import { mountMcpHttp } from './mcp.js';
-import { memoryMode } from './memory.js';
+import { getMemory, memoryMode } from './memory.js';
 import { cheapProof } from './proof.js';
 import { runGuardRedTeam, runRedTeam } from './redteam.js';
 import { SCENARIOS, scenarioById } from './scenarios.js';
@@ -349,6 +351,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   const requests = new Map<string, number[]>();
   const scenarioRequests = new Map<string, number[]>();
   const demoRequests = new Map<string, number[]>();
+  const codingRequests = new Map<string, number[]>();
   const loginAttempts = new Map<string, number[]>();
   const httpCounters = new Map<string, number>();
   app.addHook('onSend', async (request, reply, payload) => {
@@ -709,6 +712,69 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if ('error' in parsed) return reply.code(422).send({ error: parsed.error });
     const { redacted } = await ctx.agent.recordAction(parsed.value);
     return { ok: true, redacted };
+  });
+
+  // ── The coding-agent demo: a real agent loop that patches a failing test
+  //    suite, told twice — once stateless, once asking Agent Guard before every
+  //    patch. The recorded run is what the console replays when no model key is
+  //    configured; the streamed run is a live re-run against the same fixtures. ──
+  app.get('/api/coding/recording', async (_req, reply) => {
+    const recording = loadRecording();
+    if (!recording) return reply.code(404).send({ error: 'no coding-agent run has been recorded on this deployment yet' });
+    return { recorded: true, file: basename(recording.path), demo: recording.demo };
+  });
+
+  app.post('/api/coding/demo', async (req, reply) => {
+    const body = (req.body ?? {}) as { repos?: unknown; sessions?: unknown };
+    if (process.env.RELAPSE_BENCHMARK !== '1') {
+      const now = Date.now();
+      const recent = (codingRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+      const globalRecent = (codingRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+      if (recent.length >= 3 || globalRecent.length >= 20) {
+        reply.header('retry-after', '600');
+        return reply.code(429).send({ error: 'coding demo limit reached; retry in ten minutes' });
+      }
+      recent.push(now);
+      globalRecent.push(now);
+      codingRequests.set(req.ip, recent);
+      codingRequests.set('__global__', globalRecent);
+      if (codingRequests.size > 5000) {
+        for (const [key, timestamps] of codingRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) codingRequests.delete(key);
+      }
+    }
+
+    const all = loadRepos();
+    const selected = Array.isArray(body.repos)
+      ? all.filter((entry) => (body.repos as unknown[]).includes(entry.repo.id))
+      : all;
+    if (selected.length === 0) return reply.code(422).send({ error: 'unknown or empty repository selection' });
+    const sessions = typeof body.sessions === 'number' && Number.isInteger(body.sessions) ? Math.min(Math.max(body.sessions, 1), 3) : 2;
+
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+
+    try {
+      // A fresh agent per run, so the guarded arm's memory is scoped to this run
+      // and never leaks into the operator bank or another visitor's sandbox.
+      const agent = new Relapse({ bank: `relapse-coding-${randomBytes(5).toString('hex')}`, memory: getMemory(), ledger: new Ledger() });
+      await runCodingDemo({
+        agent,
+        repos: selected,
+        sessions,
+        onEvent: (event) => send(event.type, event),
+      });
+    } catch (err) {
+      send('error', { message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      res.end();
+    }
+    return reply;
   });
 
   // ── Inspect memory. ─────────────────────────────────────────────────────────

@@ -255,6 +255,8 @@ These boundaries are deliberate: the demo proves the memory and decision-policy 
 - [Why Relapse is different](docs/DIFFERENTIATION.md)
 - [Demo walkthrough and narration](docs/DEMO_GUIDE.md)
 - [Benchmark methodology](docs/benchmarking.md)
+- [Load test and runbook](docs/RUNBOOK.md)
+- [Band](docs/BAND.md)
 - [Data integrity](docs/data-integrity.md)
 - [PostgreSQL rollout](docs/postgres-rollout.md)
 
@@ -263,3 +265,18 @@ These boundaries are deliberate: the demo proves the memory and decision-policy 
 Relapse uses [Hindsight](https://github.com/vectorize-io/hindsight), the [Hindsight documentation](https://hindsight.vectorize.io/), and [Vectorize's explanation of agent memory](https://vectorize.io/what-is-agent-memory).
 
 The project is built around one testable idea: **an agent should not merely remember what happened; its next decision should be different because of what happened.**
+
+---
+
+## Built with Hindsight, Gemini and Band
+
+Relapse is built on three sponsor and ecosystem layers, each doing the one job it is best at:
+
+| Layer | Role in Relapse |
+| --- | --- |
+| **Hindsight** (Vectorize) | Long-term agent memory — `retain`, `recall`, `reflect`, `observations`, `directives`, `mentalModels`. This is the core of the product, not a bolt-on. |
+| **Gemini** (OpenAI-compatible endpoint) | The decision model that picks an action from the set memory allows. Used only when no proven fix can be reused directly. |
+| **Band** (band.ai) | The communication layer between the coding agents that built Relapse, and the room where **any agent can ask Relapse what not to do** over its MCP server. |
+
+Relapse exposes itself as an **MCP server**, so a Band agent (or any MCP client) can call `guard_action`, `recommend_action`, `explain_verdict`, and `record_outcome` directly from a room. See [Band](docs/BAND.md) for how the build was coordinated and how that call works.
+

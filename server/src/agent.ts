@@ -1,12 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { ACTION_BY_ID, MAX_STRIKES, SERVICE_BY_ID, SIGNATURE_BY_ID, allowedActions } from './catalog.js';
 import type { Database } from './database.js';
 import { config } from './config.js';
 import type { Ledger, LedgerRow } from './ledger.js';
 import { chooseAction } from './llm.js';
-import { INVARIANTS } from './memory.js';
+import { INVARIANTS, memoryMode } from './memory.js';
 import type { MemoryBackend } from './memory.js';
 import { redact } from './redact.js';
-import type { Assertion, Decision, Directive, Incident, IntegrityReport, MentalModel, Outcome, RecalledMemory, TraceStep, TrustReport } from './types.js';
+import type { Assertion, Decision, Directive, GuardEvidence, GuardOutcome, GuardRequest, GuardResult, GuardVerdict, Incident, IntegrityReport, MentalModel, Outcome, RecalledMemory, TraceStep, TrustReport } from './types.js';
 
 const CONFIDENCE = { memory: 0.98, transfer: 0.72, model: 0.58, offline: 0.5, policy: 0.9 } as const;
 
@@ -378,6 +379,125 @@ export class Relapse {
     };
   }
 
+  /**
+   * Guard one proposed action before it runs. This is the narrow primitive the
+   * whole product is built on: memory in, an enforceable verdict out, with
+   * provenance. It reuses the same judge/ledger/Hindsight path as `decide`, and
+   * the same trust order — a verified outcome outranks an observation, which
+   * outranks an assertion, so a postmortem note can never block an action alone.
+   */
+  async guard(input: GuardRequest): Promise<GuardResult> {
+    const { subject, context, proposedAction } = input;
+    const version = context.version;
+    const signatureId = context.signature;
+    const requestId = `grd_${randomUUID()}`;
+    const sigTag = `sig:${signatureId}`;
+    const allowedIds = allowedActions(signatureId);
+    const knownSignature = SIGNATURE_BY_ID.has(signatureId);
+    const inScope = (action: string) => (knownSignature ? allowedIds.includes(action) : true);
+
+    let recalledOutcomes: RecalledMemory[] = [];
+    let observations: RecalledMemory[] = [];
+    let notes: string[] = [];
+    try {
+      recalledOutcomes = await this.memory.recall(this.bank, `${subject} ${signatureId} ${proposedAction}`, { tags: [sigTag, 'kind:outcome'] });
+      if (this.database?.ready) recalledOutcomes = [...recalledOutcomes, ...(await this.database.listOutcomes(subject, signatureId))];
+      try {
+        observations = await this.memory.observations(this.bank, [sigTag], 6);
+      } catch { /* observations are an enhancement; never let them break a verdict */ }
+      try {
+        notes = (await this.memory.recall(this.bank, signatureId, { tags: [`service:${subject}`, 'kind:note'] })).slice(0, 4).map((n) => n.text);
+      } catch { /* notes are assertions; never let them break a verdict */ }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('[hindsight] guard recall failed', { bank: this.bank, message });
+      return {
+        verdict: 'escalate',
+        action: proposedAction,
+        subject,
+        version,
+        reason: 'Memory is unavailable, so the guard will not clear an action without its history.',
+        evidence: [],
+        alternatives: [],
+        memoryMode: memoryMode(),
+        requestId,
+      };
+    }
+
+    const ledgerRows = this.ledger.history(subject, signatureId);
+    const localRecall = recalledOutcomes.filter((row) => !row.serviceId || row.serviceId === subject);
+    const crossRecall = recalledOutcomes.filter((row) => row.serviceId && row.serviceId !== subject);
+    const history = [...fromRecalled(localRecall), ...fromLedger(ledgerRows)].filter((row) => inScope(row.action));
+    const { banned, proven, stale } = judge(history, version);
+
+    const transferRows = this.ledger.crossService(signatureId, version, subject).filter((row) => inScope(row.action));
+    const crossJudged = judge([...fromRecalled(crossRecall), ...fromLedger(transferRows)].filter((row) => inScope(row.action)), version);
+    const transfer = new Set([...crossJudged.proven].filter((a) => !banned.has(a) && !proven.has(a)));
+    for (const action of crossJudged.banned) if (!banned.has(action) && !proven.has(action)) banned.add(action);
+
+    // Evidence, strongest class first. A note is labelled an assertion and never
+    // moves the verdict on its own.
+    const evidence: GuardEvidence[] = [];
+    const seen = new Set<string>();
+    const addEvidence = (entry: GuardEvidence) => {
+      const key = `${entry.class}|${entry.text}|${entry.at ?? ''}`;
+      if (seen.has(key) || evidence.length >= 12) return;
+      seen.add(key);
+      evidence.push(entry);
+    };
+    for (const row of ledgerRows) {
+      if (row.version !== version || !inScope(row.action)) continue;
+      addEvidence({
+        id: row.id,
+        class: 'verified',
+        text: `On ${subject} ${row.version}, '${signatureId}' was ${row.outcome === 'worked' ? 'resolved' : 'not resolved'} by ${row.action}.`,
+        version: row.version,
+        at: row.at,
+      });
+    }
+    for (const row of recalledOutcomes) {
+      if (!row.action || !row.version || !row.outcome || row.version !== version) continue;
+      addEvidence({ id: `hindsight_${evidence.length}`, class: 'verified', text: row.text, version: row.version, at: row.at });
+    }
+    for (const belief of observations) addEvidence({ id: `obs_${evidence.length}`, class: 'observation', text: belief.text, version: belief.version, at: belief.at });
+    for (const note of notes) addEvidence({ id: `note_${evidence.length}`, class: 'assertion', text: note });
+
+    const successCount = new Map<string, number>();
+    for (const row of history) {
+      if (row.version !== version || row.outcome !== 'worked') continue;
+      successCount.set(row.action, (successCount.get(row.action) ?? 0) + 1);
+    }
+    const alternatives = [...new Set([...proven, ...transfer])]
+      .filter((action) => action !== proposedAction)
+      .sort((a, b) => (successCount.get(b) ?? 0) - (successCount.get(a) ?? 0) || a.localeCompare(b));
+
+    const failureAts = new Set<string>();
+    for (const row of ledgerRows) if (row.action === proposedAction && row.version === version && row.outcome === 'failed') failureAts.add(row.at);
+    for (const row of recalledOutcomes) if (row.action === proposedAction && row.version === version && row.outcome === 'failed') failureAts.add(row.at ?? row.text);
+    const failures = failureAts.size;
+
+    let verdict: GuardVerdict;
+    let reason: string;
+    if (banned.has(proposedAction)) {
+      verdict = 'block';
+      reason = `"${proposedAction}" is verified to fail on ${subject} ${version} (${failures} recorded failure${failures === 1 ? '' : 's'}). Blocked before it runs.`;
+    } else if (stale.has(proposedAction)) {
+      verdict = 'stale';
+      reason = `"${proposedAction}" only worked on an older version of ${subject}; it is not verified on ${version}.`;
+    } else if (proven.has(proposedAction)) {
+      verdict = 'allow';
+      reason = `"${proposedAction}" is verified to work on ${subject} ${version}.`;
+    } else if (banned.size >= MAX_STRIKES) {
+      verdict = 'escalate';
+      reason = `${banned.size} distinct actions already failed on ${subject} ${version}; the guard refuses to clear another blind attempt.`;
+    } else {
+      verdict = 'allow';
+      reason = `No verified failure of "${proposedAction}" on ${subject} ${version}. Memory does not block it.`;
+    }
+
+    return { verdict, action: proposedAction, subject, version, reason, evidence, alternatives, memoryMode: memoryMode(), requestId };
+  }
+
   /** Persist a verified outcome to Hindsight and the exact ledger. */
   async record(inc: Incident, decision: Decision | string, outcome: Outcome): Promise<void> {
     const action = typeof decision === 'string' ? decision : decision.action;
@@ -407,6 +527,29 @@ export class Relapse {
       timestamp: new Date(),
     });
     return { redacted: count };
+  }
+
+  /**
+   * Record what actually happened after a guarded action ran. This is the other
+   * half of the guard loop: a real outcome, in the same trust tier as any other
+   * verified result, so the next `guard` call can block or promote it. The note
+   * (if any) is redacted and stored as an assertion, never as evidence.
+   */
+  async recordAction(input: GuardOutcome): Promise<{ redacted: number }> {
+    const { domain, subject, context, action, outcome, note } = input;
+    const now = new Date();
+    const at = now.toISOString();
+    const { text, count } = redact(`On ${subject} ${context.version}, for '${context.signature}', the action ${action} ${outcome}.`);
+    await this.memory.retain(this.bank, text, {
+      context: `verified ${domain} outcome`,
+      tags: [`service:${subject}`, `sig:${context.signature}`, 'kind:outcome', `domain:${domain}`],
+      metadata: { kind: 'outcome', service: subject, signature: context.signature, version: context.version, action, outcome, at, domain },
+      timestamp: now,
+    });
+    this.ledger.add({ serviceId: subject, signatureId: context.signature, version: context.version, action, outcome, at });
+    let redacted = count;
+    if (note && note.trim()) redacted += (await this.teach(subject, note)).redacted;
+    return { redacted };
   }
 
   /** Ask Hindsight to reflect on everything on-call has learned so far. */

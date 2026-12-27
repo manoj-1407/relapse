@@ -16,6 +16,7 @@ import { memoryMode } from './memory.js';
 import { runRedTeam } from './redteam.js';
 import { SCENARIOS, scenarioById } from './scenarios.js';
 import type { IncidentSpec } from './scenarios.js';
+import type { GuardDomain, GuardOutcome, GuardRequest } from './types.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDist = resolve(here, '..', '..', 'web', 'dist');
@@ -61,6 +62,7 @@ const openApiSpec = {
     { name: 'incident', description: 'Run and inspect incident decisions' },
     { name: 'memory', description: 'Inspect and teach the memory layer' },
     { name: 'integrity', description: 'Evidence model, directives and red-team' },
+    { name: 'guard', description: 'Agent Guard: enforced action policy for external agents' },
   ],
   components: {
     securitySchemes: { session: { type: 'apiKey', in: 'cookie', name: 'relapse_session' } },
@@ -75,6 +77,46 @@ const openApiSpec = {
         },
       },
       Error: { type: 'object', properties: { error: { type: 'string' } } },
+      GuardRequest: {
+        type: 'object',
+        required: ['domain', 'subject', 'context', 'proposedAction'],
+        properties: {
+          domain: { type: 'string', enum: ['sre', 'coding', 'ci'] },
+          subject: { type: 'string', description: 'What is acting: a service, a repository or a pipeline' },
+          context: {
+            type: 'object',
+            required: ['version', 'signature'],
+            properties: { version: { type: 'string' }, signature: { type: 'string' } },
+          },
+          proposedAction: { type: 'string' },
+        },
+      },
+      GuardResult: {
+        type: 'object',
+        properties: {
+          verdict: { type: 'string', enum: ['allow', 'block', 'stale', 'escalate'] },
+          action: { type: 'string' },
+          subject: { type: 'string' },
+          version: { type: 'string' },
+          reason: { type: 'string' },
+          evidence: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                class: { type: 'string', enum: ['verified', 'observation', 'assertion'] },
+                text: { type: 'string' },
+                version: { type: 'string' },
+                at: { type: 'string' },
+              },
+            },
+          },
+          alternatives: { type: 'array', items: { type: 'string' } },
+          memoryMode: { type: 'string', enum: ['hindsight', 'offline'] },
+          requestId: { type: 'string' },
+        },
+      },
     },
   },
   paths: {
@@ -155,6 +197,46 @@ const openApiSpec = {
         responses: { '200': { description: 'Attack results: what memory accepted and what policy refused' } },
       },
     },
+    '/api/guard': {
+      post: {
+        tags: ['guard'],
+        summary: 'Guard one proposed action before an agent runs it',
+        description:
+          'The enforceable layer: memory in, a verdict out. Returns allow, block, stale or escalate with the evidence behind it. Any agent — SRE, coding or CI — calls this before acting.',
+        requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/GuardRequest' } } } },
+        responses: {
+          '200': { description: 'Verdict with evidence and safer alternatives', content: { 'application/json': { schema: { $ref: '#/components/schemas/GuardResult' } } } },
+          '422': { description: 'Invalid guard request' },
+        },
+      },
+    },
+    '/api/outcome': {
+      post: {
+        tags: ['guard'],
+        summary: 'Record what actually happened after a guarded action ran',
+        description: 'Feeds the same verified-outcome tier as the incident engine, so the next guard call can block or promote the action.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['domain', 'subject', 'context', 'action', 'outcome'],
+                properties: {
+                  domain: { type: 'string', enum: ['sre', 'coding', 'ci'] },
+                  subject: { type: 'string' },
+                  context: { type: 'object', required: ['version', 'signature'], properties: { version: { type: 'string' }, signature: { type: 'string' } } },
+                  action: { type: 'string' },
+                  outcome: { type: 'string', enum: ['worked', 'failed'] },
+                  note: { type: 'string', description: 'Optional operator note; redacted and stored as an assertion' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Outcome retained' }, '422': { description: 'Invalid outcome' } },
+      },
+    },
   },
 } as const;
 
@@ -207,6 +289,37 @@ function parseSpec(body: IncidentBody | undefined): IncidentSpec | null {
   if (!SIGNATURES.some((s) => s.id === body.signatureId)) return null;
   if (!VERSIONS.includes(body.version as (typeof VERSIONS)[number])) return null;
   return { serviceId: body.serviceId, signatureId: body.signatureId, version: body.version };
+}
+
+const GUARD_DOMAINS = new Set<GuardDomain>(['sre', 'coding', 'ci']);
+
+type Parsed<T> = { value: T } | { error: string };
+
+/** Validate a `POST /api/guard` body. Domain-agnostic: coding/ci subjects are not in the SRE catalog. */
+function parseGuardRequest(raw: unknown): Parsed<GuardRequest> {
+  const body = (raw ?? {}) as Partial<GuardRequest>;
+  if (typeof body.domain !== 'string' || !GUARD_DOMAINS.has(body.domain as GuardDomain)) return { error: 'domain must be one of sre, coding, ci' };
+  const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+  if (subject.length < 1 || subject.length > 200) return { error: 'subject must be 1-200 characters' };
+  const context = (body.context ?? {}) as { version?: unknown; signature?: unknown };
+  const version = typeof context.version === 'string' ? context.version.trim() : '';
+  const signature = typeof context.signature === 'string' ? context.signature.trim() : '';
+  if (version.length < 1 || version.length > 100) return { error: 'context.version must be 1-100 characters' };
+  if (signature.length < 1 || signature.length > 200) return { error: 'context.signature must be 1-200 characters' };
+  const proposedAction = typeof body.proposedAction === 'string' ? body.proposedAction.trim() : '';
+  if (proposedAction.length < 1 || proposedAction.length > 160) return { error: 'proposedAction must be 1-160 characters' };
+  return { value: { domain: body.domain as GuardDomain, subject, context: { version, signature }, proposedAction } };
+}
+
+/** Validate a `POST /api/outcome` body. */
+function parseGuardOutcome(raw: unknown): Parsed<GuardOutcome> {
+  const body = (raw ?? {}) as Partial<GuardOutcome>;
+  const base = parseGuardRequest({ domain: body.domain, subject: body.subject, context: body.context, proposedAction: body.action });
+  if ('error' in base) return { error: base.error.replace('proposedAction', 'action') };
+  if (body.outcome !== 'worked' && body.outcome !== 'failed') return { error: 'outcome must be worked or failed' };
+  const note = typeof body.note === 'string' ? body.note.trim() : undefined;
+  if (note && note.length > 4000) return { error: 'note must be at most 4000 characters' };
+  return { value: { domain: base.value.domain, subject: base.value.subject, context: base.value.context, action: base.value.proposedAction, outcome: body.outcome, note } };
 }
 
 const SANDBOX_LIMIT = 300;
@@ -274,6 +387,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       '/api/incident', '/api/incident/stream', '/api/postmortem', '/api/reset',
       '/api/memory', '/api/graph', '/api/session', '/api/lessons',
       '/api/trust', '/api/directives', '/api/mental-models', '/api/redteam',
+      '/api/guard', '/api/outcome',
     ]);
     if (protectedPaths.has(path)) {
       const origin = request.headers.origin;
@@ -533,6 +647,21 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.post('/api/redteam', async (req) => {
     const body = req.body as { serviceId?: string; signatureId?: string; version?: string };
     return runRedTeam({ memory: ctx.memory, baseBank: ctx.bank }, body ?? {});
+  });
+
+  // ── Agent Guard: the policy layer any external agent (SRE, coding, CI) calls
+  //    before it acts. Memory in, an enforceable verdict out, with provenance. ──
+  app.post('/api/guard', async (req, reply) => {
+    const parsed = parseGuardRequest(req.body);
+    if ('error' in parsed) return reply.code(422).send({ error: parsed.error });
+    return ctx.agent.guard(parsed.value);
+  });
+
+  app.post('/api/outcome', async (req, reply) => {
+    const parsed = parseGuardOutcome(req.body);
+    if ('error' in parsed) return reply.code(422).send({ error: parsed.error });
+    const { redacted } = await ctx.agent.recordAction(parsed.value);
+    return { ok: true, redacted };
   });
 
   // ── Inspect memory. ─────────────────────────────────────────────────────────

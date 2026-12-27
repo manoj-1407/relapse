@@ -227,3 +227,52 @@ export interface ScenarioRun {
   on: { results: IncidentResult[]; metrics: Metrics; series: SeriesPoint[] };
   generatedAt: string;
 }
+
+/** The domains Relapse can guard. Narrow on purpose: one enforced rule, any agent. */
+export type GuardDomain = 'sre' | 'coding' | 'ci';
+
+/** The four things the guard can say about a proposed action. */
+export type GuardVerdict = 'allow' | 'block' | 'stale' | 'escalate';
+
+/** An agent asks: may I run this action, here, on this version? */
+export interface GuardRequest {
+  domain: GuardDomain;
+  /** The thing acting: a service, a repository, a pipeline. */
+  subject: string;
+  context: { version: string; signature: string };
+  proposedAction: string;
+}
+
+/** One piece of evidence behind a verdict, weakest-last in trust order. */
+export interface GuardEvidence {
+  id: string;
+  class: EvidenceClass;
+  text: string;
+  version?: string;
+  at?: string;
+}
+
+/** The guard's answer: a verdict, why, the evidence, and safer alternatives. */
+export interface GuardResult {
+  verdict: GuardVerdict;
+  action: string;
+  subject: string;
+  version: string;
+  reason: string;
+  evidence: GuardEvidence[];
+  /** Actions verified to work on this version, best-first. Never the proposed action. */
+  alternatives: string[];
+  memoryMode: 'hindsight' | 'offline';
+  requestId: string;
+}
+
+/** An agent reports what actually happened after a guarded action ran. */
+export interface GuardOutcome {
+  domain: GuardDomain;
+  subject: string;
+  context: { version: string; signature: string };
+  action: string;
+  outcome: Outcome;
+  /** Optional operator note. Stored as an assertion, redacted first. */
+  note?: string;
+}

@@ -63,6 +63,7 @@ import { ApiExplorerPage } from './ApiExplorer'
 import { ImpactPage } from './Impact'
 import { ArchitecturePage } from './Architecture'
 import { BenchmarkPage } from './Benchmark'
+import { ReplayPage } from './Replay'
 
 export interface Route {
   path: string
@@ -1080,6 +1081,7 @@ export const ROUTES: Route[] = [
   { path: '/demo', title: 'Live proof', description: 'Run a real scripted incident: a stateless agent against a memory-backed one.', component: DemoPage },
   { path: '/trust', title: 'Trust', description: 'Evidence over assertion, proven by a live red-team.', component: TrustPage },
   { path: '/benchmark', title: 'Benchmark', description: 'RepeatBench: an open benchmark for repeated-failure behaviour, reproducible from a clean clone.', component: BenchmarkPage },
+  { path: '/replay', title: 'Replay', description: 'Replay your own incident history through Agent Guard and see which failed fixes it would have stopped.', component: ReplayPage },
   { path: '/architecture', title: 'Architecture', description: 'The memory-to-policy loop, the evidence model and the deployment topology.', component: ArchitecturePage },
   { path: '/integrations', title: 'Integrations', description: 'The stack Relapse runs on, and the adapters still on the roadmap.', component: IntegrationsPage },
   { path: '/use-cases', title: 'Use cases', description: 'Where operational memory is most valuable.', component: UseCasesPage },

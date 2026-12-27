@@ -13,6 +13,7 @@ import type {
   ProofReport,
   RedTeamReport,
   RepeatBenchLeaderboard,
+  ReplayReport,
   RuntimeConfig,
   ScenarioMeta,
   ScenarioRun,
@@ -52,6 +53,8 @@ export const api = {
   catalog: () => get<Catalog>('/api/catalog'),
   scenarios: () => get<ScenarioMeta[]>('/api/scenarios'),
   repeatbench: () => get<RepeatBenchLeaderboard>('/api/repeatbench'),
+  replay: (body: { csv?: string; rows?: unknown[]; minutesPerAttempt?: number; hourlyCost?: number } = {}) =>
+    post<ReplayReport>('/api/replay', body),
   memory: () => get<MemorySnapshot>('/api/memory'),
   graph: () => get<Graph>('/api/graph'),
   session: () => get<Session>('/api/session'),

@@ -138,6 +138,13 @@ try {
     off && on ? `off ok=${off.ok}/20 mttr=${off.mttrMin} repeats=${off.repeatMistakes} \u00b7 on ok=${on.ok}/20 mttr=${on.mttrMin} repeats=${on.repeatMistakes}` : '',
   );
 
+  const replay = await post('/api/replay', {});
+  check(
+    'POST /api/replay (bundled sample counterfactual)',
+    replay.status === 200 && replay.body.source === 'sample' && replay.body.totals?.prevented > 0 && replay.body.savings?.engineerHours > 0,
+    replay.body.source ? `source=${replay.body.source} prevented=${replay.body.totals?.prevented}` : '',
+  );
+
   const reset = await post('/api/reset', {});
   check('POST /api/reset', reset.status === 200 && reset.body.ok === true);
 } catch (err) {

@@ -1,0 +1,36 @@
+at,serviceId,signatureId,version,action,outcome,symptom
+2026-02-01T10:00:00Z,checkout-api,db-pool-exhaustion,v1,clear_cache,worked,Checkout latency spikes; stale cart cache
+2026-02-01T10:30:00Z,checkout-api,db-pool-exhaustion,v1,raise_pool_size,worked,Checkout latency spikes; connection pool saturated
+2026-02-05T08:00:00Z,search-index,slow-query,v1,clear_cache,worked,Search p95 above 3s
+2026-03-01T09:00:00Z,checkout-api,db-pool-exhaustion,v2,restart_pods,failed,Checkout p99 above 4s after the v2 rollout
+2026-03-01T09:20:00Z,checkout-api,db-pool-exhaustion,v2,restart_pods,failed,Checkout p99 above 4s; retry of the same fix
+2026-03-01T09:40:00Z,checkout-api,db-pool-exhaustion,v2,raise_pool_size,worked,Checkout p99 above 4s; pool saturated
+2026-03-02T11:00:00Z,checkout-api,db-pool-exhaustion,v2,restart_pods,failed,Checkout p99 above 4s; third attempt at restarting
+2026-03-03T14:00:00Z,checkout-api,db-pool-exhaustion,v2,clear_cache,failed,Checkout p99 above 4s; cache flush made it worse
+2026-03-05T07:00:00Z,payments-worker,kafka-consumer-lag,v2,restart_pods,failed,Payment settlement lag above 10 minutes
+2026-03-05T07:30:00Z,payments-worker,kafka-consumer-lag,v2,scale_up,failed,Payment settlement lag; added replicas did not help
+2026-03-05T08:00:00Z,payments-worker,kafka-consumer-lag,v2,raise_pool_size,failed,Payment settlement lag; consumer group rebalanced
+2026-03-05T08:30:00Z,payments-worker,kafka-consumer-lag,v2,reindex,failed,Payment settlement lag; reindex of the offsets ledger
+2026-03-05T09:00:00Z,payments-worker,kafka-consumer-lag,v2,restart_pods,failed,Payment settlement lag; restart attempted again
+2026-03-08T10:00:00Z,search-index,slow-query,v2,clear_cache,worked,Search p95 above 3s on v2
+2026-03-08T10:30:00Z,search-index,slow-query,v2,reindex,worked,Search p95 above 3s; segment merge
+2026-03-12T09:00:00Z,auth-gateway,token-storm,v3,restart_pods,failed,Auth token refresh storm causing 429s
+2026-03-12T09:30:00Z,auth-gateway,token-storm,v3,rotate_credentials,worked,Auth token refresh storm; key rotation
+2026-03-12T10:00:00Z,auth-gateway,token-storm,v3,restart_pods,failed,Auth token refresh storm; restart again
+2026-03-13T09:00:00Z,auth-gateway,token-storm,v3,restart_pods,failed,Auth token refresh storm; restart a third time
+2026-03-13T09:30:00Z,auth-gateway,token-storm,v3,scale_up,failed,Auth token refresh storm; extra capacity did not help
+2026-03-13T10:00:00Z,auth-gateway,token-storm,v3,scale_up,failed,Auth token refresh storm; scale-up retried
+2026-03-15T08:00:00Z,notifications,smtp-throttle,v1,increase_timeout,failed,Notification delivery timeouts; contact oncall@example.com
+2026-03-15T08:20:00Z,notifications,smtp-throttle,v1,increase_timeout,failed,Notification delivery timeouts; timeout raised again
+2026-03-15T08:40:00Z,notifications,smtp-throttle,v1,disable_feature_flag,worked,Notification delivery timeouts; digest batch disabled
+2026-03-15T09:00:00Z,notifications,smtp-throttle,v1,increase_timeout,failed,Notification delivery timeouts; timeout raised a third time
+2026-03-18T08:00:00Z,media-transcoder,oom-kill,v2,restart_pods,failed,Transcode worker OOM-killed under load
+2026-03-18T08:20:00Z,media-transcoder,oom-kill,v2,restart_pods,failed,Transcode worker OOM-killed; restart again
+2026-03-18T08:40:00Z,media-transcoder,oom-kill,v2,scale_up,failed,Transcode worker OOM-killed; more replicas
+2026-03-18T09:00:00Z,media-transcoder,oom-kill,v2,scale_up,failed,Transcode worker OOM-killed; more replicas again
+2026-03-18T09:20:00Z,media-transcoder,oom-kill,v2,clear_cache,failed,Transcode worker OOM-killed; cache flushed
+2026-03-18T09:40:00Z,media-transcoder,oom-kill,v2,failover_region,failed,Transcode worker OOM-killed; regional failover
+2026-03-20T10:00:00Z,checkout-api,db-pool-exhaustion,v3,raise_pool_size,failed,Checkout p99 above 4s on v3; pool change regressed
+2026-03-20T10:30:00Z,checkout-api,db-pool-exhaustion,v3,restart_pods,failed,Checkout p99 above 4s on v3
+2026-03-20T11:00:00Z,checkout-api,db-pool-exhaustion,v3,restart_pods,failed,Checkout p99 above 4s on v3; restart again
+2026-03-20T11:30:00Z,checkout-api,db-pool-exhaustion,v3,scale_up,worked,Checkout p99 above 4s on v3; horizontal scale

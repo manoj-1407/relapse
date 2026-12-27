@@ -450,3 +450,56 @@ export interface RepeatBenchLeaderboard {
   scenarioCount: number
   agents: BenchAgentRun[]
 }
+
+/* ── Counterfactual replay (server/src/replay.ts) ──────────────────────────── */
+
+export interface ReplayAssumptions {
+  minutesPerAttempt: number
+  hourlyCost: number
+  currency: string
+}
+
+export interface ReplayRow {
+  index: number
+  at: string
+  serviceId: string
+  signatureId: string
+  version: string
+  action: string
+  outcome: Outcome
+  symptom?: string
+  verdict: GuardVerdict
+  wouldBlock: boolean
+  repeat: boolean
+  prevented: boolean
+  falseAlarm: boolean
+}
+
+export interface ReplayReport {
+  generatedAt: string
+  domain: BenchDomain
+  memoryMode: 'hindsight' | 'offline'
+  source: 'sample' | 'upload'
+  records: number
+  from: string
+  to: string
+  totals: {
+    attempts: number
+    failures: number
+    successes: number
+    repeats: number
+    wouldBlock: number
+    prevented: number
+    falseAlarm: number
+    newFailures: number
+    guardPrecision: number
+  }
+  perService: Array<{ serviceId: string; attempts: number; failures: number; repeats: number; prevented: number; falseAlarm: number }>
+  topFailingActions: Array<{ action: string; failures: number; repeats: number; prevented: number }>
+  servicesWithoutRunbook: string[]
+  assumptions: ReplayAssumptions
+  savings: { engineerMinutes: number; engineerHours: number; cost: number }
+  rows: ReplayRow[]
+  notes: string[]
+  parseErrors?: string[]
+}

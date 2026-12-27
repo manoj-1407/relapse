@@ -64,6 +64,33 @@ describe('HTTP API', () => {
     expect(body.agents.map((a) => a.agent)).toEqual(['stateless', 'naive-memory', 'relapse-guard']);
   });
 
+  it('POST /api/replay runs the bundled sample and returns a counterfactual', async () => {
+    const res = await request({ method: 'POST', url: '/api/replay', payload: {} });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { source: string; records: number; totals: { prevented: number; falseAlarm: number }; savings: { engineerHours: number } };
+    expect(body.source).toBe('sample');
+    expect(body.records).toBeGreaterThanOrEqual(30);
+    expect(body.totals.prevented).toBeGreaterThan(0);
+    expect(body.savings.engineerHours).toBeGreaterThan(0);
+  });
+
+  it('POST /api/replay parses an upload and rejects one it cannot read', async () => {
+    const csv = [
+      'at,serviceId,signatureId,version,action,outcome',
+      '2026-01-01T00:00:00Z,svc,sig,v1,restart,failed',
+      '2026-01-01T00:10:00Z,svc,sig,v1,restart,failed',
+    ].join('\n');
+    const ok = await request({ method: 'POST', url: '/api/replay', payload: { csv } });
+    expect(ok.statusCode).toBe(200);
+    const body = ok.json() as { source: string; records: number; totals: { prevented: number } };
+    expect(body.source).toBe('upload');
+    expect(body.records).toBe(2);
+    expect(body.totals.prevented).toBe(1);
+
+    const bad = await request({ method: 'POST', url: '/api/replay', payload: { csv: 'at,serviceId\nnope' } });
+    expect(bad.statusCode).toBe(422);
+  });
+
   it('sets production security headers on every response', async () => {
     const res = await request({ method: 'GET', url: '/api/health' });
     const csp = res.headers['content-security-policy'] as string;

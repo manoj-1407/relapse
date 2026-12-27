@@ -20,6 +20,8 @@ import { getMemory, memoryMode } from './memory.js';
 import { cheapProof } from './proof.js';
 import { runGuardRedTeam, runRedTeam } from './redteam.js';
 import { loadLeaderboard } from './repeatbench.js';
+import { loadSampleExport, parseIncidentExport, replayIncidents } from './replay.js';
+import type { ReplayAssumptions } from './replay.js';
 import { SCENARIOS, scenarioById } from './scenarios.js';
 import type { IncidentSpec } from './scenarios.js';
 import type { GuardDomain, GuardOutcome, GuardRequest } from './types.js';
@@ -142,6 +144,36 @@ const openApiSpec = {
         description: 'The repeated-failure benchmark results, served from the committed run in docs/experiments/repeatbench-latest.json. Synthetic scenarios; reproduce with `npm run repeatbench`.',
         security: [],
         responses: { '200': { description: 'Leaderboard: per-agent and per-domain totals' }, '404': { description: 'No run has been published' } },
+      },
+    },
+    '/api/replay': {
+      post: {
+        tags: ['system'],
+        summary: 'Counterfactual replay of an incident history through Agent Guard',
+        description:
+          'Replay a chronological incident export as if Agent Guard had been in the path of every action. Returns which failed attempts the guard would have stopped, working fixes it would also have stopped, and an engineer-hour estimate from editable assumptions. Runs on a throwaway bank; nothing is stored. Omit the body to run the bundled sample dataset.',
+        security: [],
+        requestBody: {
+          required: false,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  csv: { type: 'string', description: 'A CSV export (at, serviceId, signatureId, version, action, outcome, symptom)' },
+                  rows: { type: 'array', items: { type: 'object' }, description: 'The same columns as JSON objects' },
+                  minutesPerAttempt: { type: 'number', description: 'Engineering minutes per attempt (default 15)' },
+                  hourlyCost: { type: 'number', description: 'Blended engineer cost per hour (default 90)' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Replay report: totals, per-service table, savings and per-row verdicts' },
+          '413': { description: 'The upload is too large' },
+          '422': { description: 'No usable rows' },
+        },
       },
     },
     '/api/auth/session': { get: { tags: ['auth'], summary: 'Current session', security: [], responses: { '200': { description: 'Authenticated flag and email' } } } },
@@ -362,6 +394,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   const scenarioRequests = new Map<string, number[]>();
   const demoRequests = new Map<string, number[]>();
   const codingRequests = new Map<string, number[]>();
+  const replayRequests = new Map<string, number[]>();
   const loginAttempts = new Map<string, number[]>();
   const httpCounters = new Map<string, number>();
   app.addHook('onSend', async (request, reply, payload) => {
@@ -585,6 +618,57 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const leaderboard = loadLeaderboard();
     if (!leaderboard) return reply.code(404).send({ error: 'no RepeatBench run has been published yet' });
     return leaderboard;
+  });
+
+  // ── Counterfactual replay: upload an incident history and see which failed
+  //    fixes Agent Guard would have blocked. Public and rate-limited; runs on a
+  //    throwaway bank so a visitor's upload never touches real memory. Omit the
+  //    body to run the bundled sample dataset. ─────────────────────────────────
+  app.post('/api/replay', async (req, reply) => {
+    const body = (req.body ?? {}) as { csv?: unknown; rows?: unknown; hourlyCost?: unknown; minutesPerAttempt?: unknown };
+    if (process.env.RELAPSE_BENCHMARK !== '1') {
+      const now = Date.now();
+      const recent = (replayRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+      const globalRecent = (replayRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+      if (recent.length >= 10 || globalRecent.length >= 60) {
+        reply.header('retry-after', '600');
+        return reply.code(429).send({ error: 'replay limit reached; retry in ten minutes' });
+      }
+      recent.push(now);
+      globalRecent.push(now);
+      replayRequests.set(req.ip, recent);
+      replayRequests.set('__global__', globalRecent);
+      if (replayRequests.size > 5000) {
+        for (const [key, timestamps] of replayRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) replayRequests.delete(key);
+      }
+    }
+
+    let input: { csv?: string; rows?: unknown };
+    let source: 'sample' | 'upload';
+    if (typeof body.csv === 'string' && body.csv.trim()) {
+      if (body.csv.length > 60_000) return reply.code(413).send({ error: 'the CSV is too large (limit 60 KB)' });
+      input = { csv: body.csv };
+      source = 'upload';
+    } else if (Array.isArray(body.rows)) {
+      if (body.rows.length > 1000) return reply.code(413).send({ error: 'at most 1000 rows per replay' });
+      input = { rows: body.rows };
+      source = 'upload';
+    } else {
+      const sample = loadSampleExport();
+      if (!sample) return reply.code(404).send({ error: 'no sample dataset is available on this deployment; upload a CSV or JSON export' });
+      input = sample;
+      source = 'sample';
+    }
+
+    const parsed = parseIncidentExport(input);
+    if (parsed.records.length === 0) return reply.code(422).send({ error: parsed.errors[0] ?? 'no usable rows in the export' });
+
+    const assumptions: Partial<ReplayAssumptions> = {};
+    if (typeof body.minutesPerAttempt === 'number' && Number.isFinite(body.minutesPerAttempt)) assumptions.minutesPerAttempt = Math.min(Math.max(body.minutesPerAttempt, 1), 240);
+    if (typeof body.hourlyCost === 'number' && Number.isFinite(body.hourlyCost)) assumptions.hourlyCost = Math.min(Math.max(body.hourlyCost, 0), 100_000);
+
+    const report = await replayIncidents({ records: parsed.records, memory: ctx.memory, assumptions, source });
+    return { ...report, parseErrors: parsed.errors.slice(0, 10) };
   });
 
   // ── Fire a single incident: the stateless agent vs the memory agent. ─────────

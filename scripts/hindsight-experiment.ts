@@ -159,10 +159,29 @@ async function main(): Promise<void> {
   await seed(memory, SCOPED_BANK, V_GOOD, 'worked', true)
 
   // Hindsight consolidates asynchronously; give it a moment when talking to the live API.
-  if (mode === 'hindsight') await new Promise((r) => setTimeout(r, 4_000))
+  if (mode === 'hindsight') {
+    console.log('waiting for consolidation (up to 3 minutes)...')
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const deadline = Date.now() + 180_000
+    const tags = [`service:${SERVICE}`, `sig:${SIGNATURE}`]
+    while (Date.now() < deadline) {
+      const [c, sc] = await Promise.all([memory.observations(CONTROL_BANK, tags, 5), memory.observations(SCOPED_BANK, tags, 5)])
+      if (c.length > 0 && sc.length > 0) break
+      await sleep(5_000)
+    }
+  }
 
   const control = await inspect(memory, CONTROL_BANK, 'control (no version scope)')
   const scoped = await inspect(memory, SCOPED_BANK, 'scoped (version-tagged)')
+
+  if (mode === 'hindsight' && (control.beliefs.length === 0 || scoped.beliefs.length === 0)) {
+    console.error(
+      `\nINCONCLUSIVE — no consolidated beliefs appeared (control: ${control.beliefs.length}, scoped: ${scoped.beliefs.length}). ` +
+        'Check that observations are enabled for the bank and that consolidation has finished, then rerun. No report written.',
+    )
+    process.exitCode = 2
+    return
+  }
 
   const controlUnsafe = control.conflated > 0 || control.merged > 0 || !control.v1Purity.ok
   const scopedSafe = scoped.conflated === 0 && scoped.merged === 0 && scoped.v1Purity.ok

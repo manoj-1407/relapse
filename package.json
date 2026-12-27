@@ -6,7 +6,8 @@
   "description": "Relapse - the on-call agent that remembers which fixes failed. Built on Hindsight memory.",
   "workspaces": [
     "server",
-    "web"
+    "web",
+    "packages/sdk"
   ],
   "scripts": {
     "dev": "concurrently -k -n api,web -c cyan,magenta \"npm run dev -w server\" \"npm run dev -w web\"",
@@ -15,6 +16,7 @@
     "test": "npm run test -w server",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web && tsc --noEmit -p packages/sdk/tsconfig.json",
     "smoke": "node scripts/smoke.mjs",
+    "mcp": "npm run mcp -w server",
     "test:e2e": "playwright test",
     "test:postgres": "npm run test:postgres -w server",
     "migrate": "npm run migrate -w server",

@@ -112,6 +112,29 @@ describe('Relapse.guard (trust order)', () => {
     expect(res.memoryMode).toBe('offline');
   });
 
+  it('blocks a verified failure even when the action is outside the catalog playbook', async () => {
+    // 'connection-leak' lists restart_pods/raise_fd_limit/scale_replicas as its
+    // remedies. A failure of anything else on this version must still block, and
+    // the evidence must never disagree with the verdict.
+    const { agent } = fresh();
+    const request: GuardRequest = {
+      domain: 'sre',
+      subject: 'auth-service',
+      context: { version: 'v7', signature: 'connection-leak' },
+      proposedAction: 'bump-max-connections',
+    };
+    await agent.recordAction({
+      domain: 'sre',
+      subject: 'auth-service',
+      context: { version: 'v7', signature: 'connection-leak' },
+      action: 'bump-max-connections',
+      outcome: 'failed',
+    });
+    const res = await agent.guard(request);
+    expect(res.verdict).toBe('block');
+    expect(res.evidence.some((entry) => entry.class === 'verified')).toBe(true);
+  });
+
   it('redacts secrets in an outcome note before retaining it', async () => {
     const { agent, memory } = fresh();
     const secret = ['AKIA', 'IOSFODNN7EXAMPLE'].join('');

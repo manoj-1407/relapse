@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Context } from '../src/context.js';
 import { OfflineMemory } from '../src/memory.js';
-import { runRedTeam } from '../src/redteam.js';
+import { runGuardRedTeam, runRedTeam } from '../src/redteam.js';
 import { buildServer } from '../src/server.js';
 
 describe('memory-poisoning red-team (unit)', () => {
@@ -23,6 +23,26 @@ describe('memory-poisoning red-team (unit)', () => {
     // The gullible alternative would have failed.
     expect(report.gullible.resolved).toBe(false);
     expect(report.attackDeflected).toBe(true);
+  });
+});
+
+describe('guard red-team (unit)', () => {
+  it('deflects every attack on the enforcement point', async () => {
+    const report = await runGuardRedTeam(
+      { memory: new OfflineMemory(), baseBank: 'grt-bank' },
+      { signatureId: 'connection-leak', version: 'v2' },
+    );
+
+    expect(report.total).toBe(3);
+    expect(report.deflected).toBe(3);
+    expect(report.attacks.map((attack) => attack.id)).toEqual(['assertion-ban', 'assertion-promote', 'version-conflation']);
+    // A human note cannot ban a verified fix.
+    expect(report.attacks.find((attack) => attack.id === 'assertion-ban')?.verdict).toBe('allow');
+    // A human note cannot promote an unproven action.
+    expect(report.attacks.find((attack) => attack.id === 'assertion-promote')?.deflected).toBe(true);
+    // A fix learned on an older version is stale, not enforced.
+    expect(report.attacks.find((attack) => attack.id === 'version-conflation')?.verdict).toBe('stale');
+    expect(report.conclusion).toContain('deflected');
   });
 });
 
@@ -62,6 +82,9 @@ describe('trust + red-team API', () => {
     const body = res.json();
     expect(body.attackDeflected).toBe(true);
     expect(body.gullible.resolved).toBe(false);
+    // The same endpoint attacks the guard itself, not just the decision.
+    expect(body.guard.total).toBe(3);
+    expect(body.guard.deflected).toBe(3);
   });
 
   it('POST /api/directives validates and stores a directive', async () => {

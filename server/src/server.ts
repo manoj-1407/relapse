@@ -12,8 +12,9 @@ import { Context } from './context.js';
 import { runIncident, runScenario } from './engine.js';
 import { buildGraph } from './graph.js';
 import type { LedgerRow } from './ledger.js';
+import { mountMcpHttp } from './mcp.js';
 import { memoryMode } from './memory.js';
-import { runRedTeam } from './redteam.js';
+import { runGuardRedTeam, runRedTeam } from './redteam.js';
 import { SCENARIOS, scenarioById } from './scenarios.js';
 import type { IncidentSpec } from './scenarios.js';
 import type { GuardDomain, GuardOutcome, GuardRequest } from './types.js';
@@ -366,7 +367,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     await root.database?.close();
   });
   app.addHook('onRequest', async (request, reply) => {
-    if (!request.url.startsWith('/api/')) return;
+    const path = request.url.split('?')[0] ?? '';
+    if (!path.startsWith('/api/') && path !== '/mcp') return;
     if (request.method === 'POST') {
       const now = Date.now();
       const key = request.ip;
@@ -382,7 +384,6 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       }
     }
 
-    const path = request.url.split('?')[0] ?? '';
     const protectedPaths = new Set([
       '/api/incident', '/api/incident/stream', '/api/postmortem', '/api/reset',
       '/api/memory', '/api/graph', '/api/session', '/api/lessons',
@@ -405,7 +406,9 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   app.addHook('onRequest', (request, reply, done) => {
-    if (!publicDemo || !(request.url.split('?')[0] ?? '').startsWith('/api/') || isAuthenticated(request)) return scope.run(root, done);
+    const path = request.url.split('?')[0] ?? '';
+    const sandboxed = path.startsWith('/api/') || path === '/mcp';
+    if (!publicDemo || !sandboxed || isAuthenticated(request)) return scope.run(root, done);
     let visitor = cookieValue(request.headers.cookie, 'relapse_visitor');
     if (!/^[a-f0-9]{24}$/.test(visitor ?? '')) {
       visitor = randomBytes(12).toString('hex');
@@ -643,10 +646,16 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     return ctx.agent.publishRunbook({ name, sourceQuery, tags });
   });
 
-  // ── Live memory-poisoning red-team: prove that notes inform but never decide. ─
+  // ── Live memory-poisoning red-team: prove that notes inform but never decide,
+  //    and that the same attacks fail against the guard. ───────────────────────
   app.post('/api/redteam', async (req) => {
-    const body = req.body as { serviceId?: string; signatureId?: string; version?: string };
-    return runRedTeam({ memory: ctx.memory, baseBank: ctx.bank }, body ?? {});
+    const body = (req.body ?? {}) as { serviceId?: string; signatureId?: string; version?: string };
+    const deps = { memory: ctx.memory, baseBank: ctx.bank };
+    const [decision, guard] = await Promise.all([
+      runRedTeam(deps, body),
+      runGuardRedTeam(deps, { signatureId: body.signatureId, version: body.version }),
+    ]);
+    return { ...decision, guard };
   });
 
   // ── Agent Guard: the policy layer any external agent (SRE, coding, CI) calls
@@ -759,6 +768,15 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     ctx.reset();
     if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
     return { ok: true, bank: ctx.bank };
+  });
+
+  // ── Agent Guard over the Model Context Protocol. The same four tools the
+  //    stdio bridge exposes, served remotely at /mcp so any MCP client can
+  //    attach. Sessions are stateful, so guard → record shares one memory. ──
+  mountMcpHttp(app, {
+    publicDemo,
+    isAuthorized: isAuthenticated,
+    resolveContext: () => scope.getStore() ?? root,
   });
 
   // ── Serve the built SPA in production. ──────────────────────────────────────

@@ -392,9 +392,6 @@ export class Relapse {
     const signatureId = context.signature;
     const requestId = `grd_${randomUUID()}`;
     const sigTag = `sig:${signatureId}`;
-    const allowedIds = allowedActions(signatureId);
-    const knownSignature = SIGNATURE_BY_ID.has(signatureId);
-    const inScope = (action: string) => (knownSignature ? allowedIds.includes(action) : true);
 
     let recalledOutcomes: RecalledMemory[] = [];
     let observations: RecalledMemory[] = [];
@@ -427,11 +424,15 @@ export class Relapse {
     const ledgerRows = this.ledger.history(subject, signatureId);
     const localRecall = recalledOutcomes.filter((row) => !row.serviceId || row.serviceId === subject);
     const crossRecall = recalledOutcomes.filter((row) => row.serviceId && row.serviceId !== subject);
-    const history = [...fromRecalled(localRecall), ...fromLedger(ledgerRows)].filter((row) => inScope(row.action));
+    // No playbook filter here. A verified failure is a verified failure: if an
+    // agent recorded that this action failed on this version, the guard blocks it
+    // whether or not the catalog lists it as a remedy. The verdict and the
+    // evidence must never disagree.
+    const history = [...fromRecalled(localRecall), ...fromLedger(ledgerRows)];
     const { banned, proven, stale } = judge(history, version);
 
-    const transferRows = this.ledger.crossService(signatureId, version, subject).filter((row) => inScope(row.action));
-    const crossJudged = judge([...fromRecalled(crossRecall), ...fromLedger(transferRows)].filter((row) => inScope(row.action)), version);
+    const transferRows = this.ledger.crossService(signatureId, version, subject);
+    const crossJudged = judge([...fromRecalled(crossRecall), ...fromLedger(transferRows)], version);
     const transfer = new Set([...crossJudged.proven].filter((a) => !banned.has(a) && !proven.has(a)));
     for (const action of crossJudged.banned) if (!banned.has(action) && !proven.has(action)) banned.add(action);
 
@@ -446,7 +447,7 @@ export class Relapse {
       evidence.push(entry);
     };
     for (const row of ledgerRows) {
-      if (row.version !== version || !inScope(row.action)) continue;
+      if (row.version !== version) continue;
       addEvidence({
         id: row.id,
         class: 'verified',

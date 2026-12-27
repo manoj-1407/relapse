@@ -115,6 +115,8 @@ test('marketing pages, footer navigation and deep links resolve', async ({ page 
 test('every marketing route renders without runtime errors', async ({ page }) => {
   const routes = [
     '/product',
+    '/compare',
+    '/roadmap',
     '/how-it-works',
     '/demo',
     '/trust',
@@ -133,6 +135,8 @@ test('every marketing route renders without runtime errors', async ({ page }) =>
     '/status',
     '/privacy',
     '/terms',
+    '/login',
+    '/signup',
   ];
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));

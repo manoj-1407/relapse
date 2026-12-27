@@ -10,6 +10,7 @@ export const GITHUB_URL = 'https://github.com/manoj-1407/relapse'
 /** Primary navigation shown in the content-page header. */
 export const PRIMARY_NAV: NavLink[] = [
   { label: 'Product', to: '/product' },
+  { label: 'Why Relapse', to: '/compare' },
   { label: 'How it works', to: '/how-it-works' },
   { label: 'Live proof', to: '/demo' },
   { label: 'Trust', to: '/trust' },
@@ -26,6 +27,7 @@ export const FOOTER_GROUPS: { title: string; links: NavLink[] }[] = [
     title: 'Product',
     links: [
       { label: 'Overview', to: '/product' },
+      { label: 'Why Relapse', to: '/compare' },
       { label: 'How it works', to: '/how-it-works' },
       { label: 'Live proof', to: '/demo' },
       { label: 'Architecture', to: '/architecture' },
@@ -33,6 +35,7 @@ export const FOOTER_GROUPS: { title: string; links: NavLink[] }[] = [
       { label: 'Use cases', to: '/use-cases' },
       { label: 'Replay your history', to: '/replay' },
       { label: 'Pricing', to: '/pricing' },
+      { label: 'Roadmap', to: '/roadmap' },
       { label: 'Changelog', to: '/changelog' },
     ],
   },

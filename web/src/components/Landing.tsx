@@ -23,7 +23,7 @@ const SECTIONS: { id: string; label: string }[] = [
 
 /** Real pages reachable from the front door, derived from the shared nav so the
  *  two never drift apart. */
-const HEADER_PATHS = ['/product', '/how-it-works', '/trust', '/benchmark', '/pricing', '/docs']
+const HEADER_PATHS = ['/product', '/compare', '/how-it-works', '/trust', '/benchmark', '/docs']
 const HEADER_NAV = PRIMARY_NAV.filter((l) => HEADER_PATHS.includes(l.to))
 
 export function Landing() {

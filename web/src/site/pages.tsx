@@ -65,6 +65,7 @@ import { ArchitecturePage } from './Architecture'
 import { BenchmarkPage } from './Benchmark'
 import { ReplayPage } from './Replay'
 import { LoginPage, SignUpPage } from './AuthPages'
+import { ComparePage, RoadmapPage } from './compare'
 
 export interface Route {
   path: string
@@ -1059,6 +1060,8 @@ function NotFoundPage() {
 /* ── Route table ────────────────────────────────────────────────────────────── */
 export const ROUTES: Route[] = [
   { path: '/product', title: 'Product', description: 'Version-aware decision policy for incident-response agents.', component: ProductPage },
+  { path: '/compare', title: 'Why Relapse', description: 'How version-aware, evidence-graded memory differs from a stateless agent, a generic vector-memory layer and a runbook wiki.', component: ComparePage },
+  { path: '/roadmap', title: 'Roadmap', description: 'What is shipped, what is blocked, and what is planned for Relapse.', component: RoadmapPage },
   { path: '/how-it-works', title: 'How it works', description: 'The memory-to-policy loop, stage by stage.', component: HowItWorksPage },
   { path: '/demo', title: 'Live proof', description: 'Run a real scripted incident: a stateless agent against a memory-backed one.', component: DemoPage },
   { path: '/trust', title: 'Trust', description: 'Evidence over assertion, proven by a live red-team.', component: TrustPage },

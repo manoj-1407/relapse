@@ -27,7 +27,7 @@ export function SiteHeader() {
           <Logo />
         </button>
 
-        <nav className="ml-6 hidden items-center gap-0.5 lg:flex">
+        <nav className="ml-6 hidden items-center gap-0.5 xl:flex">
           {PRIMARY_NAV.map((link) => (
             <button
               key={link.to}
@@ -83,7 +83,7 @@ export function SiteHeader() {
             type="button"
             aria-label="Toggle navigation"
             aria-expanded={open}
-            className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)] text-muted lg:hidden"
+            className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)] text-muted xl:hidden"
             onClick={() => setOpen((v) => !v)}
           >
             {open ? <X size={17} /> : <Menu size={17} />}
@@ -92,7 +92,7 @@ export function SiteHeader() {
       </div>
 
       {open && (
-        <div className="border-t border-[var(--stroke)] bg-[var(--bg-1)]/95 px-4 py-3 backdrop-blur-2xl lg:hidden">
+        <div className="border-t border-[var(--stroke)] bg-[var(--bg-1)]/95 px-4 py-3 backdrop-blur-2xl xl:hidden">
           <div className="grid gap-1">
             {PRIMARY_NAV.map((link) => (
               <button

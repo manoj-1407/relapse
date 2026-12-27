@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { BrainCircuit, ChevronDown, ChevronRight, ListChecks, Plus, RefreshCw, ScrollText, Search, Send, Sparkles } from 'lucide-react'
+import { BrainCircuit, ChevronDown, ChevronRight, ListChecks, Plus, RefreshCw, ScrollText, Search, Send, ShieldCheck, Sparkles } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
-import type { Directive, MentalModel, RecalledMemory, TrustReport } from '../../lib/types'
+import type { Directive, MentalModel, ProofReport, RecalledMemory, TrustReport } from '../../lib/types'
 import { cn } from '../../lib/format'
 import { Panel, Pill } from '../ui/Primitives'
 import { SkeletonText } from '../ui/Skeleton'
@@ -81,6 +81,9 @@ export function HindsightView() {
         )}
       </section>
 
+      {/* ── Live proof ─────────────────────────────────────────────────────── */}
+      <ProofPanel />
+
       {/* ── Consolidated observations ──────────────────────────────────────── */}
       <Panel
         title="Consolidated observations"
@@ -149,6 +152,107 @@ export function HindsightView() {
           <RunbookPublisher onPublished={load} services={catalog?.services ?? []} />
         </div>
       </Panel>
+    </div>
+  )
+}
+
+/* ── Live proof ────────────────────────────────────────────────────────────── */
+function ProofPanel() {
+  const [proof, setProof] = useState<ProofReport | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(true)
+
+  const load = useCallback(async () => {
+    setBusy(true)
+    try {
+      setProof(await api.proof())
+      setError(null)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : 'Could not reach the proof endpoint.')
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const probe = proof?.probe ?? null
+  const live = proof?.mode === 'hindsight' && Boolean(probe)
+
+  return (
+    <Panel
+      title="Live proof"
+      subtitle="Read straight from the connected backend: api version, feature flags and real bank counts."
+      icon={<ShieldCheck size={15} />}
+      actions={
+        <button type="button" aria-label="Re-run the live proof" className="btn btn-sm btn-ghost" onClick={() => void load()} disabled={busy}>
+          <RefreshCw size={13} className={busy ? 'animate-spin' : ''} />
+        </button>
+      }
+    >
+      {!proof && busy ? (
+        <SkeletonText lines={3} />
+      ) : (
+        <div className="flex flex-col gap-4">
+          <div
+            className={cn(
+              'flex flex-wrap items-center gap-3 rounded-xl border p-3 text-[12px]',
+              live
+                ? 'border-[var(--ok)]/40 bg-[color-mix(in_oklab,var(--ok)_10%,var(--panel))]'
+                : 'border-[var(--warn)]/50 bg-[color-mix(in_oklab,var(--warn)_12%,var(--panel))]',
+            )}
+          >
+            <Pill tone={live ? 'ok' : 'warn'} dot live>
+              {live ? 'Hindsight (live)' : 'Offline mirror'}
+            </Pill>
+            <span className={live ? 'text-muted' : 'text-[var(--warn)]'}>
+              {live
+                ? `Bank ${proof?.bank} · api_version ${probe?.apiVersion} · checked ${proof ? new Date(proof.at).toLocaleTimeString() : ''}`
+                : 'No live Hindsight is connected. These counts are the in-process deterministic mirror, not Hindsight.'}
+            </span>
+          </div>
+
+          {error && <p role="alert" className="text-[12px] text-[var(--warn)]">{error}</p>}
+
+          {probe && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <ProofStat label="Retained units" value={probe.retained} detail="listMemories().total" />
+                <ProofStat label="Observations" value={probe.observations} detail="consolidated beliefs" />
+                <ProofStat label="Directives" value={probe.directives} detail="hard rules" />
+                <ProofStat label="Mental models" value={probe.mentalModels} detail="living runbooks" />
+              </div>
+              <div className="rounded-xl border border-[var(--stroke)] bg-[var(--panel)] p-3">
+                <div className="eyebrow">getVersion().features</div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {probe.features.length ? (
+                    probe.features.map((feature) => <Chip key={feature}>{feature}</Chip>)
+                  ) : (
+                    <span className="text-[11px] text-faint">No feature flags reported by the deployment.</span>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          <p className="text-[11px] leading-5 text-faint">
+            For the full write-path proof — retain, recall, reflect, directives, mental models and consolidation with
+            latency — run <span className="mono">npm run proof</span> against your live key.
+          </p>
+        </div>
+      )}
+    </Panel>
+  )
+}
+
+function ProofStat({ label, value, detail }: { label: string; value: number; detail: string }) {
+  return (
+    <div className="rounded-xl border border-[var(--stroke)] bg-[var(--panel)] p-3">
+      <div className="text-[11px] text-muted">{label}</div>
+      <div className="mt-1 text-xl font-semibold">{value}</div>
+      <div className="mt-0.5 text-[10px] text-faint">{detail}</div>
     </div>
   )
 }

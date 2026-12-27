@@ -14,6 +14,7 @@ import { buildGraph } from './graph.js';
 import type { LedgerRow } from './ledger.js';
 import { mountMcpHttp } from './mcp.js';
 import { memoryMode } from './memory.js';
+import { cheapProof } from './proof.js';
 import { runGuardRedTeam, runRedTeam } from './redteam.js';
 import { SCENARIOS, scenarioById } from './scenarios.js';
 import type { IncidentSpec } from './scenarios.js';
@@ -125,6 +126,7 @@ const openApiSpec = {
     '/api/ready': { get: { tags: ['system'], summary: 'Readiness probe (checks PostgreSQL)', security: [], responses: { '200': { description: 'Ready' }, '503': { description: 'Database unavailable' } } } },
     '/api/version': { get: { tags: ['system'], summary: 'Build metadata', security: [], responses: { '200': { description: 'Commit and service name' } } } },
     '/api/config': { get: { tags: ['system'], summary: 'Effective runtime configuration', security: [], responses: { '200': { description: 'Memory mode, model, catalog versions' } } } },
+    '/api/proof': { get: { tags: ['system'], summary: 'Live Hindsight proof: api version, features and bank counts', security: [], responses: { '200': { description: 'Backend mode and probe counts' }, '502': { description: 'Live Hindsight unreachable' } } } },
     '/api/metrics': { get: { tags: ['system'], summary: 'Prometheus metrics', security: [], responses: { '200': { description: 'text/plain exposition format' } } } },
     '/api/openapi.json': { get: { tags: ['system'], summary: 'This document', security: [], responses: { '200': { description: 'OpenAPI 3.1 contract' } } } },
     '/api/catalog': { get: { tags: ['system'], summary: 'Services, actions, signatures and versions', security: [], responses: { '200': { description: 'Simulation catalog' } } } },
@@ -528,6 +530,16 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   }));
 
   app.get('/api/catalog', async () => ({ services: SERVICES, actions: ACTIONS, signatures: SIGNATURES, versions: VERSIONS }));
+
+  // ── Live proof: read-only probe of the connected memory backend. ─────────────
+  app.get('/api/proof', async (_req, reply) => {
+    try {
+      return await cheapProof(ctx.memory, ctx.bank);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Hindsight probe failed';
+      return reply.code(502).send({ mode: memoryMode(), bank: ctx.bank, at: new Date().toISOString(), probe: null, error: message });
+    }
+  });
 
   app.get('/api/scenarios', async () => SCENARIOS.map((s) => ({ id: s.id, name: s.name, tagline: s.tagline, story: s.story, size: s.timeline.length })));
 

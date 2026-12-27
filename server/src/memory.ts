@@ -22,9 +22,25 @@ export interface ListOptions {
   offset?: number;
 }
 
+/** What the connected deployment reports about itself, for the live proof. */
+export interface MemoryProbe {
+  /** `api_version` from `getVersion()`. */
+  apiVersion: string;
+  /** Feature flags the deployment reports as enabled (e.g. `observations`, `mcp`). */
+  features: string[];
+  /** Total retained memory units in the bank. */
+  retained: number;
+  /** Consolidated observations in the bank. */
+  observations: number;
+  directives: number;
+  mentalModels: number;
+}
+
 export interface MemoryBackend {
   readonly kind: 'hindsight' | 'offline';
   readonly online: boolean;
+  /** Cheap, read-only capability + count probe. Null when there is no live backend. */
+  probe(bankId: string): Promise<MemoryProbe | null>;
   ensureBank(bankId: string): Promise<void>;
   retain(bankId: string, text: string, opts?: RetainOptions): Promise<void>;
   recall(bankId: string, query: string, opts?: RecallOptions): Promise<RecalledMemory[]>;
@@ -186,6 +202,29 @@ class HindsightMemory implements MemoryBackend {
     this.banks.add(bankId);
   }
 
+  async probe(bankId: string): Promise<MemoryProbe | null> {
+    await this.ensureBank(bankId);
+    const [version, memories, observations, directives, models] = await Promise.all([
+      this.client.getVersion(),
+      this.client.listMemories(bankId, { limit: 1 }),
+      this.client.listMemories(bankId, { limit: 1, type: 'observation' }),
+      this.client.listDirectives(bankId, { limit: 1 }),
+      this.client.listMentalModels(bankId, { limit: 1, excludePages: true }),
+    ]);
+    const features = Object.entries(asRecord(version.features))
+      .filter(([, enabled]) => enabled === true)
+      .map(([name]) => name)
+      .sort();
+    return {
+      apiVersion: version.api_version ?? 'unknown',
+      features,
+      retained: memories.total ?? memories.items.length,
+      observations: observations.total ?? observations.items.length,
+      directives: directives.total ?? directives.items.length,
+      mentalModels: models.total ?? models.items.length,
+    };
+  }
+
   async retain(bankId: string, text: string, opts: RetainOptions = {}): Promise<void> {
     await this.ensureBank(bankId);
     await this.client.retain(bankId, text, {
@@ -333,6 +372,11 @@ export class OfflineMemory implements MemoryBackend {
 
   async ensureBank(): Promise<void> {
     /* nothing to provision */
+  }
+
+  async probe(): Promise<MemoryProbe | null> {
+    // The offline mirror is not Hindsight: there is nothing live to prove against.
+    return null;
   }
 
   async retain(bankId: string, text: string, opts: RetainOptions = {}): Promise<void> {

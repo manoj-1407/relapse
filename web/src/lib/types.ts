@@ -236,6 +236,23 @@ export interface RuntimeConfig {
   database?: { configured: boolean; enabled: boolean; online: boolean; error: string | null }
 }
 
+export interface MemoryProbe {
+  apiVersion: string
+  features: string[]
+  retained: number
+  observations: number
+  directives: number
+  mentalModels: number
+}
+
+export interface ProofReport {
+  mode: 'hindsight' | 'offline'
+  bank: string
+  at: string
+  probe: MemoryProbe | null
+  error?: string
+}
+
 export interface ScenarioMeta {
   id: string
   name: string

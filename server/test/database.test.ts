@@ -78,6 +78,7 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', (
     const memory: MemoryBackend = {
       kind: 'hindsight',
       online: true,
+      probe: async () => null,
       ensureBank: async () => {},
       retain: async () => {},
       recall: async () => { throw new Error('Simulated Hindsight outage'); },

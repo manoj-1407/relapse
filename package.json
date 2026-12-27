@@ -21,7 +21,8 @@
     "test:postgres": "npm run test:postgres -w server",
     "migrate": "npm run migrate -w server",
     "benchmark": "node scripts/benchmark.mjs",
-    "experiment": "node --import tsx scripts/hindsight-experiment.ts"
+    "experiment": "node --import tsx scripts/hindsight-experiment.ts",
+    "proof": "node --import tsx scripts/live-proof.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

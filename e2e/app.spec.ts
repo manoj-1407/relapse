@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
 
 /** Landing CTA opens the operator console boundary. */
 async function openConsole(page: Page) {
-  await page.getByRole('button', { name: 'Open operator console' }).click();
+  await page.getByRole('button', { name: 'Open console', exact: true }).click();
 }
 
 /** Open the console, sign in and wait for the operator shell to mount. */

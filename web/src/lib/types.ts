@@ -289,6 +289,59 @@ export interface LedgerRow {
   action: string
   outcome: Outcome
   at: string
+  provenance?: Provenance
+}
+
+export type MemorySource = 'agent' | 'human' | 'ingest'
+
+export interface Provenance {
+  recordedBy: string
+  source: MemorySource
+  redactions: number
+}
+
+export type LifecycleStatus = 'verified' | 'unverified'
+
+export interface LifecycleEntry {
+  id: string
+  serviceId: string
+  signatureId: string
+  version: string
+  action: string
+  outcome: Outcome
+  at: string
+  ageDays: number
+  status: LifecycleStatus
+  reason: string
+  recordedBy: string
+  source: MemorySource
+  redactions: number
+  reverifiedAt?: string
+}
+
+export interface Contradiction {
+  serviceId: string
+  signatureId: string
+  version: string
+  action: string
+  worked: number
+  failed: number
+  firstAt: string
+  lastAt: string
+  resolution: string
+}
+
+export interface LifecycleReport {
+  generatedAt: string
+  decayDays: number
+  total: number
+  verified: number
+  unverified: number
+  reverified: number
+  bySource: Record<MemorySource, number>
+  totalRedactions: number
+  entries: LifecycleEntry[]
+  contradictions: Contradiction[]
 }
 
 export interface MemorySnapshot {

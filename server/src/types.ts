@@ -1,5 +1,7 @@
 /** Shared domain types for Relapse. */
 
+import type { Provenance } from './ledger.js';
+
 export type Risk = 'low' | 'medium' | 'high';
 export type Tier = 'critical' | 'high' | 'standard';
 export type Severity = 'sev1' | 'sev2' | 'sev3';
@@ -59,6 +61,8 @@ export interface OutcomeMemory {
   outcome: Outcome;
   at: string;
   tier: 'experience';
+  /** Who recorded it, from where, and how many secrets were scrubbed. */
+  provenance?: Provenance;
 }
 
 export interface RecalledMemory {

@@ -10,6 +10,7 @@ const row = (over: Partial<LedgerRow>): LedgerRow => ({
   action: 'raise_pool_size',
   outcome: 'worked',
   at: 't',
+  provenance: { recordedBy: 'incident-engine', source: 'ingest', redactions: 0 },
   ...over,
 });
 

@@ -16,6 +16,7 @@ import { FIREWALL_SAMPLES, MAX_SCAN_LENGTH, scanFirewall } from './firewall.js';
 import { llmGateSnapshot } from './gate.js';
 import { buildGraph } from './graph.js';
 import { Ledger, type LedgerRow } from './ledger.js';
+import { buildLifecycle, decayDaysFromEnv } from './lifecycle.js';
 import { mountMcpHttp } from './mcp.js';
 import { getMemory, memoryMode } from './memory.js';
 import { cheapProof } from './proof.js';
@@ -253,6 +254,16 @@ const openApiSpec = {
     '/api/lessons': { get: { tags: ['memory'], summary: 'Reflect: what has on-call learned', responses: { '200': { description: 'Reflection text and sources' }, '504': { description: 'Reflection exceeded the interactive limit' } } } },
     '/api/memory': { get: { tags: ['memory'], summary: 'Inspect retained memories for the active bank', responses: { '200': { description: 'Ledger and raw memories' } } } },
     '/api/graph': { get: { tags: ['memory'], summary: 'Outcome graph for visualisation', responses: { '200': { description: 'Nodes and edges' } } } },
+    '/api/lifecycle': { get: { tags: ['memory'], summary: 'Memory lifecycle: freshness, contradictions and provenance', responses: { '200': { description: 'Lifecycle report over the exact ledger' } } } },
+    '/api/lifecycle/reverify': {
+      post: {
+        tags: ['memory'],
+        summary: 'Re-verify a belief, resetting its freshness clock',
+        description: 'Records that an operator re-confirmed a ledger row still holds. Does not fabricate a new outcome; it only resets the decay window.',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } } },
+        responses: { '200': { description: 'Re-verified' }, '404': { description: 'No such ledger row' }, '422': { description: 'Missing row id' } },
+      },
+    },
     '/api/trust': { get: { tags: ['integrity'], summary: 'Invariants, directives, mental models and observations', responses: { '200': { description: 'Memory-integrity report' } } } },
     '/api/directives': {
       post: {
@@ -480,6 +491,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const protectedPaths = new Set([
       '/api/incident', '/api/incident/stream', '/api/postmortem', '/api/reset',
       '/api/memory', '/api/graph', '/api/session', '/api/lessons',
+      '/api/lifecycle', '/api/lifecycle/reverify',
       '/api/trust', '/api/directives', '/api/mental-models', '/api/redteam',
       '/api/guard', '/api/outcome',
     ]);
@@ -971,6 +983,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
           action: row.action as string,
           outcome: row.outcome as 'worked' | 'failed',
           at: row.at ?? '',
+          provenance: { recordedBy: 'hindsight', source: 'ingest' as const, redactions: 0 },
         }));
     } catch {
       persisted = [];
@@ -982,6 +995,19 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       rows.set(key, row);
     }
     return buildGraph([...rows.values()]);
+  });
+
+  // ── Memory lifecycle: which beliefs are still fresh, which contradict, and
+  //    who recorded each one. The honesty layer over the exact ledger. ────────
+  app.get('/api/lifecycle', async () =>
+    buildLifecycle(ctx.ledger.all(), { decayDays: decayDaysFromEnv(), reverified: ctx.ledger.reverifications() }),
+  );
+
+  app.post('/api/lifecycle/reverify', async (req, reply) => {
+    const body = (req.body ?? {}) as { id?: unknown };
+    if (typeof body.id !== 'string' || !body.id.trim()) return reply.code(422).send({ error: 'provide a ledger row id to re-verify' });
+    if (!ctx.ledger.reverify(body.id)) return reply.code(404).send({ error: `no ledger row ${body.id}` });
+    return { ok: true, id: body.id };
   });
 
   app.get('/api/session', async () => ({ results: ctx.session.results, metrics: ctx.session.metrics }));

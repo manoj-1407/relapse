@@ -161,6 +161,20 @@ try {
   const scanEmpty = await post('/api/firewall/scan', { text: '   ' });
   check('POST /api/firewall/scan rejects empty (422)', scanEmpty.status === 422);
 
+  const life = await get('/api/lifecycle');
+  check(
+    'GET  /api/lifecycle (freshness + provenance)',
+    life.status === 200 && life.body.total > 0 && Array.isArray(life.body.entries) && typeof life.body.decayDays === 'number' && !!life.body.bySource,
+    life.body.decayDays ? `total=${life.body.total} sourced=${JSON.stringify(life.body.bySource)}` : '',
+  );
+
+  const targetId = life.body.entries?.[0]?.id;
+  const reverify = await post('/api/lifecycle/reverify', { id: targetId });
+  check('POST /api/lifecycle/reverify', reverify.status === 200 && reverify.body.ok === true);
+
+  const reverifyMissing = await post('/api/lifecycle/reverify', { id: 'mem_99999' });
+  check('POST /api/lifecycle/reverify rejects unknown (404)', reverifyMissing.status === 404);
+
   const reset = await post('/api/reset', {});
   check('POST /api/reset', reset.status === 200 && reset.body.ok === true);
 } catch (err) {

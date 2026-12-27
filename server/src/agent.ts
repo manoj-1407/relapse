@@ -509,13 +509,22 @@ export class Relapse {
     const now = new Date();
     const at = now.toISOString();
     const text = `On ${inc.serviceId} ${inc.version}, for '${inc.signatureId}' (${inc.symptom}), the action ${action} ${outcome}.`;
-    await this.memory.retain(this.bank, redact(text).text, {
+    const safe = redact(text);
+    await this.memory.retain(this.bank, safe.text, {
       context: 'verified incident outcome',
       tags: [`service:${inc.serviceId}`, `sig:${inc.signatureId}`, 'kind:outcome'],
       metadata: { kind: 'outcome', service: inc.serviceId, signature: inc.signatureId, version: inc.version, action, outcome, at },
       timestamp: now,
     });
-    this.ledger.add({ serviceId: inc.serviceId, signatureId: inc.signatureId, version: inc.version, action, outcome, at });
+    this.ledger.add({
+      serviceId: inc.serviceId,
+      signatureId: inc.signatureId,
+      version: inc.version,
+      action,
+      outcome,
+      at,
+      provenance: { recordedBy: 'incident-engine', source: 'ingest', redactions: safe.count },
+    });
   }
 
   /** Teach the agent a human postmortem note. Returns how many secrets were redacted. */
@@ -547,7 +556,15 @@ export class Relapse {
       metadata: { kind: 'outcome', service: subject, signature: context.signature, version: context.version, action, outcome, at, domain },
       timestamp: now,
     });
-    this.ledger.add({ serviceId: subject, signatureId: context.signature, version: context.version, action, outcome, at });
+    this.ledger.add({
+      serviceId: subject,
+      signatureId: context.signature,
+      version: context.version,
+      action,
+      outcome,
+      at,
+      provenance: { recordedBy: `${domain}-agent`, source: 'agent', redactions: count },
+    });
     let redacted = count;
     if (note && note.trim()) redacted += (await this.teach(subject, note)).redacted;
     return { redacted };

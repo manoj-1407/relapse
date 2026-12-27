@@ -118,6 +118,56 @@ describe('HTTP API', () => {
     expect(tooLong.statusCode).toBe(413);
   });
 
+  it('GET /api/lifecycle reports provenance and freshness for recorded outcomes', async () => {
+    await request({
+      method: 'POST',
+      url: '/api/outcome',
+      payload: { domain: 'ci', subject: 'pipeline-main', context: { version: 'build-7', signature: 'flaky-integration' }, action: 'retry-twice', outcome: 'worked' },
+    });
+    const res = await request({ method: 'GET', url: '/api/lifecycle' });
+    expect(res.statusCode).toBe(200);
+    const report = res.json() as {
+      total: number;
+      bySource: Record<string, number>;
+      entries: { id: string; recordedBy: string; source: string; status: string }[];
+    };
+    expect(report.total).toBeGreaterThan(0);
+    const entry = report.entries.find((e) => e.recordedBy === 'ci-agent');
+    expect(entry).toBeTruthy();
+    expect(entry?.source).toBe('agent');
+    expect(entry?.status).toBe('verified');
+    expect(report.bySource.agent).toBeGreaterThan(0);
+  });
+
+  it('POST /api/lifecycle/reverify resets a belief and rejects unknown rows', async () => {
+    await request({
+      method: 'POST',
+      url: '/api/outcome',
+      payload: { domain: 'sre', subject: 'checkout-api', context: { version: 'v2', signature: 'db-pool-exhaustion' }, action: 'raise_pool_size', outcome: 'failed' },
+    });
+    const before = (await request({ method: 'GET', url: '/api/lifecycle' })).json() as {
+      entries: { id: string; serviceId: string; action: string }[];
+    };
+    const target = before.entries.find((e) => e.serviceId === 'checkout-api' && e.action === 'raise_pool_size');
+    expect(target).toBeTruthy();
+
+    const ok = await request({ method: 'POST', url: '/api/lifecycle/reverify', payload: { id: target?.id } });
+    expect(ok.statusCode).toBe(200);
+    expect((ok.json() as { ok: boolean }).ok).toBe(true);
+
+    const after = (await request({ method: 'GET', url: '/api/lifecycle' })).json() as {
+      reverified: number;
+      entries: { id: string; reverifiedAt?: string }[];
+    };
+    expect(after.reverified).toBeGreaterThan(0);
+    expect(after.entries.find((e) => e.id === target?.id)?.reverifiedAt).toBeTruthy();
+
+    const missing = await request({ method: 'POST', url: '/api/lifecycle/reverify', payload: { id: 'mem_99999' } });
+    expect(missing.statusCode).toBe(404);
+    const empty = await request({ method: 'POST', url: '/api/lifecycle/reverify', payload: {} });
+    expect(empty.statusCode).toBe(422);
+  });
+
   it('sets production security headers on every response', async () => {
     const res = await request({ method: 'GET', url: '/api/health' });
     const csp = res.headers['content-security-policy'] as string;

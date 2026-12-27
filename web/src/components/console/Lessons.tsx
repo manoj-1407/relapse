@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
-import { BookOpen, GraduationCap, Lightbulb, RefreshCw, Send, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { BookOpen, GraduationCap, Lightbulb, Mic, RefreshCw, Send, Sparkles } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
-import { relTime } from '../../lib/format'
+import { cn, relTime } from '../../lib/format'
 import type { Lessons, MemorySnapshot } from '../../lib/types'
 import { Panel, Pill } from '../ui/Primitives'
 import { SkeletonText } from '../ui/Skeleton'
@@ -69,6 +69,49 @@ export function ReflectPanel({ refreshKey = 0, onRefreshed }: { refreshKey?: num
 }
 
 /* ── Teach ─────────────────────────────────────────────────────────────────── */
+
+/**
+ * Minimal typings for the Web Speech API. `SpeechRecognition` is not in the
+ * standard DOM lib, so we declare only the surface we use.
+ */
+interface SpeechResultAlternative {
+  transcript: string
+}
+interface SpeechResult {
+  readonly isFinal: boolean
+  readonly length: number
+  [index: number]: SpeechResultAlternative
+}
+interface SpeechResultList {
+  readonly length: number
+  [index: number]: SpeechResult
+}
+interface SpeechRecognitionEventLike {
+  resultIndex: number
+  results: SpeechResultList
+}
+interface SpeechRecognitionLike {
+  lang: string
+  continuous: boolean
+  interimResults: boolean
+  start: () => void
+  stop: () => void
+  abort: () => void
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null
+  onerror: ((event: { error: string }) => void) | null
+  onend: (() => void) | null
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike
+
+/** The browser's speech recognizer, or null where the API is absent. */
+function speechRecognitionCtor(): SpeechRecognitionCtor | null {
+  const scope = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor
+    webkitSpeechRecognition?: SpeechRecognitionCtor
+  }
+  return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null
+}
+
 export function TeachPanel({ onTaught }: { onTaught: () => void }) {
   const { catalog } = useApp()
   const services = catalog?.services.map((s) => s.id) ?? []
@@ -76,10 +119,61 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
   const [text, setText] = useState('')
   const [status, setStatus] = useState<'idle' | 'sending' | 'ok' | 'error'>('idle')
   const [redacted, setRedacted] = useState(0)
+  const [listening, setListening] = useState(false)
+  const [dictationNote, setDictationNote] = useState<string | null>(null)
+  const [canDictate] = useState(() => speechRecognitionCtor() !== null)
+  const recognition = useRef<SpeechRecognitionLike | null>(null)
 
   useEffect(() => {
     if (services.length && !services.includes(serviceId)) setServiceId(services[0]!)
   }, [services, serviceId])
+
+  // Stop any active recognizer when the panel unmounts.
+  useEffect(() => () => recognition.current?.abort(), [])
+
+  const toggleDictation = () => {
+    if (recognition.current) {
+      recognition.current.stop()
+      return
+    }
+    const Ctor = speechRecognitionCtor()
+    if (!Ctor) {
+      setDictationNote("This browser has no speech recognition. Type the note instead — it takes the same path.")
+      return
+    }
+    try {
+      const engine = new Ctor()
+      engine.lang = navigator.language || 'en-US'
+      engine.continuous = true
+      engine.interimResults = false
+      engine.onresult = (event) => {
+        let said = ''
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          const result = event.results[i]
+          if (result?.isFinal) said += result[0]?.transcript ?? ''
+        }
+        const cleaned = said.trim()
+        if (cleaned) setText((current) => `${current ? `${current} ` : ''}${cleaned}`.slice(0, 4000))
+      }
+      engine.onerror = (event) => {
+        setDictationNote(event.error === 'not-allowed' ? 'Microphone permission was blocked.' : `Dictation stopped (${event.error}).`)
+        recognition.current = null
+        setListening(false)
+      }
+      engine.onend = () => {
+        recognition.current = null
+        setListening(false)
+      }
+      recognition.current = engine
+      setDictationNote(null)
+      setListening(true)
+      engine.start()
+    } catch {
+      setDictationNote('Could not start dictation in this browser.')
+      recognition.current = null
+      setListening(false)
+    }
+  }
 
   const submit = async () => {
     if (text.trim().length < 8) return
@@ -111,6 +205,15 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
             ))}
           </select>
           <span className="text-[11.5px] text-faint">Scoped to this service.</span>
+          <button
+            type="button"
+            className={cn('btn btn-sm ml-auto', listening && 'btn-primary')}
+            onClick={toggleDictation}
+            disabled={!canDictate}
+            title={canDictate ? 'Dictate the note with your voice' : 'Speech recognition is not available in this browser'}
+          >
+            <Mic size={13} className={listening ? 'animate-pulse' : ''} /> {listening ? 'Stop dictation' : 'Dictate'}
+          </button>
         </div>
         <textarea
           maxLength={4000}
@@ -119,6 +222,11 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
+        {(dictationNote || (!canDictate && !listening)) && (
+          <p className="text-[11.5px] text-faint">
+            {dictationNote ?? "Speech recognition isn't available in this browser — type the note instead."}
+          </p>
+        )}
         <div className="flex items-center justify-between gap-3">
           <span className="text-[11.5px] text-faint">
             {status === 'ok'
@@ -133,6 +241,9 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
             <Send size={13} /> {status === 'sending' ? 'Retaining…' : 'Retain note'}
           </button>
         </div>
+        <p className="text-[11px] leading-relaxed text-faint">
+          Dictation only fills this box. The note is still redacted and stored as an unverified assertion, so the guard never treats it as proven.
+        </p>
       </div>
     </Panel>
   )

@@ -78,6 +78,7 @@ test('operator can replay a scenario and inspect memory views', async ({ page })
 
   await page.getByRole('tab', { name: /Learning journal/ }).click();
   await expect(page.getByText('Ask the agent what it has learned')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Dictate/ })).toBeVisible();
 
   await page.getByRole('tab', { name: /Weekly digest/ }).click();
   await expect(page.getByText('Service reliability scorecard')).toBeVisible({ timeout: 30_000 });

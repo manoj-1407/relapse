@@ -647,6 +647,57 @@ export interface ApprovalEntry {
   decisionReason?: string
 }
 
+/* ── Agent Guard: guard one action, then record what happened ─────────────── */
+
+/** One proposed action an agent asks the guard to clear before it runs. */
+export interface GuardRequest {
+  domain: BenchDomain
+  /** The thing acting: a service, a repository, a pipeline. */
+  subject: string
+  context: { version: string; signature: string; env?: GuardEnv }
+  proposedAction: string
+}
+
+/** One piece of evidence behind a verdict. */
+export interface GuardEvidence {
+  id: string
+  class: EvidenceClass
+  text: string
+  version?: string
+  at?: string
+}
+
+/** The policy rule (or memory) that tightened a verdict, and whether a human is required. */
+export interface GuardPolicyNote {
+  rule: PolicyRule | 'memory'
+  requiresApproval: boolean
+}
+
+/** The guard's answer: a verdict, why, the evidence and safer alternatives. */
+export interface GuardResult {
+  verdict: GuardVerdict
+  action: string
+  subject: string
+  version: string
+  reason: string
+  evidence: GuardEvidence[]
+  /** Actions verified to work on this version, best-first. Never the proposed action. */
+  alternatives: string[]
+  memoryMode: 'hindsight' | 'offline'
+  requestId: string
+  policy?: GuardPolicyNote
+}
+
+/** An agent reports what actually happened after a guarded action ran. */
+export interface GuardOutcome {
+  domain: BenchDomain
+  subject: string
+  context: { version: string; signature: string }
+  action: string
+  outcome: Outcome
+  note?: string
+}
+
 /* ── Weekly digest + reliability scorecard (server/src/digest.ts) ──────────── */
 
 export interface DigestFailingAction {

@@ -8,6 +8,9 @@ import type {
   FirewallReport,
   FirewallSample,
   Graph,
+  GuardOutcome,
+  GuardRequest,
+  GuardResult,
   IncidentResponse,
   IncidentSpec,
   Lessons,
@@ -71,6 +74,8 @@ export const api = {
   digest: () => get<DigestResponse>('/api/digest'),
   digestSlack: () => post<DigestSlackResult>('/api/digest/slack', {}),
   policy: () => get<Policy>('/api/policy'),
+  guard: (body: GuardRequest) => post<GuardResult>('/api/guard', body),
+  guardOutcome: (body: GuardOutcome) => post<{ ok: boolean; redacted: number }>('/api/outcome', body),
   approvals: () => get<{ pending: ApprovalEntry[]; entries: ApprovalEntry[] }>('/api/approvals'),
   decideApproval: (body: { id: string; decision: 'approve' | 'deny'; approver: string; reason: string }) =>
     post<{ ok: boolean; entry: ApprovalEntry }>('/api/approvals/decide', body),

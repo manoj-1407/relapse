@@ -52,7 +52,7 @@ export const api = {
   lessons: () => get<Lessons>('/api/lessons'),
   incident: (spec: IncidentSpec) => post<IncidentResponse>('/api/incident', spec),
   postmortem: (body: { serviceId: string; text: string }) =>
-    post<{ ok: boolean; serviceId: string }>('/api/postmortem', body),
+    post<{ ok: boolean; serviceId: string; redacted: number }>('/api/postmortem', body),
   scenario: (id: string) => post<ScenarioRun>('/api/scenario', { id }),
   demoRun: (scenarioId: string) => post<ScenarioRun & { demo: boolean }>('/api/demo/run', { scenarioId }),
   reset: () => post<{ ok: boolean; bank: string }>('/api/reset', {}),

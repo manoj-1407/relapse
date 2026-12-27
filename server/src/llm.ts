@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import { config } from './config.js';
+import { redact } from './redact.js';
 
 export interface LlmChoice {
   action: string;
@@ -7,6 +8,8 @@ export interface LlmChoice {
   tokens: number;
   model: string;
   source: 'model' | 'offline' | 'fallback';
+  /** Secrets/PII removed from the prompt before it was sent to the provider. */
+  redactions: number;
 }
 
 export interface LlmContext {
@@ -29,24 +32,29 @@ function openai(): OpenAI {
   return client;
 }
 
-function buildPrompt(ctx: LlmContext): string {
-  return [
+function buildPrompt(ctx: LlmContext): { prompt: string; redactions: number } {
+  const symptom = redact(ctx.symptom);
+  const errorPattern = redact(ctx.errorPattern);
+  const notes = ctx.notes.map((note) => redact(note));
+  const redactions = symptom.count + errorPattern.count + notes.reduce((sum, note) => sum + note.count, 0);
+  const prompt = [
     'You are the decision core of an on-call SRE agent. Choose exactly one remediation action.',
     '',
     `Service: ${ctx.service} (version ${ctx.version})`,
     `Signature: ${ctx.signature}`,
-    `Symptom: ${ctx.symptom}`,
-    `Representative log: ${ctx.errorPattern}`,
+    `Symptom: ${symptom.text}`,
+    `Representative log: ${errorPattern.text}`,
     '',
     'Allowed actions (id: description):',
     ...Object.entries(ctx.allowed).map(([id, description]) => `- ${id}: ${description}`),
     '',
     ctx.banned.length ? `FORBIDDEN actions: ${ctx.banned.join(', ')}. Never select one.` : 'No actions are currently forbidden.',
     ctx.stale.length ? `Previously worked on older versions only: ${ctx.stale.join(', ')}.` : '',
-    ctx.notes.length ? `Postmortem notes:\n${ctx.notes.map((note) => `- ${note}`).join('\n')}` : '',
+    notes.length ? `Postmortem notes:\n${notes.map((note) => `- ${note.text}`).join('\n')}` : '',
     '',
     'Return strict JSON: {"action":"<allowed action id>","reason":"<one sentence>"}.',
   ].filter(Boolean).join('\n');
+  return { prompt, redactions };
 }
 
 function offlineChoose(ctx: LlmContext, source: LlmChoice['source'] = 'offline'): LlmChoice {
@@ -69,12 +77,12 @@ function offlineChoose(ctx: LlmContext, source: LlmChoice['source'] = 'offline')
       : previouslySuccessful.includes(action)
         ? `${label} worked on an earlier version and is being retried cautiously.`
         : `${label} is the next untried action; ${ctx.banned.length} action(s) are blocked by evidence.`;
-  return { action, reason, tokens: 0, model: source === 'fallback' ? 'heuristic-after-llm-error' : 'offline-heuristic', source };
+  return { action, reason, tokens: 0, model: source === 'fallback' ? 'heuristic-after-llm-error' : 'offline-heuristic', source, redactions: 0 };
 }
 
 export async function chooseAction(ctx: LlmContext): Promise<LlmChoice> {
   if (!config.llmOnline) return offlineChoose(ctx);
-  const prompt = buildPrompt(ctx);
+  const { prompt, redactions } = buildPrompt(ctx);
   const models = [config.llm.model, config.llm.fallbackModel].filter((model, index, all) => model && all.indexOf(model) === index);
 
   for (const model of models) {
@@ -95,11 +103,12 @@ export async function chooseAction(ctx: LlmContext): Promise<LlmChoice> {
         tokens: response.usage?.total_tokens ?? 0,
         model,
         source: 'model',
+        redactions,
       };
     } catch {
       continue;
     }
   }
 
-  return offlineChoose(ctx, 'fallback');
+  return { ...offlineChoose(ctx, 'fallback'), redactions };
 }

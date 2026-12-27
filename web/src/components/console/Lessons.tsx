@@ -75,6 +75,7 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
   const [serviceId, setServiceId] = useState(services[0] ?? 'checkout-api')
   const [text, setText] = useState('')
   const [status, setStatus] = useState<'idle' | 'sending' | 'ok' | 'error'>('idle')
+  const [redacted, setRedacted] = useState(0)
 
   useEffect(() => {
     if (services.length && !services.includes(serviceId)) setServiceId(services[0]!)
@@ -84,7 +85,8 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
     if (text.trim().length < 8) return
     setStatus('sending')
     try {
-      await api.postmortem({ serviceId, text: text.trim() })
+      const res = await api.postmortem({ serviceId, text: text.trim() })
+      setRedacted(res.redacted ?? 0)
       setStatus('ok')
       setText('')
       onTaught()
@@ -120,7 +122,9 @@ export function TeachPanel({ onTaught }: { onTaught: () => void }) {
         <div className="flex items-center justify-between gap-3">
           <span className="text-[11.5px] text-faint">
             {status === 'ok'
-              ? 'Retained. The agent will recall this next time.'
+              ? redacted > 0
+                ? `Retained. ${redacted} secret${redacted === 1 ? '' : 's'} redacted before storage.`
+                : 'Retained. The agent will recall this next time.'
               : status === 'error'
                 ? 'Could not reach the API.'
                 : `${text.trim().length} chars · minimum 8`}

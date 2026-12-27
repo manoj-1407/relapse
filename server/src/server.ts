@@ -478,8 +478,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (text.length < 8 || text.length > 4000) return reply.code(422).send({ error: 'note must be between 8 and 4000 characters' });
     if (typeof body?.serviceId !== 'string' || !SERVICES.some((s) => s.id === body.serviceId)) return reply.code(422).send({ error: 'unknown service' });
     const serviceId = body.serviceId;
-    await ctx.agent.teach(serviceId, text);
-    return { ok: true, serviceId };
+    const { redacted } = await ctx.agent.teach(serviceId, text);
+    return { ok: true, serviceId, redacted };
   });
 
   // ── Reflect: what has on-call learned? ──────────────────────────────────────

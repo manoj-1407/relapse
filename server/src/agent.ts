@@ -5,6 +5,7 @@ import type { Ledger, LedgerRow } from './ledger.js';
 import { chooseAction } from './llm.js';
 import { INVARIANTS } from './memory.js';
 import type { MemoryBackend } from './memory.js';
+import { redact } from './redact.js';
 import type { Assertion, Decision, Directive, Incident, IntegrityReport, MentalModel, Outcome, RecalledMemory, TraceStep, TrustReport } from './types.js';
 
 const CONFIDENCE = { memory: 0.98, transfer: 0.72, model: 0.58, offline: 0.5, policy: 0.9 } as const;
@@ -219,6 +220,7 @@ export class Relapse {
         latencyMs: Date.now() - t0,
         model: choice.model,
         memoryUsed: false,
+        redactions: choice.redactions,
         trace,
       };
     }
@@ -371,6 +373,7 @@ export class Relapse {
       latencyMs: Date.now() - t0,
       model: choice.model,
       memoryUsed: true,
+      redactions: choice.redactions,
       trace,
     };
   }
@@ -385,7 +388,7 @@ export class Relapse {
     const now = new Date();
     const at = now.toISOString();
     const text = `On ${inc.serviceId} ${inc.version}, for '${inc.signatureId}' (${inc.symptom}), the action ${action} ${outcome}.`;
-    await this.memory.retain(this.bank, text, {
+    await this.memory.retain(this.bank, redact(text).text, {
       context: 'verified incident outcome',
       tags: [`service:${inc.serviceId}`, `sig:${inc.signatureId}`, 'kind:outcome'],
       metadata: { kind: 'outcome', service: inc.serviceId, signature: inc.signatureId, version: inc.version, action, outcome, at },
@@ -394,14 +397,16 @@ export class Relapse {
     this.ledger.add({ serviceId: inc.serviceId, signatureId: inc.signatureId, version: inc.version, action, outcome, at });
   }
 
-  /** Teach the agent a human postmortem note. */
-  async teach(serviceId: string, text: string): Promise<void> {
-    await this.memory.retain(this.bank, text, {
+  /** Teach the agent a human postmortem note. Returns how many secrets were redacted. */
+  async teach(serviceId: string, text: string): Promise<{ redacted: number }> {
+    const { text: safe, count } = redact(text);
+    await this.memory.retain(this.bank, safe, {
       context: 'incident postmortem',
       tags: [`service:${serviceId}`, 'kind:note'],
       metadata: { kind: 'note', service: serviceId },
       timestamp: new Date(),
     });
+    return { redacted: count };
   }
 
   /** Ask Hindsight to reflect on everything on-call has learned so far. */

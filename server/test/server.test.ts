@@ -56,6 +56,14 @@ describe('HTTP API', () => {
     expect(typeof res.json().commit).toBe('string');
   });
 
+  it('GET /api/repeatbench serves the committed leaderboard', async () => {
+    const res = await request({ method: 'GET', url: '/api/repeatbench' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { scenarioCount: number; agents: { agent: string }[] };
+    expect(body.scenarioCount).toBeGreaterThanOrEqual(40);
+    expect(body.agents.map((a) => a.agent)).toEqual(['stateless', 'naive-memory', 'relapse-guard']);
+  });
+
   it('sets production security headers on every response', async () => {
     const res = await request({ method: 'GET', url: '/api/health' });
     const csp = res.headers['content-security-policy'] as string;

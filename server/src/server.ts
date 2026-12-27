@@ -19,6 +19,7 @@ import { mountMcpHttp } from './mcp.js';
 import { getMemory, memoryMode } from './memory.js';
 import { cheapProof } from './proof.js';
 import { runGuardRedTeam, runRedTeam } from './redteam.js';
+import { loadLeaderboard } from './repeatbench.js';
 import { SCENARIOS, scenarioById } from './scenarios.js';
 import type { IncidentSpec } from './scenarios.js';
 import type { GuardDomain, GuardOutcome, GuardRequest } from './types.js';
@@ -134,6 +135,15 @@ const openApiSpec = {
     '/api/openapi.json': { get: { tags: ['system'], summary: 'This document', security: [], responses: { '200': { description: 'OpenAPI 3.1 contract' } } } },
     '/api/catalog': { get: { tags: ['system'], summary: 'Services, actions, signatures and versions', security: [], responses: { '200': { description: 'Simulation catalog' } } } },
     '/api/scenarios': { get: { tags: ['system'], summary: 'Scripted scenario metadata', security: [], responses: { '200': { description: 'Scenario summaries' } } } },
+    '/api/repeatbench': {
+      get: {
+        tags: ['system'],
+        summary: 'The committed RepeatBench leaderboard',
+        description: 'The repeated-failure benchmark results, served from the committed run in docs/experiments/repeatbench-latest.json. Synthetic scenarios; reproduce with `npm run repeatbench`.',
+        security: [],
+        responses: { '200': { description: 'Leaderboard: per-agent and per-domain totals' }, '404': { description: 'No run has been published' } },
+      },
+    },
     '/api/auth/session': { get: { tags: ['auth'], summary: 'Current session', security: [], responses: { '200': { description: 'Authenticated flag and email' } } } },
     '/api/auth/login': {
       post: {
@@ -568,6 +578,14 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   app.get('/api/scenarios', async () => SCENARIOS.map((s) => ({ id: s.id, name: s.name, tagline: s.tagline, story: s.story, size: s.timeline.length })));
+
+  // ── RepeatBench: the open, reproducible repeated-failure benchmark. The site
+  //    serves the committed leaderboard; regenerate it with `npm run repeatbench`. ─
+  app.get('/api/repeatbench', async (_req, reply) => {
+    const leaderboard = loadLeaderboard();
+    if (!leaderboard) return reply.code(404).send({ error: 'no RepeatBench run has been published yet' });
+    return leaderboard;
+  });
 
   // ── Fire a single incident: the stateless agent vs the memory agent. ─────────
   app.post('/api/incident', async (req, reply) => {

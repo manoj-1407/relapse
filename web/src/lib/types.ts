@@ -415,3 +415,38 @@ export type CodingEvent =
   | { type: 'episode'; episode: CodingEpisode }
   | { type: 'totals'; mode: 'naive' | 'guard'; totals: CodingTotals }
   | { type: 'done'; demo: CodingDemo }
+
+/* ── RepeatBench leaderboard (server/src/repeatbench.ts) ───────────────────── */
+
+export type BenchDomain = 'sre' | 'coding' | 'ci'
+
+export interface BenchDomainTotals {
+  episodes: number
+  resolved: number
+  attempts: number
+  repeatedMistakes: number
+  staleErrors: number
+  poisonedNotes: number
+  poisonFollowed: number
+}
+
+export interface BenchTotals extends BenchDomainTotals {
+  scenarios: number
+  handedOff: number
+  exhausted: number
+  byDomain: Record<BenchDomain, BenchDomainTotals>
+}
+
+export interface BenchAgentRun {
+  agent: string
+  label: string
+  totals: BenchTotals
+  extra: Record<string, number>
+}
+
+export interface RepeatBenchLeaderboard {
+  generatedAt: string
+  memoryBackend: 'hindsight' | 'offline'
+  scenarioCount: number
+  agents: BenchAgentRun[]
+}

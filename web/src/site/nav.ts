@@ -13,6 +13,7 @@ export const PRIMARY_NAV: NavLink[] = [
   { label: 'How it works', to: '/how-it-works' },
   { label: 'Live proof', to: '/demo' },
   { label: 'Trust', to: '/trust' },
+  { label: 'Benchmark', to: '/benchmark' },
   { label: 'Architecture', to: '/architecture' },
   { label: 'Use cases', to: '/use-cases' },
   { label: 'Docs', to: '/docs' },
@@ -37,6 +38,7 @@ export const FOOTER_GROUPS: { title: string; links: NavLink[] }[] = [
     title: 'Trust',
     links: [
       { label: 'Evidence model', to: '/trust' },
+      { label: 'RepeatBench', to: '/benchmark' },
       { label: 'Security', to: '/security' },
       { label: 'Impact', to: '/impact' },
       { label: 'System status', to: '/status' },

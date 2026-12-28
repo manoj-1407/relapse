@@ -21,9 +21,11 @@ services:
         value: production
       - key: TRUST_PROXY
         value: "1"
-      # Production stays login-gated. Set to "1" only for an open, per-visitor sandbox demo.
+      # Open, per-visitor sandbox demo: the judge tour, console, guard and
+      # firewall are public and each visitor gets an isolated sandbox. Set to
+      # "0" to require the operator login below instead.
       - key: RELAPSE_PUBLIC_DEMO
-        value: "0"
+        value: "1"
       - key: RELAPSE_ADMIN_EMAIL
         sync: false
       - key: RELAPSE_ADMIN_PASSWORD_SALT

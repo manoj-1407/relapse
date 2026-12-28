@@ -63,8 +63,6 @@ export function CommandPalette() {
     const nav: Item[] = [
       { id: '/', label: 'Home', group: 'Go to', icon: <LayoutDashboard size={15} />, run: go('/') },
       { id: '/console', label: 'Operator console', hint: 'Incident lab, memory graph, integrity lab', group: 'Go to', icon: <LayoutDashboard size={15} />, run: go('/console') },
-      { id: '/demo', label: 'Live proof', hint: 'Run a scripted incident', group: 'Go to', icon: <LayoutDashboard size={15} />, run: go('/demo') },
-      { id: '/docs/api', label: 'API explorer', hint: 'Call the live API', group: 'Go to', icon: <LayoutDashboard size={15} />, run: go('/docs/api') },
       { id: GITHUB_URL, label: 'Source on GitHub', group: 'External', icon: <GitBranch size={15} />, run: go(GITHUB_URL) },
       { id: 'theme', label: 'Toggle theme', group: 'Action', icon: <Moon size={15} />, run: () => theme.toggle() },
     ]
@@ -90,7 +88,15 @@ export function CommandPalette() {
           { id: 'c-method', label: 'How it works', hint: 'The evidence-to-constraint method', group: 'Console', icon: <TerminalSquare size={15} />, run: go('/console/method') },
         ]
       : []
-    return [...nav, ...consoleItems, ...pages]
+    // De-duplicate by id: a page reachable from more than one list (e.g. the
+    // console and a content page) must appear once — duplicate ids would also
+    // collide as React keys.
+    const seen = new Set<string>()
+    return [...nav, ...consoleItems, ...pages].filter((item) => {
+      if (seen.has(item.id)) return false
+      seen.add(item.id)
+      return true
+    })
   }, [path])
 
   const filtered = useMemo(() => {

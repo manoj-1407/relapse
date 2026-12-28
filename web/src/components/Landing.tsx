@@ -32,7 +32,8 @@ export function Landing() {
   const { config, session, signOut } = useApp()
   const [open, setOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
-  const signedIn = session?.authenticated ?? false
+  const publicDemo = session?.publicDemo ?? false
+  const signedIn = (session?.authenticated ?? false) && !publicDemo
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12)
@@ -95,7 +96,7 @@ export function Landing() {
               <ExternalLink size={16} />
             </a>
             <ThemeToggle />
-            {signedIn ? (
+            {publicDemo ? null : signedIn ? (
               <button type="button" onClick={() => void signOut()} title={session?.email ?? 'Sign out'} className="btn btn-sm hidden md:inline-flex">
                 <LogOut size={13} /> Sign out
               </button>
@@ -149,7 +150,7 @@ export function Landing() {
               <button type="button" onClick={toTour} className="btn mt-2 justify-center">
                 <Play size={14} /> Watch the 90-second story
               </button>
-              {signedIn ? (
+              {publicDemo ? null : signedIn ? (
                 <button type="button" onClick={() => void signOut()} className="btn justify-center">
                   <LogOut size={14} /> Sign out
                 </button>

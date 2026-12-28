@@ -14,7 +14,8 @@ export function SiteHeader() {
   const path = usePathname()
   const { config, session, signOut } = useApp()
   const [open, setOpen] = useState(false)
-  const signedIn = session?.authenticated ?? false
+  const publicDemo = session?.publicDemo ?? false
+  const signedIn = (session?.authenticated ?? false) && !publicDemo
 
   const go = (to: string) => {
     setOpen(false)
@@ -74,7 +75,7 @@ export function SiteHeader() {
             <ExternalLink size={16} />
           </a>
           <ThemeToggle />
-          {signedIn ? (
+          {publicDemo ? null : signedIn ? (
             <button type="button" onClick={() => void signOut()} title={session?.email ?? 'Sign out'} className="btn btn-ghost btn-sm hidden sm:inline-flex">
               <LogOut size={13} /> Sign out
             </button>
@@ -114,7 +115,7 @@ export function SiteHeader() {
                 {link.label}
               </button>
             ))}
-            {signedIn ? (
+            {publicDemo ? null : signedIn ? (
               <button type="button" onClick={() => void signOut()} className="btn mt-1 justify-center">
                 <LogOut size={14} /> Sign out
               </button>

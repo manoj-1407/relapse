@@ -29,6 +29,7 @@ export const FOOTER_GROUPS: { title: string; links: NavLink[] }[] = [
       { label: 'Overview', to: '/product' },
       { label: 'Why Relapse', to: '/compare' },
       { label: 'How it works', to: '/how-it-works' },
+      { label: 'Agent Guard', to: '/guard' },
       { label: 'Live proof', to: '/demo' },
       { label: 'Architecture', to: '/architecture' },
       { label: 'Integrations', to: '/integrations' },

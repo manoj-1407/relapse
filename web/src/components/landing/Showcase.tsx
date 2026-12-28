@@ -11,7 +11,7 @@ import {
   ShieldAlert,
   Timer,
 } from 'lucide-react'
-import { usePrefersReducedMotion } from '../../lib/hooks'
+import { navigate, usePrefersReducedMotion } from '../../lib/hooks'
 import { cn } from '../../lib/format'
 import { Reveal } from '../ui/Primitives'
 
@@ -120,6 +120,9 @@ export function Showcase({ onConsole }: { onConsole: () => void }) {
               ))}
               <button type="button" className="btn btn-primary mt-1 justify-center" onClick={onConsole}>
                 Explore the live console <ArrowRight size={14} />
+              </button>
+              <button type="button" className="btn mt-1 justify-center" onClick={() => navigate('/guard')}>
+                Ask Agent Guard <ArrowRight size={14} />
               </button>
             </div>
 

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { AlertTriangle, ArrowRight, BadgeCheck, Ban, Check, Clock, Play, RotateCcw, ShieldCheck, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
+import { navigate } from '../../lib/hooks'
 import type { BenchDomain, EvidenceClass, GuardEnv, GuardRequest, GuardResult, GuardVerdict } from '../../lib/types'
 import { Panel, Pill, Segmented, type Tone } from '../ui/Primitives'
 
@@ -177,7 +178,15 @@ export function GuardLab() {
       </Panel>
 
       <div className="space-y-5">
-        {err && <p role="alert" className="rounded-xl border border-[var(--bad)]/40 bg-[color-mix(in_oklab,var(--bad)_12%,transparent)] px-4 py-3 text-xs text-[var(--bad)]">{err}</p>}
+        {err && (/(authenticat|not configured|401|503)/i.test(err) ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)] px-4 py-3 text-xs">
+            <Pill tone="warn">Operator session required</Pill>
+            <span className="text-muted">This deployment runs the guard behind a login. Sign in to guard a live action.</span>
+            <button className="btn btn-sm btn-primary" onClick={() => navigate('/login')}>Sign in</button>
+          </div>
+        ) : (
+          <p role="alert" className="rounded-xl border border-[var(--bad)]/40 bg-[color-mix(in_oklab,var(--bad)_12%,transparent)] px-4 py-3 text-xs text-[var(--bad)]">{err}</p>
+        ))}
         {!result && !err && (
           <Panel title="Waiting for a call" subtitle="Compose a request and the guard returns a verdict with the evidence behind it." icon={<ShieldCheck size={15} />}>
             <div className="grid gap-3 sm:grid-cols-2">

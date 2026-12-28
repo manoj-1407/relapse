@@ -41,3 +41,30 @@ test('agent guard: records an outcome and the next verdict flips from allow to b
 
   expect(errors).toEqual([]);
 });
+
+test('the public Agent Guard page guards an action with no login', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+
+  const tag = Date.now();
+  const subject = `e2e-public-guard-${tag}`;
+  const signature = `e2e-public-sig-${tag}`;
+  const action = `e2e_public_probe_${tag}`;
+
+  await page.goto('/guard');
+  await expect(page.getByRole('heading', { name: /Ask the guard/ })).toBeVisible({ timeout: 60_000 });
+
+  await page.getByLabel('Subject').fill(subject);
+  await page.getByLabel('Failure signature').fill(signature);
+  await page.getByLabel('Version').fill('v9');
+  await page.getByLabel('Proposed action').fill(action);
+  await page.getByRole('button', { name: /Ask Agent Guard/ }).click();
+
+  await expect(page.getByText('ALLOW', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+
+  await page.getByRole('button', { name: /It failed/ }).click();
+  await expect(page.getByText('BLOCK', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+
+  expect(errors).toEqual([]);
+});

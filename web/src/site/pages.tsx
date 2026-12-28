@@ -624,7 +624,7 @@ const DOC_LINKS = [
   { icon: <Database size={18} />, title: 'PostgreSQL rollout', body: 'Schema, restricted runtime role, row-level security and the migration path to a transactional source of truth.', href: `${GITHUB_URL}/blob/main/docs/postgres-rollout.md` },
   { icon: <FileCheck2 size={18} />, title: 'Data integrity', body: 'Why retention completes before the ledger is updated, and how a failed remote write cannot masquerade as a local success.', href: `${GITHUB_URL}/blob/main/docs/data-integrity.md` },
   { icon: <Gauge size={18} />, title: 'Benchmark methodology', body: 'What the deterministic benchmark measures, and why it is a regression comparison rather than a production load test.', href: `${GITHUB_URL}/blob/main/docs/benchmarking.md` },
-  { icon: <GitCommit size={18} />, title: 'Experiment: version conflation', body: 'The finding Relapse brings back to Hindsight: consolidation needs a scoping contract.', href: `${GITHUB_URL}/blob/main/docs/experiments/hindsight-version-conflation.md` },
+  { icon: <GitCommit size={18} />, title: 'Experiment: version conflation', body: 'The finding Relapse brings back to Hindsight: consolidation needs a scoping contract.', href: `${GITHUB_URL}/blob/main/docs/experiments/hindsight-version-conflation-offline.md` },
 ]
 
 function DocsPage() {
@@ -757,7 +757,7 @@ function ChangelogPage() {
 const POSTS = [
   { icon: <ShieldCheck size={18} />, tag: 'Trust', title: 'Why only verified outcomes may ban a fix', body: 'A memory an attacker can rewrite is a liability. Here is the trust order, and a live attack that fails against it.', to: '/trust' },
   { icon: <Brain size={18} />, tag: 'Design', title: 'Memory that constrains the action space', body: 'Retrieval makes prompts longer. A policy makes the options fewer. The difference is what the agent is allowed to do next.', to: '/how-it-works' },
-  { icon: <Database size={18} />, tag: 'Hindsight', title: 'A finding for consolidation: scope by version', body: 'A v1 failure and a v2 success can merge into one wrong belief. The lesson we bring back to Hindsight.', to: `${GITHUB_URL}/blob/main/docs/experiments/hindsight-version-conflation.md` },
+  { icon: <Database size={18} />, tag: 'Hindsight', title: 'A finding for consolidation: scope by version', body: 'A v1 failure and a v2 success can merge into one wrong belief. The lesson we bring back to Hindsight.', to: `${GITHUB_URL}/blob/main/docs/experiments/hindsight-version-conflation-offline.md` },
 ]
 
 function BlogPage() {

@@ -1,3 +1,7 @@
+> **OFFLINE MIRROR, NOT HINDSIGHT.** This report was produced by the deterministic offline
+> memory adapter, not by Hindsight. It is a reproducible control, not evidence of Hindsight
+> behaviour. Run `HINDSIGHT_API_KEY=... npm run experiment` for a live report.
+
 # Hindsight experiment: does consolidated memory conflate service versions?
 
 _Generated 2026-12-27T14:45:58.565Z · backend: offline_

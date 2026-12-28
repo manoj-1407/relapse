@@ -188,6 +188,14 @@ async function main(): Promise<void> {
   const decisionsCorrect = control.decision.banned && scoped.decision.banned
 
   const lines = [
+    ...(mode === 'offline'
+      ? [
+          '> **OFFLINE MIRROR, NOT HINDSIGHT.** This report was produced by the deterministic offline',
+          '> memory adapter, not by Hindsight. It is a reproducible control, not evidence of Hindsight',
+          '> behaviour. Run `HINDSIGHT_API_KEY=... npm run experiment` for a live report.',
+          '',
+        ]
+      : []),
     '# Hindsight experiment: does consolidated memory conflate service versions?',
     '',
     `_Generated ${new Date().toISOString()} · backend: ${mode}_`,
@@ -238,7 +246,9 @@ async function main(): Promise<void> {
 
   const dir = resolve(process.cwd(), 'docs', 'experiments')
   mkdirSync(dir, { recursive: true })
-  const file = resolve(dir, 'hindsight-version-conflation.md')
+  // The offline report is a control, not Hindsight evidence — keep it clearly named.
+  const name = mode === 'offline' ? 'hindsight-version-conflation-offline.md' : 'hindsight-version-conflation.md'
+  const file = resolve(dir, name)
   writeFileSync(file, lines.join('\n'), 'utf8')
 
   console.log(table([control, scoped]))

@@ -673,6 +673,19 @@ RELAPSE_OFFLINE=1 npm run dev`}</CodeBlock>
 /* ── /changelog ─────────────────────────────────────────────────────────────── */
 const RELEASES = [
   {
+    date: '2026-12-28',
+    tag: 'v1.0.1',
+    title: 'Sidebar scroll, open demo, and consistent authentication',
+    points: [
+      'Fixed sidebar navigation scrolling — lower nav items and Settings are no longer clipped on short viewports',
+      'Production now runs the open judge demo (RELAPSE_PUBLIC_DEMO=1) — no sign-in required for judges',
+      'One canonical /login route; /signin redirects there for backward compatibility',
+      'Shared session state across all surfaces — header flips Sign in / Sign out the moment auth changes',
+      'PostgreSQL shown as a state, not a fault — process-local ledger is informational, not amber',
+      'Database misconfiguration can no longer take the service down — degrades to process-local ledger',
+    ],
+  },
+  {
     date: '2026-12-26',
     tag: 'v2',
     title: 'Public product site, integrity lab and Hindsight deep surface',

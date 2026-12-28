@@ -32,3 +32,6 @@ services:
         sync: false
       - key: RELAPSE_AUTH_SECRET
         sync: false
+      # Optional: set to require an HMAC signature on alert ingest.
+      - key: RELAPSE_INGEST_SECRET
+        sync: false

@@ -1,0 +1,8 @@
+{
+  "serviceId": "search-indexer",
+  "signatureId": "oom-kill",
+  "version": "v3",
+  "severity": "critical",
+  "symptom": "pods restarting with exit code 137, resident memory climbing to the ceiling",
+  "title": "search-indexer OOMKilled"
+}

@@ -1,0 +1,12 @@
+{
+  "event": {
+    "id": "evt-9f2",
+    "event_type": "incident.triggered",
+    "data": {
+      "title": "auth-service: certificate has expired or is not yet valid",
+      "urgency": "high",
+      "service": { "summary": "auth-service" },
+      "details": { "version": "v1", "error": "x509: certificate has expired or is not yet valid" }
+    }
+  }
+}

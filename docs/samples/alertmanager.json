@@ -1,0 +1,17 @@
+{
+  "version": "4",
+  "status": "firing",
+  "groupKey": "{}:{alertname=\"CheckoutPoolExhaustion\"}",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": { "alertname": "CheckoutPoolExhaustion", "service": "checkout-api", "version": "v2", "severity": "critical" },
+      "annotations": {
+        "summary": "checkout-api p99 latency above 4s",
+        "description": "FATAL: remaining connection slots are reserved for non-replication superuser connections"
+      },
+      "startsAt": "2026-12-27T02:14:00Z",
+      "fingerprint": "a1b2c3d4"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Relapse } from './agent.js';
+import { isActionAdapter, listActionAdapters, planAction } from './actions/index.js';
 import { ACTIONS, SERVICES, SIGNATURES, VERSIONS } from './catalog.js';
 import { loadRecording, loadRepos, runCodingDemo } from './coding.js';
 import { config } from './config.js';
@@ -16,6 +17,8 @@ import { runIncident, runScenario } from './engine.js';
 import { FIREWALL_SAMPLES, MAX_SCAN_LENGTH, scanFirewall } from './firewall.js';
 import { llmGateSnapshot } from './gate.js';
 import { buildGraph } from './graph.js';
+import { INGEST_SAMPLES, mapIngest, verifyIngestSignature } from './ingest.js';
+import type { IngestSource } from './ingest.js';
 import { Ledger, type LedgerRow } from './ledger.js';
 import { buildLifecycle, decayDaysFromEnv } from './lifecycle.js';
 import { mountMcpHttp } from './mcp.js';
@@ -478,6 +481,9 @@ const SANDBOX_TTL_MS = 30 * 60_000;
 /** Scenarios the unauthenticated marketing-site demo is allowed to replay. */
 const PUBLIC_DEMO_SCENARIOS = new Set(['migration', 'onboarding']);
 
+/** The alert sources the ingest routes accept. */
+const INGEST_SOURCES = new Set<IngestSource>(['alertmanager', 'pagerduty', 'generic']);
+
 export async function buildServer(root: Context, options: { publicDemo?: boolean } = {}): Promise<FastifyInstance> {
   const publicDemo = options.publicDemo ?? config.publicDemo;
   const scope = new AsyncLocalStorage<Context>();
@@ -490,6 +496,18 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     },
   });
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
+  // Keep the raw JSON body so an HMAC-signed alert ingest can be verified
+  // against exactly the bytes that were sent, not a re-serialised object.
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, raw, done) => {
+    const body = typeof raw === 'string' ? raw : raw.toString('utf8');
+    (request as unknown as { rawBody?: string }).rawBody = body;
+    if (body.trim() === '') return done(null, {});
+    try {
+      return done(null, JSON.parse(body) as unknown);
+    } catch (error) {
+      return done(error as Error, undefined);
+    }
+  });
   const requests = new Map<string, number[]>();
   const scenarioRequests = new Map<string, number[]>();
   const demoRequests = new Map<string, number[]>();
@@ -968,6 +986,63 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const { redacted } = await ctx.agent.recordAction(parsed.value);
     return { ok: true, redacted };
   });
+
+  // ── Alert ingestion: turn a real webhook payload (Alertmanager, PagerDuty or
+  //    our generic template) into an incident and decide it, so an inbound
+  //    alert drives a decision without a human re-typing the incident. ─────────
+  app.get('/api/ingest/samples', async () => ({ samples: INGEST_SAMPLES }));
+
+  app.post('/api/ingest/:source', async (req, reply) => {
+    const source = (req.params as { source?: string }).source ?? '';
+    if (!INGEST_SOURCES.has(source as IngestSource)) return reply.code(404).send({ error: 'unknown ingest source' });
+
+    // HMAC-signed requests authenticate themselves; otherwise fall back to the
+    // operator session (or the open public-demo sandbox).
+    const rawBody = (req as unknown as { rawBody?: string }).rawBody ?? '';
+    const header = req.headers['x-relapse-signature'];
+    const signature = Array.isArray(header) ? header[0] : header;
+    const signed = verifyIngestSignature(config.ingest.secret, rawBody, signature);
+    if (config.ingest.secret && !signed) return reply.code(401).send({ error: 'invalid or missing x-relapse-signature' });
+    if (!signed && !publicDemo && (!config.auth.enabled || !isAuthenticated(req))) {
+      return reply.code(config.auth.enabled ? 401 : 503).send({ error: 'operator authentication required' });
+    }
+    const origin = req.headers.origin;
+    if (origin) {
+      try {
+        if (new URL(origin).host !== req.headers.host) return reply.code(403).send({ error: 'cross-origin request denied' });
+      } catch {
+        return reply.code(403).send({ error: 'invalid request origin' });
+      }
+    }
+
+    const mapped = mapIngest(source as IngestSource, req.body);
+    if ('error' in mapped) return reply.code(422).send({ error: mapped.error });
+
+    const spec: IncidentSpec = { serviceId: mapped.value.serviceId, signatureId: mapped.value.signatureId, version: mapped.value.version };
+    const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
+    const off = await runIncident(offRuntime, spec, false);
+    const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
+    const on = await runIncident(onRuntime, spec, true);
+
+    ctx.session.index += 1;
+    ctx.session.add(on);
+    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
+
+    const query = (req.query ?? {}) as { adapter?: string };
+    const adapter = typeof query.adapter === 'string' && isActionAdapter(query.adapter) ? query.adapter : 'simulated';
+    return {
+      source,
+      mapping: mapped.value,
+      adapter: planAction(adapter, on.decision.action, on.incident),
+      off,
+      on,
+      metrics: ctx.session.metrics,
+      memoryMode: memoryMode(),
+    };
+  });
+
+  // ── Action adapters: how a chosen remediation would be carried out. ──────────
+  app.get('/api/actions/adapters', async () => ({ adapters: listActionAdapters() }));
 
   // ── The coding-agent demo: a real agent loop that patches a failing test
   //    suite, told twice — once stateless, once asking Agent Guard before every

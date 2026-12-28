@@ -340,22 +340,54 @@ function IntegrationsPage() {
             { icon: <Sparkles size={18} />, label: 'Model', title: 'OpenAI-compatible providers', body: 'Any OpenAI-compatible endpoint for the decisions that genuinely need a model call.', tags: ['optional'] },
             { icon: <Sparkles size={18} />, label: 'Model', title: 'Gemini', body: 'An alternative provider configuration for teams standardised on Google models.', tags: ['optional'] },
             { icon: <Database size={18} />, label: 'Persistence', title: 'PostgreSQL', body: 'Optional durable storage for incidents, decisions, outcomes, audit and outbox, with row-level security and a restricted runtime role.', tags: ['implemented', 'disabled by default'] },
+            { icon: <Bell size={18} />, label: 'Shipped', title: 'Alert ingest', body: 'Accept Alertmanager, PagerDuty or a generic payload, map it to an incident and decide it — HMAC-signed and rate-limited.', tags: ['shipped'] },
             { icon: <Layers size={18} />, label: 'Frontend', title: 'React + Vite + Tailwind', body: 'A multi-page operator workbench with a force-directed memory graph and streamed decision stages.', tags: ['shipped'] },
             { icon: <Activity size={18} />, label: 'Runtime', title: 'Fastify + SSE', body: 'A single Node service that serves the API, the SPA and server-sent event streams for the decision path.', tags: ['shipped'] },
           ]}
         />
       </Band>
+      <Band eyebrow="Send a test alert" title="Turn an inbound alert into a decision trace">
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Prose>
+            <p>
+              Point an Alertmanager webhook receiver, a PagerDuty event, or your own alerting system at the ingest
+              route. Relapse maps the payload to a catalog incident (service, failure signature, running version) and
+              returns the same off/on decision pair the Incident lab shows. Any field it had to infer is reported back;
+              an unmappable payload is a 422, never a silently wrong incident.
+            </p>
+            <p>
+              Add <code>?adapter=dryRunKubectl</code> to print the equivalent kubectl command for review — Relapse never
+              executes remediation against live infrastructure.
+            </p>
+          </Prose>
+          <CodeBlock>{`curl -s -X POST http://localhost:8787/api/ingest/generic \\
+  -H 'content-type: application/json' \\
+  --data '{
+    "serviceId": "search-indexer",
+    "signatureId": "oom-kill",
+    "version": "v3",
+    "severity": "critical"
+  }'
+
+# Alertmanager webhook receiver:
+#   webhook_configs:
+#     - url: https://<host>/api/ingest/alertmanager
+#
+# Set RELAPSE_INGEST_SECRET to require an
+# x-relapse-signature HMAC of the raw body.`}</CodeBlock>
+        </div>
+      </Band>
       <Band eyebrow="Roadmap" title="Adapters we have not built yet">
         <CardGrid
           items={[
-            { icon: <Bell size={18} />, label: 'Planned', title: 'Incident tools', body: 'Read-only ingestion from paging and incident platforms so real timelines become evidence.' },
             { icon: <Gauge size={18} />, label: 'Planned', title: 'Observability', body: 'Metrics, logs and traces as read-only signals to ground an incident signature.' },
             { icon: <KeyRound size={18} />, label: 'Planned', title: 'Identity', body: 'A real identity provider with per-user accounts and tenant-scoped sessions.' },
           ]}
         />
         <div className="mt-6">
           <Callout tone="warn" title="No live infrastructure integration today">
-            Relapse currently evaluates synthetic incidents and provides operator-facing decision support. It does not connect to a customer’s observability stack, execute remediation, or change live infrastructure.
+            Relapse evaluates incidents and provides operator-facing decision support. It does not connect to a
+            customer’s observability stack, execute remediation, or change live infrastructure.
           </Callout>
         </div>
       </Band>

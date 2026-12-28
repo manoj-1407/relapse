@@ -47,6 +47,15 @@ export const config = {
   forcedOffline,
   publicDemo: flag(process.env.RELAPSE_PUBLIC_DEMO),
 
+  /**
+   * Shared secret for HMAC-signed alert ingest (`/api/ingest/*`). When set, a
+   * request must carry a valid `x-relapse-signature` or it is refused; when
+   * unset, ingest falls back to the operator session / public-demo gate.
+   */
+  ingest: {
+    secret: process.env.RELAPSE_INGEST_SECRET ?? '',
+  },
+
   /** Global kill-switch: when set, every mutating API route returns 503. */
   get readonly(): boolean {
     return flag(process.env.RELAPSE_READONLY);

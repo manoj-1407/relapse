@@ -2,6 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { api } from './api'
 import type { Catalog, RuntimeConfig, ScenarioMeta } from './types'
 
+/** The operator session as reported by `/api/auth/session`. */
+export interface AuthSession {
+  configured: boolean
+  authenticated: boolean
+  email: string | null
+  publicDemo?: boolean
+}
+
 interface AppState {
   config: RuntimeConfig | null
   catalog: Catalog | null
@@ -9,6 +17,11 @@ interface AppState {
   loading: boolean
   error: string | null
   refresh: () => void
+  /** Shared auth state so every sign-in/sign-out surface stays in sync. */
+  session: AuthSession | null
+  signIn: (email: string, password: string) => Promise<void>
+  signOut: () => Promise<void>
+  refreshAuth: () => void
 }
 
 const AppContext = createContext<AppState>({
@@ -18,6 +31,10 @@ const AppContext = createContext<AppState>({
   loading: true,
   error: null,
   refresh: () => {},
+  session: null,
+  signIn: async () => {},
+  signOut: async () => {},
+  refreshAuth: () => {},
 })
 
 export function AppProvider({ children }: { children: ReactNode }) {
@@ -26,7 +43,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [scenarios, setScenarios] = useState<ScenarioMeta[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [session, setSession] = useState<AuthSession | null>(null)
   const [nonce, setNonce] = useState(0)
+  const [authNonce, setAuthNonce] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -50,11 +69,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [nonce])
 
+  useEffect(() => {
+    let alive = true
+    api
+      .authSession()
+      .then((s) => {
+        if (alive) setSession(s)
+      })
+      .catch(() => {
+        if (alive) setSession({ configured: false, authenticated: false, email: null })
+      })
+    return () => {
+      alive = false
+    }
+  }, [authNonce])
+
   const refresh = useCallback(() => setNonce((n) => n + 1), [])
+  const refreshAuth = useCallback(() => setAuthNonce((n) => n + 1), [])
+
+  const signIn = useCallback(async (email: string, password: string) => {
+    const result = await api.login(email, password)
+    setSession({ configured: true, authenticated: true, email: result.email })
+  }, [])
+
+  const signOut = useCallback(async () => {
+    await api.logout()
+    setSession((current) => ({ configured: current?.configured ?? true, authenticated: false, email: null }))
+  }, [])
 
   const value = useMemo<AppState>(
-    () => ({ config, catalog, scenarios, loading, error, refresh }),
-    [config, catalog, scenarios, loading, error, refresh],
+    () => ({ config, catalog, scenarios, loading, error, refresh, session, signIn, signOut, refreshAuth }),
+    [config, catalog, scenarios, loading, error, refresh, session, signIn, signOut, refreshAuth],
   )
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>

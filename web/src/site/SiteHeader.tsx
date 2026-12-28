@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUpRight, ExternalLink, Menu, Search, TerminalSquare, X } from 'lucide-react'
+import { ArrowUpRight, ExternalLink, LogOut, Menu, Search, TerminalSquare, X } from 'lucide-react'
 import { useApp } from '../lib/app-context'
 import { cn } from '../lib/format'
 import { navigate, usePathname } from '../lib/hooks'
@@ -12,8 +12,9 @@ import { openPalette } from './palette-bus'
 /** Header shared by every content page (product, pricing, docs, …). */
 export function SiteHeader() {
   const path = usePathname()
-  const { config } = useApp()
+  const { config, session, signOut } = useApp()
   const [open, setOpen] = useState(false)
+  const signedIn = session?.authenticated ?? false
 
   const go = (to: string) => {
     setOpen(false)
@@ -73,9 +74,15 @@ export function SiteHeader() {
             <ExternalLink size={16} />
           </a>
           <ThemeToggle />
-          <button type="button" onClick={() => go('/login')} className="btn btn-ghost btn-sm hidden sm:inline-flex">
-            Sign in
-          </button>
+          {signedIn ? (
+            <button type="button" onClick={() => void signOut()} title={session?.email ?? 'Sign out'} className="btn btn-ghost btn-sm hidden sm:inline-flex">
+              <LogOut size={13} /> Sign out
+            </button>
+          ) : (
+            <button type="button" onClick={() => go('/login')} className="btn btn-ghost btn-sm hidden sm:inline-flex">
+              Sign in
+            </button>
+          )}
           <button type="button" onClick={() => go('/console')} className="btn btn-primary btn-sm hidden sm:inline-flex">
             <TerminalSquare size={13} /> Open console <ArrowUpRight size={12} />
           </button>
@@ -107,12 +114,20 @@ export function SiteHeader() {
                 {link.label}
               </button>
             ))}
-            <button type="button" onClick={() => go('/login')} className="btn mt-1 justify-center">
-              Sign in
-            </button>
-            <button type="button" onClick={() => go('/signup')} className="btn btn-ghost justify-center">
-              Get access
-            </button>
+            {signedIn ? (
+              <button type="button" onClick={() => void signOut()} className="btn mt-1 justify-center">
+                <LogOut size={14} /> Sign out
+              </button>
+            ) : (
+              <>
+                <button type="button" onClick={() => go('/login')} className="btn mt-1 justify-center">
+                  Sign in
+                </button>
+                <button type="button" onClick={() => go('/signup')} className="btn btn-ghost justify-center">
+                  Get access
+                </button>
+              </>
+            )}
             <button type="button" onClick={() => go('/console')} className="btn btn-primary justify-center">
               Open console <ArrowUpRight size={14} />
             </button>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CornerDownLeft, GitBranch, LayoutDashboard, Moon, Search } from 'lucide-react'
+import { CornerDownLeft, GitBranch, LayoutDashboard, Moon, Search, TerminalSquare } from 'lucide-react'
 import { cn } from '../lib/format'
-import { navigate } from '../lib/hooks'
+import { navigate, usePathname } from '../lib/hooks'
 import { theme } from '../lib/theme'
 import { GITHUB_URL } from './nav'
 import { ROUTES } from './pages'
@@ -31,6 +31,7 @@ export function CommandPalette() {
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const path = usePathname()
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -75,8 +76,22 @@ export function CommandPalette() {
       icon: <LayoutDashboard size={15} />,
       run: go(route.path),
     }))
-    return [...nav, ...pages]
-  }, [])
+    // On the operator console, surface its sections in the same palette so
+    // there is exactly one search surface everywhere.
+    const consoleItems: Item[] = path.startsWith('/console')
+      ? [
+          { id: 'c-incidents', label: 'Incident lab', hint: 'Compare the two agent decisions', group: 'Console', icon: <TerminalSquare size={15} />, run: go('/console') },
+          { id: 'c-guard', label: 'Agent Guard', hint: 'Guard a proposed action before it runs', group: 'Console', icon: <TerminalSquare size={15} />, run: go('/console/guard') },
+          { id: 'c-memory', label: 'Memory explorer', hint: 'Retained outcomes and the memory graph', group: 'Console', icon: <TerminalSquare size={15} />, run: go('/console/memory') },
+          { id: 'c-integrity', label: 'Integrity lab', hint: 'Attack the memory and watch it refuse', group: 'Console', icon: <TerminalSquare size={15} />, run: go('/console/integrity') },
+          { id: 'c-hindsight', label: 'Hindsight surface', hint: 'Observations, directives and runbooks', group: 'Console', icon: <TerminalSquare size={15} />, run: go('/console/hindsight') },
+          { id: 'c-coding', label: 'Coding agent', hint: 'A guarded coding agent demo', group: 'Console', icon: <TerminalSquare size={15} />, run: go('/console/coding') },
+          { id: 'c-settings', label: 'Settings', hint: 'Runtime, policy and approvals', group: 'Console', icon: <TerminalSquare size={15} />, run: go('/console/settings') },
+          { id: 'c-method', label: 'How it works', hint: 'The evidence-to-constraint method', group: 'Console', icon: <TerminalSquare size={15} />, run: go('/console/method') },
+        ]
+      : []
+    return [...nav, ...consoleItems, ...pages]
+  }, [path])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, ExternalLink, LogIn, Menu, Play, X } from 'lucide-react'
+import { ArrowUpRight, ExternalLink, LogIn, LogOut, Menu, Play, X } from 'lucide-react'
 import { useApp } from '../lib/app-context'
 import { navigate } from '../lib/hooks'
 import { Hero } from './landing/Hero'
@@ -29,9 +29,10 @@ const HEADER_PATHS = ['/product', '/compare', '/how-it-works', '/trust', '/bench
 const HEADER_NAV = PRIMARY_NAV.filter((l) => HEADER_PATHS.includes(l.to))
 
 export function Landing() {
-  const { config } = useApp()
+  const { config, session, signOut } = useApp()
   const [open, setOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
+  const signedIn = session?.authenticated ?? false
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12)
@@ -94,9 +95,15 @@ export function Landing() {
               <ExternalLink size={16} />
             </a>
             <ThemeToggle />
-            <button type="button" onClick={toLogin} className="btn btn-sm hidden md:inline-flex">
-              <LogIn size={13} /> Sign in
-            </button>
+            {signedIn ? (
+              <button type="button" onClick={() => void signOut()} title={session?.email ?? 'Sign out'} className="btn btn-sm hidden md:inline-flex">
+                <LogOut size={13} /> Sign out
+              </button>
+            ) : (
+              <button type="button" onClick={toLogin} className="btn btn-sm hidden md:inline-flex">
+                <LogIn size={13} /> Sign in
+              </button>
+            )}
             <button type="button" onClick={toTour} className="btn btn-sm hidden xl:inline-flex">
               <Play size={13} /> Watch the story
             </button>
@@ -142,9 +149,15 @@ export function Landing() {
               <button type="button" onClick={toTour} className="btn mt-2 justify-center">
                 <Play size={14} /> Watch the 90-second story
               </button>
-              <button type="button" onClick={toLogin} className="btn justify-center">
-                <LogIn size={14} /> Sign in
-              </button>
+              {signedIn ? (
+                <button type="button" onClick={() => void signOut()} className="btn justify-center">
+                  <LogOut size={14} /> Sign out
+                </button>
+              ) : (
+                <button type="button" onClick={toLogin} className="btn justify-center">
+                  <LogIn size={14} /> Sign in
+                </button>
+              )}
               <button type="button" onClick={toConsole} className="btn btn-primary justify-center">
                 Open console <ArrowUpRight size={14} />
               </button>

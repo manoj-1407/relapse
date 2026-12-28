@@ -23,20 +23,13 @@ const TABS: { value: Tab; label: string; icon: React.ReactNode; title: string }[
 ]
 
 export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; onCommitted: () => void }) {
-  const { config, loading, error } = useApp()
-  const [auth, setAuth] = useState<{ configured: boolean; authenticated: boolean; email: string | null } | null>(null)
+  const { config, loading, error, session: auth, signIn: ctxSignIn, signOut: ctxSignOut } = useApp()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [authError, setAuthError] = useState('')
   const [authBusy, setAuthBusy] = useState(false)
   const [tab, setTab] = useState<Tab>('simulate')
   const [seen, setSeen] = useState<Set<Tab>>(() => new Set<Tab>(['simulate']))
-
-  useEffect(() => {
-    let active = true
-    api.authSession().then((result) => { if (active) setAuth(result) }).catch(() => { if (active) setAuth({ configured: false, authenticated: false, email: null }) })
-    return () => { active = false }
-  }, [])
 
   useEffect(() => {
     setSeen((current) => new Set(current).add(tab))
@@ -47,8 +40,7 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
     setAuthBusy(true)
     setAuthError('')
     try {
-      const result = await api.login(email, password)
-      setAuth({ configured: true, authenticated: true, email: result.email })
+      await ctxSignIn(email, password)
       setPassword('')
     } catch (cause) {
       setAuthError(cause instanceof Error ? cause.message : 'Sign in failed.')
@@ -58,8 +50,7 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
   }
 
   const signOut = async () => {
-    await api.logout()
-    setAuth({ configured: true, authenticated: false, email: null })
+    await ctxSignOut()
   }
 
   if (!auth) return <div className="mx-auto grid min-h-[55vh] max-w-xl place-items-center"><div className="glass-2 w-full rounded-2xl p-6"><div className="h-2 w-28 animate-pulse rounded bg-[var(--panel-3)]" /><div className="mt-4 h-7 w-3/4 animate-pulse rounded bg-[var(--panel-3)]" /><div className="mt-3 h-3 w-full animate-pulse rounded bg-[var(--panel-3)]" /></div></div>

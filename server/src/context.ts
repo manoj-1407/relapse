@@ -59,8 +59,12 @@ export class Context {
       const savedSession = await this.database.loadSession();
       if (savedSession) this.session.restore(savedSession);
     } catch (error) {
-      console.error('[postgres] initialization failed', error instanceof Error ? error.message : String(error));
-      throw error;
+      // PostgreSQL is an optional operator-mode store, never a hard dependency:
+      // a missing schema, wrong role or unreachable database must degrade to the
+      // process-local ledger (reported as `online: false` with a reason) rather
+      // than take the whole service down. Runtime reads already guard on
+      // `database.ready`, so an unready database is simply not used.
+      console.error('[postgres] initialization failed; continuing on the process-local ledger', error instanceof Error ? error.message : String(error));
     }
   }
 

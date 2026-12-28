@@ -16,13 +16,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Shared session state everywhere.** Marketing pages, the console and the
   command palette all read one session from `app-context`, so the header flips
   between *Sign in* and *Sign out* the moment authentication changes.
+- **Production runs the open judge demo.** The Render blueprint now sets
+  `RELAPSE_PUBLIC_DEMO=1`, so the 90-second judge tour, the console, Agent Guard
+  and the memory firewall are reachable without a sign-in — matching how every
+  end-to-end spec for those surfaces already runs.
+- **Public-demo headers show the right affordance.** In open-demo mode the
+  marketing headers no longer offer a meaningless *Sign out*; the entry point is
+  *Open console*.
+- **Persistence is shown as a state, not a fault.** The console no longer paints
+  the process-local ledger amber. PostgreSQL is an optional operator-mode store,
+  so *Process-local* is informational; the warning tone is reserved for the real
+  fault — the database enabled but unreachable.
 
 ### Fixed
 
+- **A database misconfiguration can no longer take the service down.** Context
+  initialisation degraded to the process-local ledger instead of rethrowing when
+  schema, role or connectivity checks failed; runtime reads already guard on
+  `database.ready`, so an unready database is simply not used and is reported
+  honestly as `online: false` with a reason.
 - A `401` from any non-auth API now dispatches a single `relapse:auth-expired`
   event and returns the operator to sign-in instead of leaving a stale UI.
 - Removed the duplicate command-palette and dead sign-in code paths in
   `ConsoleView`; the site-wide palette in `CommandPalette.tsx` is the only one.
+- The command palette no longer lists the same destination twice (and no longer
+  collides on React keys): items are de-duplicated by id, so *Live proof* and
+  *API explorer* appear once each.
 
 ## [1.0.0] - 2026-12-28
 

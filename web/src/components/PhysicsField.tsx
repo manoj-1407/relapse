@@ -41,12 +41,20 @@ export function PhysicsField({ className }: { className?: string }) {
     if (!ctx) return
 
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    // A low-end phone: few cores and little memory. The ambient field is pure
+    // decoration, so on such devices we skip the animation entirely rather than
+    // compete with the actual UI for the single-digit milliseconds that matter.
+    const nav = navigator as Navigator & { deviceMemory?: number }
+    const lowEnd = (nav.hardwareConcurrency ?? 8) <= 4 || (nav.deviceMemory ?? 8) <= 4
+    if (reduce || lowEnd) return
+
     let palette = readPalette()
     let nodes: Node[] = []
     let w = 0
     let h = 0
     let dpr = 1
     let raf = 0
+    let running = false
     const pointer = { x: -9999, y: -9999, active: false }
 
     const build = () => {
@@ -193,6 +201,17 @@ export function PhysicsField({ className }: { className?: string }) {
       raf = requestAnimationFrame(step)
     }
 
+    const start = () => {
+      if (running) return
+      running = true
+      raf = requestAnimationFrame(step)
+    }
+    const stop = () => {
+      running = false
+      cancelAnimationFrame(raf)
+      raf = 0
+    }
+
     const onMove = (e: PointerEvent) => {
       const r = canvas.getBoundingClientRect()
       pointer.x = e.clientX - r.left
@@ -202,12 +221,18 @@ export function PhysicsField({ className }: { className?: string }) {
     const onLeave = () => {
       pointer.active = false
     }
+    // Stop burning frames while the tab is in the background; resume on return.
+    const onVisibility = () => {
+      if (document.hidden) stop()
+      else start()
+    }
 
     resize()
-    raf = requestAnimationFrame(step)
+    start()
     window.addEventListener('resize', resize)
     window.addEventListener('pointermove', onMove, { passive: true })
     window.addEventListener('pointerleave', onLeave)
+    document.addEventListener('visibilitychange', onVisibility)
 
     const themeObserver = new MutationObserver(() => {
       palette = readPalette()
@@ -215,10 +240,11 @@ export function PhysicsField({ className }: { className?: string }) {
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
 
     return () => {
-      cancelAnimationFrame(raf)
+      stop()
       window.removeEventListener('resize', resize)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerleave', onLeave)
+      document.removeEventListener('visibilitychange', onVisibility)
       themeObserver.disconnect()
     }
   }, [])

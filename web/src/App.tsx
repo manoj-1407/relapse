@@ -1,13 +1,18 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react'
-import { AlertTriangle, RefreshCw } from 'lucide-react'
+import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from 'react'
+import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import { AppProvider } from './lib/app-context'
 import { usePathname, useSearch, navigate } from './lib/hooks'
 import { Background } from './components/Background'
 import { Landing } from './components/Landing'
-import { Workbench } from './components/Workbench'
-import { JudgeTour } from './components/console/JudgeTour'
-import { NotFoundPage, ROUTES } from './site/pages'
-import { CommandPalette } from './site/CommandPalette'
+
+// The landing page is the front door and ships eagerly. Everything behind a
+// click — the operator console, the marketing content pages, the guided tour
+// and the command palette — is split into its own chunk so the first paint on
+// `/` stays small (the console alone pulls in the d3 memory graph and charts).
+const Workbench = lazy(() => import('./components/Workbench').then((m) => ({ default: m.Workbench })))
+const RouteView = lazy(() => import('./site/pages').then((m) => ({ default: m.RouteView })))
+const JudgeTour = lazy(() => import('./components/console/JudgeTour').then((m) => ({ default: m.JudgeTour })))
+const CommandPalette = lazy(() => import('./site/CommandPalette').then((m) => ({ default: m.CommandPalette })))
 
 interface BoundaryState { error: Error | null }
 
@@ -21,31 +26,43 @@ class ErrorBoundary extends Component<{ children: ReactNode }, BoundaryState> {
   }
 }
 
+function RouteFallback() {
+  return (
+    <div className="grid min-h-screen place-items-center" role="status" aria-live="polite">
+      <span className="flex items-center gap-2 text-sm text-faint"><Loader2 size={16} className="animate-spin" /> Loading…</span>
+    </div>
+  )
+}
+
 /**
  * Router shell. The operator workbench lives under `/console`, the marketing
  * landing page at `/`, every other URL resolves against the content ROUTES
- * table, and anything unmatched renders the 404 page.
+ * table (lazily), and anything unmatched renders the 404 page.
  */
 function Shell() {
   const path = usePathname()
   const search = useSearch()
   const tour = /(?:^|[?&])tour=1(?:&|$)/.test(search)
-  const route = ROUTES.find((r) => r.path === path)
   let view: ReactNode
   if (path.startsWith('/console')) view = <Workbench />
-  else if (route) {
-    const Page = route.component
-    view = <Page />
-  } else if (path === '/') view = <Landing />
-  else view = <NotFoundPage />
+  else if (path === '/') view = <Landing />
+  else view = <RouteView path={path} />
   return (
     <div className="relative z-10">
-      {view}
-      {tour && <JudgeTour onClose={() => navigate('/console')} />}
+      <Suspense fallback={<RouteFallback />}>{view}</Suspense>
+      {tour && <Suspense fallback={null}><JudgeTour onClose={() => navigate('/console')} /></Suspense>}
     </div>
   )
 }
 
 export default function App() {
-  return <ErrorBoundary><AppProvider><Background/><Shell/><CommandPalette/></AppProvider></ErrorBoundary>
+  return (
+    <ErrorBoundary>
+      <AppProvider>
+        <Background />
+        <Shell />
+        <Suspense fallback={null}><CommandPalette /></Suspense>
+      </AppProvider>
+    </ErrorBoundary>
+  )
 }

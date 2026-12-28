@@ -1126,4 +1126,14 @@ export const ROUTES: Route[] = [
   { path: '/signin', title: 'Sign in', description: 'Sign in to the Relapse operator workspace.', component: LoginPage },
 ]
 
+/**
+ * Resolve a path to its content page, or the 404 page when nothing matches.
+ * Exported so the router can lazy-load the whole content-page chunk without
+ * pulling every marketing page into the landing-page bundle.
+ */
+export function RouteView({ path }: { path: string }) {
+  const Page = ROUTES.find((r) => r.path === path)?.component
+  return Page ? <Page /> : <NotFoundPage />
+}
+
 export { NotFoundPage }

@@ -141,6 +141,7 @@ test('every marketing route renders without runtime errors', async ({ page }) =>
     '/docs',
     '/docs/api',
     '/guard',
+    '/developers',
     '/glossary',
     '/faq',
     '/changelog',

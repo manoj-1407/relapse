@@ -68,6 +68,7 @@ import { LoginPage, SignUpPage } from './AuthPages'
 import { ComparePage, RoadmapPage } from './compare'
 import { FaqPage, GlossaryPage } from './reference'
 import { GuardPage } from './guard'
+import { DevelopersPage } from './developers'
 
 export interface Route {
   path: string
@@ -1078,6 +1079,7 @@ export const ROUTES: Route[] = [
   { path: '/docs', title: 'Documentation', description: 'Guides and architecture notes for Relapse.', component: DocsPage },
   { path: '/docs/api', title: 'API explorer', description: 'Explore and call the live Relapse API from the browser.', component: ApiExplorerPage },
   { path: '/guard', title: 'Agent Guard', description: 'Ask Agent Guard to clear a proposed action before it runs: a real verdict, the evidence behind it and a second call that records what actually happened.', component: GuardPage },
+  { path: '/developers', title: 'Developers', description: 'Attach any agent to Agent Guard: a remote MCP endpoint, a local stdio bridge, or a dependency-free TypeScript SDK.', component: DevelopersPage },
   { path: '/glossary', title: 'Glossary', description: 'The vocabulary of Relapse: evidence states, version scope, the memory-to-policy loop and the guardrails.', component: GlossaryPage },
   { path: '/faq', title: 'Frequently asked questions', description: 'The questions reviewers actually ask about Relapse, answered directly.', component: FaqPage },
   { path: '/changelog', title: 'Changelog', description: 'Release history for Relapse.', component: ChangelogPage },

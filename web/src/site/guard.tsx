@@ -42,6 +42,7 @@ export function GuardPage() {
         actions={[
           { label: 'Try it now', primary: true, onClick: () => document.getElementById('try')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) },
           { label: 'Read the API contract', to: '/docs/api' },
+          { label: 'Attach your agent', to: '/developers' },
         ]}
         meta={<span className="mono">POST /api/guard → allow · block · stale · escalate</span>}
       />

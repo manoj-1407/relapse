@@ -55,6 +55,7 @@ export const FOOTER_GROUPS: { title: string; links: NavLink[] }[] = [
     links: [
       { label: 'Documentation', to: '/docs' },
       { label: 'API explorer', to: '/docs/api' },
+      { label: 'Developers', to: '/developers' },
       { label: 'Glossary', to: '/glossary' },
       { label: 'FAQ', to: '/faq' },
       { label: 'Insights', to: '/blog' },

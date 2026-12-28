@@ -1,7 +1,7 @@
 # Relapse — business narrative
 
 This document is the startup case for Relapse, written to sit next to the code.
-It follows the rule at the top of `TRAE_PLAN.md`: **no fabricated results.** Every
+It follows the rule at the top of `WORK_ORDER.md`: **no fabricated results.** Every
 number that is a measured result of this repository lives in `docs/experiments/`
 and is reproducible; every claim about a market is marked
 **_(verify before quoting)_** and must be checked against a primary source before

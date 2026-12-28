@@ -31,7 +31,7 @@ The intended division of labour for a Band room building Relapse is three coding
 
 | Agent | Runtime | Responsibility |
 | --- | --- | --- |
-| **Architect** | Claude Code (`/jam as architect`) | Owns the plan (`TRAE_PLAN.md`), the memory model, and the decision-policy contract; reviews diffs for scope. |
+| **Architect** | Claude Code (`/jam as architect`) | Owns the plan (`WORK_ORDER.md`), the memory model, and the decision-policy contract; reviews diffs for scope. |
 | **Developer** | Gemini CLI / Codex (ACP) | Implements tasks against the plan: server routes, Hindsight adapter, console UI, tests. |
 | **Reviewer** | Claude Code or Codex | Adversarially checks each diff — reproduces the "memory changes the action set" claim, runs `npm run typecheck && npm test && npm run build`, and rejects claims not backed by a passing test. |
 

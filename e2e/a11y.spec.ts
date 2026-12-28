@@ -50,8 +50,8 @@ test('marketing routes have no serious accessibility violations', async ({ page 
 test('console sign-in boundary has no serious accessibility violations', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Open console', exact: true }).click();
-  await expect(page.getByRole('heading', { name: /Make every incident teach the next one/ })).toBeVisible();
-  await scan(page, 'console sign-in');
+  await expect(page.getByRole('heading', { name: /Sign in to the/ })).toBeVisible();
+  await scan(page, 'canonical sign-in page');
 });
 
 test('incident lab and Hindsight surface have no serious accessibility violations', async ({ page }) => {

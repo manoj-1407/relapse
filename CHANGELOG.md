@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **One canonical sign-in route.** `/login` is the single authentication page;
+  `/signin` keeps old bookmarks working by redirecting to it client-side.
+  The console no longer embeds a second, unreachable sign-in form — an
+  unauthenticated visit to `/console*` redirects to
+  `/login?returnTo=<path>`, and a successful sign-in returns to that path.
+- **Shared session state everywhere.** Marketing pages, the console and the
+  command palette all read one session from `app-context`, so the header flips
+  between *Sign in* and *Sign out* the moment authentication changes.
+
+### Fixed
+
+- A `401` from any non-auth API now dispatches a single `relapse:auth-expired`
+  event and returns the operator to sign-in instead of leaving a stale UI.
+- Removed the duplicate command-palette and dead sign-in code paths in
+  `ConsoleView`; the site-wide palette in `CommandPalette.tsx` is the only one.
+
 ## [1.0.0] - 2026-12-28
 
 First tagged release — the HackwithHyderabad 4.0 build. The agent decides and

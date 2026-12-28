@@ -64,7 +64,7 @@ import { ImpactPage } from './Impact'
 import { ArchitecturePage } from './Architecture'
 import { BenchmarkPage } from './Benchmark'
 import { ReplayPage } from './Replay'
-import { LoginPage, SignUpPage } from './AuthPages'
+import { LoginPage, SignInRedirect, SignUpPage } from './AuthPages'
 import { ComparePage, RoadmapPage } from './compare'
 import { FaqPage, GlossaryPage } from './reference'
 import { GuardPage } from './guard'
@@ -1123,7 +1123,7 @@ export const ROUTES: Route[] = [
   { path: '/terms', title: 'Terms', description: 'Terms of use for the Relapse demo.', component: TermsPage },
   { path: '/login', title: 'Sign in', description: 'Sign in to the Relapse operator workspace.', component: LoginPage },
   { path: '/signup', title: 'Get access', description: 'Try the open demo or request operator access to Relapse.', component: SignUpPage },
-  { path: '/signin', title: 'Sign in', description: 'Sign in to the Relapse operator workspace.', component: LoginPage },
+  { path: '/signin', title: 'Sign in', description: 'Redirect to the canonical sign-in page.', component: SignInRedirect },
 ]
 
 /**

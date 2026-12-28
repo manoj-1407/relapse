@@ -31,14 +31,14 @@ test('landing page, product navigation and theme control work', async ({ page })
   const nextTheme = currentTheme === 'light' ? 'dark' : 'light';
   await page.getByRole('button', { name: `Switch to ${nextTheme} mode` }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', nextTheme);
-  await page.getByRole('button', { name: `Switch to ${currentTheme} mode` }).click();
+await expect(page.getByRole('button', { name: `Switch to ${currentTheme} mode` })).toBeVisible();
 
   await page.getByRole('banner').getByRole('button', { name: 'How it works' }).click();
   await expect(page).toHaveURL(/\/how-it-works$/);
   await expect(page.getByRole('heading', { name: /A decision loop that closes on itself/ })).toBeVisible();
 
   await openConsole(page);
-  await expect(page.getByRole('heading', { name: /Make every incident teach the next one/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Sign in to the/ })).toBeVisible();
 });
 
 test('sign-in and get-access pages are reachable from the front door', async ({ page }) => {
@@ -51,6 +51,72 @@ test('sign-in and get-access pages are reachable from the front door', async ({ 
   await expect(page).toHaveURL(/\/signup$/);
   await expect(page.getByRole('heading', { name: /Two ways in/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Open the demo console' })).toBeVisible();
+});
+
+test('legacy sign-in URL redirects to the canonical page', async ({ page }) => {
+  await page.goto('/signin');
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole('heading', { name: /Sign in to the/ })).toBeVisible();
+});
+
+test('login returns to the requested console page and session survives refresh', async ({ page }) => {
+  await page.goto('/login?returnTo=%2Fconsole%2Fsettings');
+  await page.getByLabel('Email').fill('operator@example.test');
+  await page.getByLabel('Password').fill('test-operator-password');
+  await page.getByRole('button', { name: 'Enter workspace' }).click();
+
+  await expect(page).toHaveURL(/\/console\/settings$/);
+  await expect(page.getByRole('heading', { name: 'System settings' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Incident lab', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'System settings' })).toBeVisible();
+});
+
+test('an expired operator session returns to sign in after an unauthorized API response', async ({ page }) => {
+  await signIn(page);
+  await page.context().clearCookies();
+  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+
+  await expect(page).toHaveURL(/\/login\?returnTo=/);
+  await expect(page.getByRole('heading', { name: /Sign in to the/ })).toBeVisible();
+});
+
+test('the command palette is unique and sign-out updates marketing navigation', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByLabel('Email').fill('operator@example.test');
+  await page.getByLabel('Password').fill('test-operator-password');
+  await page.getByRole('button', { name: 'Enter workspace' }).click();
+  await expect(page.getByRole('button', { name: 'Incident lab', exact: true })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog', { name: 'Command palette' })).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Command palette' })).toHaveCount(0);
+
+  await page.goto('/pricing');
+  const header = page.getByRole('banner');
+  await expect(header.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await header.getByRole('button', { name: 'Sign out' }).click();
+  await expect(header.getByRole('button', { name: 'Sign in' })).toBeVisible();
+});
+
+test('mobile marketing and console navigation remain operable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/pricing');
+  const banner = page.getByRole('banner');
+  await banner.getByRole('button', { name: 'Toggle navigation' }).click();
+  await banner.getByRole('button', { name: 'Product', exact: true }).click();
+  await expect(page).toHaveURL(/\/product$/);
+
+  await page.goto('/login');
+  await page.getByLabel('Email').fill('operator@example.test');
+  await page.getByLabel('Password').fill('test-operator-password');
+  await page.getByRole('button', { name: 'Enter workspace' }).click();
+  await expect(page.getByRole('button', { name: 'Incident lab', exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Memory explorer', exact: true }).click();
+  await expect(page).toHaveURL(/\/console\/memory$/);
+  await expect(page.getByRole('heading', { name: 'Memory explorer' })).toBeVisible();
 });
 
 test('operator can run an incident comparison and reset the session', async ({ page }) => {
@@ -69,9 +135,10 @@ test('operator can run an incident comparison and reset the session', async ({ p
 
 test('public visitor is presented with the operator boundary', async ({ page }) => {
   await openConsole(page);
-  await expect(page.getByRole('heading', { name: /Make every incident teach the next one/ })).toBeVisible();
-  await expect(page.getByText('Operator sign in')).toBeVisible();
-  await expect(page.getByText('No public registration')).toBeVisible();
+  await expect(page).toHaveURL(/\/login\?returnTo=/);
+  await expect(page.getByRole('heading', { name: /Sign in to the/ })).toBeVisible();
+  await expect(page.getByLabel('Email')).toBeVisible();
+  await expect(page.getByLabel('Password')).toBeVisible();
 });
 
 test('operator can replay a scenario and inspect memory views', async ({ page }) => {
@@ -164,4 +231,3 @@ test('every marketing route renders without runtime errors', async ({ page }) =>
 
   expect(errors).toEqual([]);
 });
-

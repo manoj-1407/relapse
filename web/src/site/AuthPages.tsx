@@ -12,21 +12,13 @@ import {
   Sparkles,
   TerminalSquare,
 } from 'lucide-react'
-import { api } from '../lib/api'
 import { useApp } from '../lib/app-context'
-import { navigate } from '../lib/hooks'
+import { navigate, useSearch } from '../lib/hooks'
 import { Logo } from '../components/Logo'
 import { ThemeToggle } from '../components/Nav'
 import { Pill } from '../components/ui/Primitives'
 import { GITHUB_URL } from './nav'
 import { usePageMeta } from './usePageMeta'
-
-interface Session {
-  configured: boolean
-  authenticated: boolean
-  email: string | null
-  publicDemo?: boolean
-}
 
 /* ── Shared split layout ────────────────────────────────────────────────────── */
 
@@ -134,37 +126,30 @@ function AuthShell({
 
 export function LoginPage() {
   usePageMeta('Sign in', 'Sign in to the Relapse operator workspace.')
-  const { config } = useApp()
-  const [session, setSession] = useState<Session | null>(null)
+  const { config, session, signIn } = useApp()
+  const search = useSearch()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  const requestedReturn = new URLSearchParams(search).get('returnTo')
+  const returnTo = requestedReturn?.startsWith('/console') && !requestedReturn.startsWith('//')
+    ? requestedReturn
+    : '/console'
   const publicDemo = session?.publicDemo ?? config?.publicDemo ?? false
 
   useEffect(() => {
-    let alive = true
-    api
-      .authSession()
-      .then((s) => {
-        if (!alive) return
-        setSession(s)
-        if (s.authenticated) navigate('/console')
-      })
-      .catch(() => alive && setSession({ configured: false, authenticated: false, email: null }))
-    return () => {
-      alive = false
-    }
-  }, [])
+    if (session?.authenticated) navigate(returnTo)
+  }, [returnTo, session?.authenticated])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
     setError('')
     try {
-      await api.login(email, password)
-      navigate('/console')
+      await signIn(email, password)
+      navigate(returnTo)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed. Check your credentials and try again.')
     } finally {
@@ -270,6 +255,14 @@ export function LoginPage() {
 }
 
 /* ── /signup ────────────────────────────────────────────────────────────────── */
+
+/** Preserve old bookmarks while keeping one canonical sign-in URL. */
+export function SignInRedirect() {
+  useEffect(() => {
+    navigate('/login')
+  }, [])
+  return <div className="grid min-h-screen place-items-center text-sm text-faint" role="status">Redirecting to sign in…</div>
+}
 
 export function SignUpPage() {
   usePageMeta('Get access', 'Request access to the Relapse operator workspace, or try the open demo.')

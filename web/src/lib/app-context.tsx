@@ -84,6 +84,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [authNonce])
 
+  useEffect(() => {
+    const onExpired = () => setAuthNonce((n) => n + 1)
+    window.addEventListener('relapse:auth-expired', onExpired)
+    return () => window.removeEventListener('relapse:auth-expired', onExpired)
+  }, [])
+
   const refresh = useCallback(() => setNonce((n) => n + 1), [])
   const refreshAuth = useCallback(() => setAuthNonce((n) => n + 1), [])
 

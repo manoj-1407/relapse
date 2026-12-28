@@ -55,11 +55,11 @@ export function SiteHeader() {
           <button
             type="button"
             onClick={() => openPalette()}
-            aria-label="Open command palette"
             title="Search (Ctrl/Cmd+K)"
             className="hidden h-9 items-center gap-2 rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)] px-3 text-muted transition-colors hover:text-[var(--fg)] md:flex"
           >
-            <Search size={15} />
+            <Search size={15} aria-hidden="true" />
+            <span className="sr-only">Search — open the command palette</span>
             <kbd className="num text-[10px] text-faint">⌘K</kbd>
           </button>
           <a

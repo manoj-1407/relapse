@@ -154,11 +154,13 @@ export function Meter({
   value,
   tone = 'brand',
   height = 6,
+  label,
   className,
 }: {
   value: number
   tone?: Tone
   height?: number
+  label?: string
   className?: string
 }) {
   const color =
@@ -176,6 +178,7 @@ export function Meter({
       className={cn('w-full overflow-hidden rounded-full bg-[var(--panel-2)]', className)}
       style={{ height }}
       role="progressbar"
+      aria-label={label ?? 'Progress'}
       aria-valuenow={Math.round(value * 100)}
       aria-valuemin={0}
       aria-valuemax={100}

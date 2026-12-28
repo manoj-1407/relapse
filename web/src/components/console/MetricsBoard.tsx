@@ -94,7 +94,7 @@ function MeterRow({
   return (
     <div className="flex items-center gap-3">
       <span className="w-[190px] flex-none text-[12.5px] text-muted">{label}</span>
-      <Meter value={value} tone={tone} height={6} />
+      <Meter value={value} tone={tone} height={6} label={label} />
       <span className="num w-[70px] flex-none text-right text-[12px] font-semibold">{suffix}</span>
     </div>
   )

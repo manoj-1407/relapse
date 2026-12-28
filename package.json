@@ -32,6 +32,7 @@
     "proof": "node --import tsx scripts/live-proof.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.1",
     "autocannon": "^9.0.0",
     "concurrently": "^9.1.2"

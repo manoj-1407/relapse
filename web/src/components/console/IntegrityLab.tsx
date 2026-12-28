@@ -163,7 +163,7 @@ export function IntegrityLab() {
                         <p className="mt-1 text-[11.5px] leading-5 text-dim">{tier.blurb}</p>
                       </div>
                     </div>
-                    <Meter className="mt-3" value={tier.strength} tone={tier.tone} />
+                    <Meter className="mt-3" value={tier.strength} tone={tier.tone} label={`${tier.label} strength`} />
                   </li>
                 ))}
               </ol>

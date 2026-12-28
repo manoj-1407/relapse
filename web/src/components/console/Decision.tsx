@@ -178,7 +178,7 @@ export function DecisionCard({
           <Mini icon={<Wand2 size={12} />} label="Tokens" value={d.tokens ? String(d.tokens) : '0'} />
           <Mini icon={<CheckCheck size={12} />} label="Confidence" value={`${Math.round((d.confidence ?? 0) * 100)}%`} />
         </div>
-        {d.confidence !== undefined && <Meter value={d.confidence} tone={good ? 'ok' : 'bad'} height={4} />}
+        {d.confidence !== undefined && <Meter value={d.confidence} tone={good ? 'ok' : 'bad'} height={4} label="Decision confidence" />}
       </div>
     </div>
   )

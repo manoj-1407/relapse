@@ -234,7 +234,7 @@ function Row({
     <div className="flex items-center gap-3">
       <span className="text-dim">{icon}</span>
       <span className="w-[190px] flex-none text-[12.5px] text-muted">{label}</span>
-      <Meter value={ratio} tone={tone} height={5} />
+      <Meter value={ratio} tone={tone} height={5} label={label} />
       <span className="num w-[52px] flex-none text-right text-[12px] font-semibold">{value}</span>
     </div>
   )

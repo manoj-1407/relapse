@@ -174,6 +174,8 @@ export interface Decision {
   latencyMs: number
   model?: string
   memoryUsed: boolean
+  /** Secrets/PII removed from the model prompt before it was sent. */
+  redactions?: number
   trace: TraceStep[]
 }
 

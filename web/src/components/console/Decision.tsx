@@ -173,10 +173,15 @@ export function DecisionCard({
         </div>
 
         {/* Footer metrics */}
-        <div className="mt-auto grid grid-cols-3 gap-3 border-t border-[var(--stroke)] pt-4">
+        <div className="mt-auto grid grid-cols-2 gap-3 border-t border-[var(--stroke)] pt-4 sm:grid-cols-4">
           <Mini icon={<Clock3 size={12} />} label="MTTR" value={mins(result.mttrMin)} />
           <Mini icon={<Wand2 size={12} />} label="Tokens" value={d.tokens ? String(d.tokens) : '0'} />
           <Mini icon={<CheckCheck size={12} />} label="Confidence" value={`${Math.round((d.confidence ?? 0) * 100)}%`} />
+          <Mini
+            icon={<ShieldAlert size={12} />}
+            label="Redacted"
+            value={d.redactions ? String(d.redactions) : '0'}
+          />
         </div>
         {d.confidence !== undefined && <Meter value={d.confidence} tone={good ? 'ok' : 'bad'} height={4} label="Decision confidence" />}
       </div>

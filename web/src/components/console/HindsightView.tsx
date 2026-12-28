@@ -6,6 +6,7 @@ import type { Directive, Lessons, MentalModel, ProofReport, RecalledMemory, Trus
 import { cn } from '../../lib/format'
 import { Panel, Pill } from '../ui/Primitives'
 import { SkeletonText } from '../ui/Skeleton'
+import { toast } from '../ui/Toast'
 
 type Status = 'idle' | 'busy' | 'ok' | 'error'
 type Tab = 'surface' | 'knowledge'
@@ -208,10 +209,14 @@ function KnowledgeTab({ services, onSaved }: { services: { id: string; name: str
 
   const save = async () => {
     setStatus('Saving…')
+    const started = performance.now()
     try {
-      await api.postmortem({ serviceId: service, text: note.trim() })
+      const { redacted } = await api.postmortem({ serviceId: service, text: note.trim() })
       setNote('')
       setStatus('Retained in memory.')
+      toast('Lesson retained in memory', {
+        detail: `Hindsight retain · ${Math.round(performance.now() - started)}ms${redacted ? ` · ${redacted} redacted` : ''}`,
+      })
       onSaved()
     } catch (cause: unknown) {
       setStatus(cause instanceof Error ? cause.message : 'Save failed')

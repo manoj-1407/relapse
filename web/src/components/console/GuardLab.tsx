@@ -5,6 +5,10 @@ import { useApp } from '../../lib/app-context'
 import { navigate } from '../../lib/hooks'
 import type { BenchDomain, EvidenceClass, GuardEnv, GuardRequest, GuardResult, GuardVerdict } from '../../lib/types'
 import { Panel, Pill, Segmented, type Tone } from '../ui/Primitives'
+import { toast, type ToastTone } from '../ui/Toast'
+
+/** Map a verdict tone onto a toast tone (brand/muted read as neutral info). */
+const TOAST_TONE: Record<Tone, ToastTone> = { ok: 'ok', warn: 'warn', bad: 'bad', info: 'info', brand: 'info', muted: 'info' }
 
 const VERDICT: Record<GuardVerdict, { label: string; tone: Tone; icon: typeof ShieldCheck; blurb: string }> = {
   allow: { label: 'ALLOW', tone: 'ok', icon: BadgeCheck, blurb: 'Nothing on record blocks it — safe to run.' },
@@ -52,8 +56,14 @@ export function GuardLab() {
     setVersion(req.context.version)
     setEnv(req.context.env ?? 'nonprod')
     setAction(req.proposedAction)
+    const started = performance.now()
     try {
-      setResult(await api.guard(req))
+      const next = await api.guard(req)
+      setResult(next)
+      toast(`Recall complete · ${VERDICT[next.verdict].label}`, {
+        tone: TOAST_TONE[VERDICT[next.verdict].tone],
+        detail: `${next.evidence.length} evidence item${next.evidence.length === 1 ? '' : 's'} · ${Math.round(performance.now() - started)}ms`,
+      })
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'The guard call failed')
     } finally {
@@ -73,9 +83,15 @@ export function GuardLab() {
     setBusy(true)
     setErr('')
     try {
-      await api.guardOutcome({ domain, subject: subject.trim(), context: { version: version.trim(), signature: signature.trim() }, action: result.action, outcome })
+      const started = performance.now()
+      const { redacted } = await api.guardOutcome({ domain, subject: subject.trim(), context: { version: version.trim(), signature: signature.trim() }, action: result.action, outcome })
+      const latency = Math.round(performance.now() - started)
       setResult(await api.guard({ domain, subject: subject.trim(), context: { version: version.trim(), signature: signature.trim(), env }, proposedAction: result.action }))
       setNote(`Recorded "${result.action}" as ${outcome}. Memory re-evaluated the action above.`)
+      toast(`Retained "${result.action}" as ${outcome}`, {
+        tone: outcome === 'worked' ? 'ok' : 'warn',
+        detail: `Hindsight retain · ${latency}ms${redacted ? ` · ${redacted} redacted` : ''}`,
+      })
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Recording the outcome failed')
     } finally {

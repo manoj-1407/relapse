@@ -4,6 +4,7 @@ import { AppProvider } from './lib/app-context'
 import { usePathname, useSearch, navigate } from './lib/hooks'
 import { Background } from './components/Background'
 import { Landing } from './components/Landing'
+import { Toaster } from './components/ui/Toast'
 
 // The landing page is the front door and ships eagerly. Everything behind a
 // click — the operator console, the marketing content pages, the guided tour
@@ -62,6 +63,7 @@ export default function App() {
         <Background />
         <Shell />
         <Suspense fallback={null}><CommandPalette /></Suspense>
+        <Toaster />
       </AppProvider>
     </ErrorBoundary>
   )

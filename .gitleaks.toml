@@ -1,0 +1,18 @@
+# Gitleaks configuration. We start from the default rule set (which is what
+# GitHub's own secret scanning is tuned for) and then allow the paths where this
+# repository deliberately ships *synthetic* material: the redaction test corpus
+# (assembled at runtime and asserted to be stripped), alert-ingest samples, and
+# experiment reports. Nothing here is a real credential; if a real one ever
+# landed in these paths it would also be caught by the server's own redactor.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic test material and documentation samples"
+paths = [
+  '''server/test/''',
+  '''e2e/''',
+  '''docs/samples/''',
+  '''docs/experiments/''',
+  '''contrib/''',
+]

@@ -5,10 +5,12 @@ FROM node:22-alpine
 
 WORKDIR /app
 
-# Install workspace dependencies first for better layer caching.
+# Install workspace dependencies first for better layer caching. Every
+# workspace manifest must be present or `npm ci` refuses the out-of-sync lockfile.
 COPY package.json package-lock.json ./
 COPY server/package.json ./server/
 COPY web/package.json ./web/
+COPY packages/sdk/package.json ./packages/sdk/
 RUN npm ci
 
 # Copy the rest of the source and build the SPA into web/dist.

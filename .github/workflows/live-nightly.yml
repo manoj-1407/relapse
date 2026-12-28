@@ -1,0 +1,59 @@
+name: Live Hindsight (nightly)
+
+# Runs the two commands that can only pass against a real Hindsight backend and a
+# real model. It is skipped entirely when the repository secrets are absent, so a
+# fork or a key-less clone stays green. Results are uploaded as artifacts and must
+# be read as "live Hindsight", never as the offline mirror.
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check for live keys
+        id: keys
+        env:
+          HINDSIGHT_API_KEY: ${{ secrets.HINDSIGHT_API_KEY }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: |
+          if [ -n "$HINDSIGHT_API_KEY" ] && [ -n "$LLM_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No live keys configured — skipping the live job."
+          fi
+      - uses: actions/checkout@v5
+        if: steps.keys.outputs.present == 'true'
+      - uses: actions/setup-node@v5
+        if: steps.keys.outputs.present == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.keys.outputs.present == 'true'
+        run: npm ci
+      - name: npm run proof against live Hindsight
+        if: steps.keys.outputs.present == 'true'
+        env:
+          HINDSIGHT_API_KEY: ${{ secrets.HINDSIGHT_API_KEY }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: npm run proof
+      - name: Version-conflation experiment against live Hindsight
+        if: steps.keys.outputs.present == 'true'
+        env:
+          HINDSIGHT_API_KEY: ${{ secrets.HINDSIGHT_API_KEY }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: npm run experiment
+      - uses: actions/upload-artifact@v4
+        if: steps.keys.outputs.present == 'true' && always()
+        with:
+          name: live-hindsight-report
+          path: docs/experiments/hindsight-version-conflation.md
+          if-no-files-found: ignore
+          retention-days: 30

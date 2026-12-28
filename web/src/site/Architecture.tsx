@@ -80,7 +80,7 @@ export function ArchitecturePage() {
         />
       </Band>
 
-      <Band eyebrow="Isolation" title="Tenant-scoped by construction">
+      <Band eyebrow="Isolation" title="Tenant-scoped by construction" lead="The isolation foundation is built into the schema and runtime role, not enabled in the hosted demo — the demo runs a single operator account with the database disabled by default.">
         <Steps
           columns={3}
           items={[

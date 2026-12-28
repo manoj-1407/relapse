@@ -106,7 +106,13 @@ try {
   );
 
   const scenarios = await get('/api/scenarios');
-  check('GET  /api/scenarios (2 scripts)', Array.isArray(scenarios.body) && scenarios.body.length === 2);
+  check(
+    'GET  /api/scenarios (scripted runs)',
+    Array.isArray(scenarios.body) &&
+      ['migration', 'onboarding'].every((id) => scenarios.body.some((s) => s.id === id)) &&
+      scenarios.body.every((s) => typeof s.size === 'number' && s.size > 0),
+    JSON.stringify(scenarios.body).slice(0, 120),
+  );
 
   const inc = await post('/api/incident', { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' });
   check(

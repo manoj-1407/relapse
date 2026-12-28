@@ -4,6 +4,24 @@ All notable changes to Relapse are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Sidebar scrolling in the operator console.** The left navigation panel no
+  longer clips content when the viewport is short. The nav groups now sit inside
+  a `flex-1 overflow-y-auto` region, while the brand header, runtime status
+  widget, and user footer card are pinned outside the scroll area with
+  `flex-shrink-0`. The fix works at all supported viewport heights, with mouse
+  wheel, trackpad, keyboard, and touch.
+
+### Added
+
+- **Requirements traceability report.** A complete audit of every WORK_ORDER
+  requirement against the current code, with implementation file references, test
+  coverage, production vs offline status, and an honest verdict on what works,
+  what needs live credentials, and what a human must do.
+
 ## [1.0.1] - 2026-12-28
 
 The demo-open release: one canonical sign-in route, the public judge demo on by

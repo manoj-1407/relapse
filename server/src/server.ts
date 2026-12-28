@@ -28,7 +28,8 @@ import { runGuardRedTeam, runRedTeam } from './redteam.js';
 import { loadLeaderboard } from './repeatbench.js';
 import { loadSampleExport, parseIncidentExport, replayIncidents } from './replay.js';
 import type { ReplayAssumptions } from './replay.js';
-import { SCENARIOS, scenarioById } from './scenarios.js';
+import { allScenarios, scenarioById } from './scenarios.js';
+import { datasetSummary, loadDataset } from './dataset.js';
 import type { IncidentSpec } from './scenarios.js';
 import type { GuardDomain, GuardOutcome, GuardRequest } from './types.js';
 
@@ -732,7 +733,18 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     }
   });
 
-  app.get('/api/scenarios', async () => SCENARIOS.map((s) => ({ id: s.id, name: s.name, tagline: s.tagline, story: s.story, size: s.timeline.length })));
+  app.get('/api/scenarios', async () => allScenarios().map((s) => ({ id: s.id, name: s.name, tagline: s.tagline, story: s.story, size: s.timeline.length })));
+
+  // ── The synthetic incident corpus (P1-4): browsable in the Incident lab and
+  //    loadable with `npm run seed`. Read-only and public, like the catalog. ────
+  app.get('/api/dataset', async (_req, reply) => {
+    try {
+      const dataset = loadDataset();
+      return { ...datasetSummary(dataset), provenance: dataset.provenance, version: dataset.version, generatedAt: dataset.generatedAt, incidents: dataset.incidents };
+    } catch (error) {
+      return reply.code(503).send({ error: error instanceof Error ? error.message : 'incident dataset unavailable' });
+    }
+  });
 
   // ── RepeatBench: the open, reproducible repeated-failure benchmark. The site
   //    serves the committed leaderboard; regenerate it with `npm run repeatbench`. ─

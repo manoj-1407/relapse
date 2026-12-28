@@ -1,3 +1,5 @@
+import { datasetScenario } from './dataset.js';
+
 export interface IncidentSpec {
   serviceId: string;
   signatureId: string;
@@ -82,5 +84,19 @@ export const SCENARIOS: ScenarioDef[] = [
 ];
 
 export function scenarioById(id: string): ScenarioDef | undefined {
-  return SCENARIOS.find((sc) => sc.id === id);
+  return allScenarios().find((sc) => sc.id === id);
+}
+
+/**
+ * Every scenario the app can run: the two hand-tuned stories plus the one built
+ * from the synthetic incident corpus. The dataset is optional at runtime — if it
+ * is missing or inconsistent we fall back to the hand-tuned stories rather than
+ * take the server down.
+ */
+export function allScenarios(): ScenarioDef[] {
+  try {
+    return [...SCENARIOS, datasetScenario()];
+  } catch {
+    return [...SCENARIOS];
+  }
 }

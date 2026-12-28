@@ -1,0 +1,724 @@
+{
+  "dataset": "relapse-incident-corpus",
+  "version": "1.0.0",
+  "generatedAt": "2026-12-28",
+  "provenance": "SYNTHETIC — patterned on widely documented SRE failure classes (pool exhaustion, OOMKilled, cache stampede, cert expiry, hot shards, retry storms, consumer lag, thread deadlock, DNS flapping, disk pressure). Not real customer data and not a citation of any specific company's postmortem. Every log line is illustrative.",
+  "incidents": [
+    {
+      "id": "inc-01",
+      "title": "checkout-api pool saturated during a flash sale",
+      "serviceId": "checkout-api",
+      "signatureId": "db-pool-exhaustion",
+      "version": "v1",
+      "severity": "sev1",
+      "symptom": "p99 latency above 4s, errors acquiring database connections at peak traffic",
+      "logs": [
+        "2026-01-12T18:02:11Z WARN  pgx pool wait: 1184ms (max=20, in-use=20, idle=0)",
+        "2026-01-12T18:02:12Z FATAL FATAL: remaining connection slots are reserved for non-replication superuser connections",
+        "2026-01-12T18:02:13Z ERROR checkout: createOrder failed after 3 retries (acquire timeout 500ms)"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "all pods restarted cleanly; the pool refilled and saturated again within 3 minutes" },
+        { "action": "scale_replicas", "outcome": "failed", "note": "doubled replicas; each new pod opened its own pool and made the database worse" },
+        { "action": "raise_pool_size", "outcome": "worked", "note": "pool 20 -> 60 plus short acquire timeout; p99 back under 400ms in 90 seconds" }
+      ],
+      "rootCause": "A batch reconciliation job held connections for minutes while sale traffic tripled; the pool ceiling was the binding constraint."
+    },
+    {
+      "id": "inc-02",
+      "title": "checkout-api pool exhaustion after the v2 connection-pooler rollout",
+      "serviceId": "checkout-api",
+      "signatureId": "db-pool-exhaustion",
+      "version": "v2",
+      "severity": "sev1",
+      "symptom": "p99 latency above 4s and connection-acquire errors began minutes after v2 shipped",
+      "logs": [
+        "2026-02-03T09:14:02Z WARN  pool stats: acquired=0 idle=0 waiting=37 (ceiling=60)",
+        "2026-02-03T09:14:04Z WARN  pgbouncer: server_login_retry, client connections queued",
+        "2026-02-03T09:14:06Z ERROR order handler timed out waiting for a pooled connection"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart cleared in-flight transactions but the queue rebuilt immediately" },
+        { "action": "raise_pool_size", "outcome": "failed", "note": "raising the app pool now fights the pooler; more sessions queued at PgBouncer" },
+        { "action": "kill_long_transactions", "outcome": "worked", "note": "terminated the analytics transaction holding 14 sessions; waiting dropped to 0" }
+      ],
+      "rootCause": "v2 moved pooling to PgBouncer, so a single long transaction could pin many server-side sessions; killing it restored headroom."
+    },
+    {
+      "id": "inc-03",
+      "title": "checkout-api pool exhaustion on the pooler-first v3 platform",
+      "serviceId": "checkout-api",
+      "signatureId": "db-pool-exhaustion",
+      "version": "v3",
+      "severity": "sev1",
+      "symptom": "connection-acquire errors with the app pool small and correct, so the ceiling is server-side",
+      "logs": [
+        "2026-02-19T13:40:55Z WARN  pgbouncer: 119 clients waiting, pool_mode=transaction, max_client_conn=200",
+        "2026-02-19T13:40:57Z ERROR db: sorry, too many clients already",
+        "2026-02-19T13:40:58Z WARN  connection storm: 40 new pods each opening 5 sessions"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "the restart itself opened the connection storm that caused the wait" },
+        { "action": "add_pgbouncer", "outcome": "worked", "note": "enabled transaction pooling with a server-side session cap; queue drained" }
+      ],
+      "rootCause": "v3 removed the per-process pool; without transaction pooling every pod opened its own sessions against Postgres."
+    },
+    {
+      "id": "inc-04",
+      "title": "payments-gateway pool starvation from an abandoned migration",
+      "serviceId": "payments-gateway",
+      "signatureId": "db-pool-exhaustion",
+      "version": "v1",
+      "severity": "sev1",
+      "symptom": "card authorizations timing out as the JDBC pool empties under a schema migration",
+      "logs": [
+        "2026-01-20T07:31:20Z WARN  HikariPool-1 - Connection is not available, request timed out after 30001ms",
+        "2026-01-20T07:31:22Z WARN  HikariPool-1 - Pool stats (total=10, active=10, idle=0, waiting=23)",
+        "2026-01-20T07:31:25Z ERROR payment authorization rejected: could not acquire connection"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "rolling restart blipped authorizations and the migration re-held the pool" },
+        { "action": "raise_pool_size", "outcome": "worked", "note": "temporarily raised the pool to 40 until the migration finished overnight" }
+      ],
+      "rootCause": "A concurrent index build ran inside the app's transaction and held all pooled connections for the duration."
+    },
+    {
+      "id": "inc-05",
+      "title": "payments-gateway pool exhaustion under the v2 ledger split",
+      "serviceId": "payments-gateway",
+      "signatureId": "db-pool-exhaustion",
+      "version": "v2",
+      "severity": "sev1",
+      "symptom": "authorization latency spikes while the ledger writer holds connections",
+      "logs": [
+        "2026-02-08T22:07:44Z WARN  HikariPool-1 - Pool stats (total=20, active=20, idle=0, waiting=41)",
+        "2026-02-08T22:07:46Z WARN  ledger writer: 3 transactions open longer than 120s",
+        "2026-02-08T22:07:49Z ERROR authorization queue length 512, shedding low-priority traffic"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart lost in-flight ledger writes and the backlog immediately re-pinned the pool" },
+        { "action": "kill_long_transactions", "outcome": "worked", "note": "terminated the two stuck ledger writers; pool drained and throughput recovered" }
+      ],
+      "rootCause": "v2 routed ledger writes through the same pool as authorizations; one slow writer starved the fast path."
+    },
+    {
+      "id": "inc-06",
+      "title": "inventory-api pool exhaustion during stock reconciliation",
+      "serviceId": "inventory-api",
+      "signatureId": "db-pool-exhaustion",
+      "version": "v2",
+      "severity": "sev1",
+      "symptom": "stock lookups failing as the pool fills with reconciliation queries",
+      "logs": [
+        "2026-02-11T05:19:03Z WARN  pool: 25/25 in use; oldest holder 187s (reconcile-stock)",
+        "2026-02-11T05:19:05Z ERROR inventory read path timed out acquiring connection",
+        "2026-02-11T05:19:07Z WARN  replica lag 42s, reads failing over to primary"
+      ],
+      "attemptedFixes": [
+        { "action": "scale_replicas", "outcome": "failed", "note": "more pods meant more reconciliation workers competing for the same pool" },
+        { "action": "kill_long_transactions", "outcome": "worked", "note": "killed the reconcile queries; reads recovered once the pool drained" }
+      ],
+      "rootCause": "Reconciliation ran on the read path with no separate pool, so a slow batch starved interactive lookups."
+    },
+    {
+      "id": "inc-07",
+      "title": "inventory-api pool exhaustion on the v3 pooler platform",
+      "serviceId": "inventory-api",
+      "signatureId": "db-pool-exhaustion",
+      "version": "v3",
+      "severity": "sev1",
+      "symptom": "connection-acquire errors as stock sync opens unbounded sessions",
+      "logs": [
+        "2026-02-23T15:44:10Z WARN  pgbouncer: 210 clients waiting; max_client_conn=250",
+        "2026-02-23T15:44:12Z ERROR stock sync: too many clients already (server-side cap reached)",
+        "2026-02-23T15:44:14Z WARN  feature-flag reads falling back to local cache"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart re-opened the same session storm on the next sync cycle" },
+        { "action": "add_pgbouncer", "outcome": "worked", "note": "enabled transaction pooling with a server-side cap; sync backlog cleared" }
+      ],
+      "rootCause": "Same class as checkout v3: no per-process pooling, so server-side session counts were unbounded."
+    },
+    {
+      "id": "inc-08",
+      "title": "search-indexer OOMKilled on a full reindex",
+      "serviceId": "search-indexer",
+      "signatureId": "oom-kill",
+      "version": "v1",
+      "severity": "sev1",
+      "symptom": "indexer pods restarting with exit code 137 while resident memory climbs to the ceiling",
+      "logs": [
+        "2026-01-14T02:10:33Z WARN  rss=1.94GiB limit=2.00GiB batch=50000",
+        "2026-01-14T02:10:35Z ERROR container OOMKilled (limit reached); restarting",
+        "2026-01-14T02:10:41Z WARN  index lag 6m12s, 3 of 4 shards unassigned"
+      ],
+      "attemptedFixes": [
+        { "action": "scale_replicas", "outcome": "failed", "note": "each new replica loaded the same oversized batch and hit its own limit" },
+        { "action": "raise_memory_limit", "outcome": "worked", "note": "raised the ceiling to 4GiB and lowered batch size; no further kills" }
+      ],
+      "rootCause": "A one-off full reindex loaded a 50k-document batch into memory at once, exceeding the container limit."
+    },
+    {
+      "id": "inc-09",
+      "title": "search-indexer memory leak across long-running segments",
+      "serviceId": "search-indexer",
+      "signatureId": "oom-kill",
+      "version": "v2",
+      "severity": "sev1",
+      "symptom": "steady memory growth over hours ending in OOMKilled, even at low indexing volume",
+      "logs": [
+        "2026-02-06T11:26:50Z WARN  rss grew 1.1GiB -> 3.7GiB over 5h with flat indexing rate",
+        "2026-02-06T11:26:52Z ERROR container OOMKilled (limit reached)",
+        "2026-02-06T11:26:58Z WARN  post-restart rss already 1.3GiB and climbing again"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart reset memory but the leak resumed; a kill every ~5h" },
+        { "action": "scale_replicas", "outcome": "failed", "note": "more replicas just meant more leaky processes to kill" },
+        { "action": "fix_memory_leak", "outcome": "worked", "note": "patched the segment reader that never released its mmap; memory flat for 24h" }
+      ],
+      "rootCause": "v2 introduced a segment reader that retained a mapped buffer per refresh instead of dropping it."
+    },
+    {
+      "id": "inc-10",
+      "title": "notifications-worker OOMKilled by an unbounded template cache",
+      "serviceId": "notifications-worker",
+      "signatureId": "oom-kill",
+      "version": "v2",
+      "severity": "sev2",
+      "symptom": "email worker restarts at night when the digest fan-out peaks",
+      "logs": [
+        "2026-02-12T23:05:14Z WARN  rss=874MiB limit=1.00GiB cached_templates=41822",
+        "2026-02-12T23:05:16Z ERROR container OOMKilled (limit reached)",
+        "2026-02-12T23:05:22Z WARN  digest backlog 12k messages"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "cache refilled within the hour and memory returned to the limit" },
+        { "action": "fix_memory_leak", "outcome": "worked", "note": "bounded the template cache (LRU 1k) in v2.4; memory stable across the night peak" }
+      ],
+      "rootCause": "The digest path cached a rendered template per recipient key with no eviction."
+    },
+    {
+      "id": "inc-11",
+      "title": "media-transcoder OOMKilled on a high-resolution batch",
+      "serviceId": "media-transcoder",
+      "signatureId": "oom-kill",
+      "version": "v3",
+      "severity": "sev2",
+      "symptom": "transcoder dies mid-job on 4K uploads, jobs re-queued and re-killed",
+      "logs": [
+        "2026-02-21T16:52:09Z WARN  ffmpeg frame buffer 3.6GiB limit=4.00GiB (4K/lossless profile)",
+        "2026-02-21T16:52:11Z ERROR container OOMKilled (limit reached); job 88f1 re-queued",
+        "2026-02-21T16:53:02Z WARN  retry loop: job 88f1 killed again on the same input"
+      ],
+      "attemptedFixes": [
+        { "action": "raise_memory_limit", "outcome": "failed", "note": "raising the ceiling only delayed the kill; the decoder still buffered the whole stream" },
+        { "action": "restart_pods", "outcome": "failed", "note": "the job was poison; every restart re-processed and re-killed it" },
+        { "action": "fix_memory_leak", "outcome": "worked", "note": "switched to a streaming decode path that flushes frames; 4K jobs complete at 2.1GiB" }
+      ],
+      "rootCause": "The v3 profile buffered the entire decoded stream before writing output."
+    },
+    {
+      "id": "inc-12",
+      "title": "edge-gateway cache stampede after a config push",
+      "serviceId": "edge-gateway",
+      "signatureId": "cache-stampede",
+      "version": "v1",
+      "severity": "sev2",
+      "symptom": "cache hit ratio collapses and origin 5xx climbs fleet-wide",
+      "logs": [
+        "2026-01-17T10:03:41Z WARN  cache hit ratio 0.04 -> 0.00 after config push",
+        "2026-01-17T10:03:43Z ERROR upstream connect error or disconnect/reset before headers (origin pool saturated)",
+        "2026-01-17T10:03:45Z WARN  origin rps 40x baseline; all keys cold"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restarting the gateway purged the already-cold cache again" },
+        { "action": "warm_cache", "outcome": "worked", "note": "replayed the top 5k keys to re-populate; origin load returned to baseline" }
+      ],
+      "rootCause": "A global config push invalidated every cache key at once; all concurrent requests missed together."
+    },
+    {
+      "id": "inc-13",
+      "title": "edge-gateway stampede on a popular key expiry",
+      "serviceId": "edge-gateway",
+      "signatureId": "cache-stampede",
+      "version": "v2",
+      "severity": "sev2",
+      "symptom": "one hot key expires and thousands of concurrent fetches hit origin together",
+      "logs": [
+        "2026-02-05T08:44:19Z WARN  key '/catalog/home' expired; 12,400 concurrent revalidations",
+        "2026-02-05T08:44:20Z ERROR origin 503: request coalescing disabled",
+        "2026-02-05T08:44:22Z WARN  origin latency 11s"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart widened the window and lost the few warm keys that remained" },
+        { "action": "enable_request_coalescing", "outcome": "worked", "note": "collapsed duplicate origin fetches into one; origin load dropped 96%" }
+      ],
+      "rootCause": "No lock around key refresh, so every concurrent request fetched the same missing key."
+    },
+    {
+      "id": "inc-14",
+      "title": "edge-gateway stampede after an origin failover",
+      "serviceId": "edge-gateway",
+      "signatureId": "cache-stampede",
+      "version": "v3",
+      "severity": "sev2",
+      "symptom": "failover flushes the cache and the recover is a coordinated thundering herd",
+      "logs": [
+        "2026-02-25T19:31:07Z WARN  cache node eviction during failover; 88% keys missing",
+        "2026-02-25T19:31:09Z ERROR origin sawtooth: 3x load spikes every 30s",
+        "2026-02-25T19:31:12Z WARN  TTL jitter absent; keys re-expire in lockstep"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart dropped the remaining warm set and increased the origin spikes" },
+        { "action": "warm_cache", "outcome": "failed", "note": "warming alone could not keep up; keys still expired together" },
+        { "action": "enable_request_coalescing", "outcome": "worked", "note": "coalescing plus TTL jitter removed the sawtooth; origin load flat" }
+      ],
+      "rootCause": "All keys shared the same TTL, so the post-failover warm-up re-expired in lockstep."
+    },
+    {
+      "id": "inc-15",
+      "title": "search-indexer disk fills from unrotated index snapshots",
+      "serviceId": "search-indexer",
+      "signatureId": "disk-pressure",
+      "version": "v1",
+      "severity": "sev2",
+      "symptom": "disk usage at 98% on the data volume and index writes starting to fail",
+      "logs": [
+        "2026-01-19T04:12:44Z WARN  /data 98% used (412GiB/420GiB)",
+        "2026-01-19T04:12:46Z ERROR ENOSPC: no space left on device (write /data/index/_seg_88)",
+        "2026-01-19T04:12:48Z WARN  snapshot dir holds 61 snapshots, oldest 190 days"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart cannot free disk and interrupted recovery" },
+        { "action": "expand_disk", "outcome": "worked", "note": "grew the volume online to 600GiB; writes resumed immediately" }
+      ],
+      "rootCause": "Snapshot retention was disabled, so old snapshots accumulated on the data volume."
+    },
+    {
+      "id": "inc-16",
+      "title": "search-indexer disk pressure from a snapshot leak",
+      "serviceId": "search-indexer",
+      "signatureId": "disk-pressure",
+      "version": "v2",
+      "severity": "sev2",
+      "symptom": "repeated disk alerts as stale snapshots reproduce faster than deletion",
+      "logs": [
+        "2026-02-09T03:55:01Z WARN  /data 96% used; 0 bytes reclaimable from rotate",
+        "2026-02-09T03:55:03Z ERROR ENOSPC writing translog",
+        "2026-02-09T03:55:05Z WARN  214 orphaned snapshots (no repository reference)"
+      ],
+      "attemptedFixes": [
+        { "action": "rotate_logs", "outcome": "failed", "note": "logs were only 3% of usage; rotating barely moved the needle" },
+        { "action": "restart_pods", "outcome": "failed", "note": "restart kept the disk full" },
+        { "action": "prune_snapshots", "outcome": "worked", "note": "deleted 214 orphaned snapshots; 140GiB reclaimed" }
+      ],
+      "rootCause": "v2's snapshot lifecycle policy orphaned snapshots instead of deleting them."
+    },
+    {
+      "id": "inc-17",
+      "title": "media-transcoder disk fills from staged uploads",
+      "serviceId": "media-transcoder",
+      "signatureId": "disk-pressure",
+      "version": "v1",
+      "severity": "sev3",
+      "symptom": "transcode scratch volume reaches capacity and new jobs fail fast",
+      "logs": [
+        "2026-01-24T12:40:12Z WARN  /scratch 97% used; 1.2TB of staged input not cleaned",
+        "2026-01-24T12:40:14Z ERROR ENOSPC writing output renditions",
+        "2026-01-24T12:40:16Z WARN  jobs failing fast at 0% progress"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart left the scratch volume full and re-failed the same jobs" },
+        { "action": "expand_disk", "outcome": "worked", "note": "expanded scratch to 2TB; clean-up job scheduled for staged inputs" }
+      ],
+      "rootCause": "Staged uploads were never removed after a successful transcode."
+    },
+    {
+      "id": "inc-18",
+      "title": "media-transcoder disk pressure from duplicate renditions",
+      "serviceId": "media-transcoder",
+      "signatureId": "disk-pressure",
+      "version": "v2",
+      "severity": "sev3",
+      "symptom": "fast growth on the output volume even after cleanup runs",
+      "logs": [
+        "2026-01-24T18:02:31Z WARN  /out 94% used; 61% is duplicate renditions",
+        "2026-01-24T18:02:33Z WARN  retention policy reports 0 files pruned",
+        "2026-01-24T18:02:35Z ERROR ENOSPC on rendition write"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart did not touch the output volume" },
+        { "action": "rotate_logs", "outcome": "failed", "note": "log rotation reclaimed only a few hundred MB" },
+        { "action": "prune_snapshots", "outcome": "worked", "note": "pruned the duplicate rendition snapshots; 61% of the volume freed" }
+      ],
+      "rootCause": "v2 wrote a new rendition set per retry without deduplicating against prior output."
+    },
+    {
+      "id": "inc-19",
+      "title": "auth-service TLS certificate expired unnoticed",
+      "serviceId": "auth-service",
+      "signatureId": "cert-expiry",
+      "version": "v1",
+      "severity": "sev1",
+      "symptom": "clients failing the TLS handshake across regions right after midnight UTC",
+      "logs": [
+        "2026-01-16T00:00:41Z ERROR tls: x509: certificate has expired or is not yet valid",
+        "2026-01-16T00:00:43Z WARN  token validation failing at 100% of the fleet",
+        "2026-01-16T00:00:45Z ERROR clients cannot establish sessions"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart reloaded the same expired cert" },
+        { "action": "rotate_cert", "outcome": "worked", "note": "issued and hot-loaded a fresh cert; handshakes recovered in 2 minutes" }
+      ],
+      "rootCause": "Certificate renewal was manual and no expiry alert fired before the deadline."
+    },
+    {
+      "id": "inc-20",
+      "title": "auth-service cert expired after a failed renewal job",
+      "serviceId": "auth-service",
+      "signatureId": "cert-expiry",
+      "version": "v2",
+      "severity": "sev1",
+      "symptom": "handshake failures return 12 hours after a renewal job silently failed",
+      "logs": [
+        "2026-02-13T06:20:09Z ERROR tls: certificate has expired",
+        "2026-02-13T06:20:11Z WARN  ACME renewal last succeeded 96 days ago (bug: silent timeout)",
+        "2026-02-13T06:20:13Z ERROR session issuance failing cluster-wide"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart reloaded the same expired material" },
+        { "action": "raise_dns_cache", "outcome": "failed", "note": "DNS was fine; the cert, not resolution, was the fault" },
+        { "action": "rotate_cert", "outcome": "worked", "note": "manual issuance unblocked handshakes; alerting added to the renew job" }
+      ],
+      "rootCause": "The v2 ACME client treated the CA timeout as success and never installed the renewed cert."
+    },
+    {
+      "id": "inc-21",
+      "title": "auth-service cert expiry on a new issuance path",
+      "serviceId": "auth-service",
+      "signatureId": "cert-expiry",
+      "version": "v3",
+      "severity": "sev1",
+      "symptom": "one region serves an expired certificate after a partial rollout",
+      "logs": [
+        "2026-02-26T14:11:27Z ERROR x509: certificate has expired or is not yet valid (eu-west-1 only)",
+        "2026-02-26T14:11:29Z WARN  cert store mismatch: new path not propagated to 1/6 regions",
+        "2026-02-26T14:11:31Z ERROR regional login failures 100%"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restarted pods but the region's cert store still held the old certificate" },
+        { "action": "rotate_cert", "outcome": "worked", "note": "forced re-issuance and propagation to the lagging region" }
+      ],
+      "rootCause": "v3's certificate propagation was eventually consistent but fail-fast, so one region served stale material."
+    },
+    {
+      "id": "inc-22",
+      "title": "auth-service file descriptor leak under connection churn",
+      "serviceId": "auth-service",
+      "signatureId": "connection-leak",
+      "version": "v1",
+      "severity": "sev2",
+      "symptom": "open file descriptors climb, accept queue fills, and new logins time out",
+      "logs": [
+        "2026-01-22T09:08:51Z WARN  open fds 52410/65536 and rising 200/min",
+        "2026-01-22T09:08:53Z ERROR accept: too many open files",
+        "2026-01-22T09:08:55Z WARN  new session attempts timing out"
+      ],
+      "attemptedFixes": [
+        { "action": "scale_replicas", "outcome": "failed", "note": "each replica leaked its own fds; the leak rate just multiplied" },
+        { "action": "restart_pods", "outcome": "worked", "note": "rolling restart reclaimed fds; sessions recovered during the drain" }
+      ],
+      "rootCause": "A code path opened a socket per login attempt and only closed it on the success branch."
+    },
+    {
+      "id": "inc-23",
+      "title": "auth-service fd leak on the v2 keystore refactor",
+      "serviceId": "auth-service",
+      "signatureId": "connection-leak",
+      "version": "v2",
+      "severity": "sev2",
+      "symptom": "descriptor exhaustion returns within a day of any restart",
+      "logs": [
+        "2026-02-14T11:47:22Z WARN  open fds 61800/65536; watcher inotify handles dominate",
+        "2026-02-14T11:47:24Z ERROR accept: too many open files",
+        "2026-02-14T11:47:26Z WARN  sessions queued behind a full accept queue"
+      ],
+      "attemptedFixes": [
+        { "action": "scale_replicas", "outcome": "failed", "note": "more replicas, more leaked watchers" },
+        { "action": "raise_fd_limit", "outcome": "worked", "note": "raised the limit to 262144 and pinned a fix for the watcher leak in v2.5" }
+      ],
+      "rootCause": "The v2 keystore opened a watch per key rotation and never released it."
+    },
+    {
+      "id": "inc-24",
+      "title": "auth-service fd leak at the new hard limit",
+      "serviceId": "auth-service",
+      "signatureId": "connection-leak",
+      "version": "v3",
+      "severity": "sev2",
+      "symptom": "descriptor leak persists; restarts no longer help as churn is continuous",
+      "logs": [
+        "2026-02-27T20:33:09Z WARN  open fds 70000/65536 (soft exceeded, hard=262144)",
+        "2026-02-27T20:33:11Z ERROR accept: too many open files after a restart only 6h earlier",
+        "2026-02-27T20:33:13Z WARN  churn-heavy mobile clients reopen sockets every 20s"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart bought 6h; churn refilled the table" },
+        { "action": "scale_replicas", "outcome": "failed", "note": "scaling spread, did not stop, the leak" },
+        { "action": "raise_fd_limit", "outcome": "worked", "note": "raised the hard limit and enabled fd recycling; stable for 72h" }
+      ],
+      "rootCause": "Continuous client churn outran the leak fix; the durable remedy was a higher hard limit plus recycling."
+    },
+    {
+      "id": "inc-25",
+      "title": "checkout-api hot shard on the orders table",
+      "serviceId": "checkout-api",
+      "signatureId": "hot-partition",
+      "version": "v1",
+      "severity": "sev2",
+      "symptom": "one shard is saturated while the rest idle; tail latency spikes",
+      "logs": [
+        "2026-01-25T15:02:18Z WARN  hot shard detected: p99 skewed 41x from median",
+        "2026-01-25T15:02:20Z WARN  shard-7 cpu 98%, shards 1-6 cpu 12%",
+        "2026-01-25T15:02:22Z ERROR order writes timing out on shard-7"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart does not move data off the hot shard" },
+        { "action": "scale_replicas", "outcome": "worked", "note": "added read replicas to absorb the skewed read load" }
+      ],
+      "rootCause": "A single large merchant's orders hashed to shard-7, concentrating writes."
+    },
+    {
+      "id": "inc-26",
+      "title": "inventory-api hot shard during a promotion",
+      "serviceId": "inventory-api",
+      "signatureId": "hot-partition",
+      "version": "v2",
+      "severity": "sev2",
+      "symptom": "one partition takes all the writes and inventory updates time out",
+      "logs": [
+        "2026-02-16T18:21:40Z WARN  hot shard: inventory updates 88% on partition 3",
+        "2026-02-16T18:21:42Z WARN  write latency p99 2.4s on partition 3, 40ms elsewhere",
+        "2026-02-16T18:21:44Z ERROR updateStock timed out"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart did not rebalance the shard map" },
+        { "action": "scale_replicas", "outcome": "failed", "note": "reads scaled but writes stayed pinned to partition 3" },
+        { "action": "split_partition", "outcome": "worked", "note": "split partition 3 into two; write skew fell below 1.4x" }
+      ],
+      "rootCause": "Promotional SKUs all mapped to one shard key prefix."
+    },
+    {
+      "id": "inc-27",
+      "title": "analytics-ingest hot shard from a single tenant firehose",
+      "serviceId": "analytics-ingest",
+      "signatureId": "hot-partition",
+      "version": "v1",
+      "severity": "sev3",
+      "symptom": "one shard saturates while ingest lag grows for that tenant",
+      "logs": [
+        "2026-01-27T07:14:52Z WARN  shard-2 ingest 93% of tenant load",
+        "2026-01-27T07:14:54Z WARN  shard-2 p99 3.1s; others 60ms",
+        "2026-01-27T07:14:56Z ERROR tenant event lag 9m"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart did not change shard assignment" },
+        { "action": "scale_replicas", "outcome": "worked", "note": "added consumer replicas to drain the skewed shard's backlog" }
+      ],
+      "rootCause": "One tenant's key hash concentrated its event stream on a single shard."
+    },
+    {
+      "id": "inc-28",
+      "title": "analytics-ingest hot shard after a rebalance regression",
+      "serviceId": "analytics-ingest",
+      "signatureId": "hot-partition",
+      "version": "v3",
+      "severity": "sev3",
+      "symptom": "a rebalance left one shard hot again within the hour",
+      "logs": [
+        "2026-02-28T10:08:33Z WARN  post-rebalance skew 22x on shard-5",
+        "2026-02-28T10:08:35Z WARN  shard-5 p99 2.8s and climbing",
+        "2026-02-28T10:08:37Z ERROR ingest lag growing for 2 tenants"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart had no effect on shard skew" },
+        { "action": "rebalance_shards", "outcome": "worked", "note": "moved shard-5's heavy key range onto two nodes; skew below 1.5x" }
+      ],
+      "rootCause": "v3's rebalance used a load estimate that under-weighted a fan-out tenant."
+    },
+    {
+      "id": "inc-29",
+      "title": "checkout-api retry storm against a slow downstream",
+      "serviceId": "checkout-api",
+      "signatureId": "retry-storm",
+      "version": "v1",
+      "severity": "sev2",
+      "symptom": "downstreams overwhelmed by a thundering herd of retries",
+      "logs": [
+        "2026-01-28T13:33:27Z WARN  client retries 12x baseline; no jitter",
+        "2026-01-28T13:33:29Z ERROR downstream tax-service 503s; circuit closed erroneously",
+        "2026-01-28T13:33:31Z WARN  retry amplification 6.4x real traffic"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart reset state and the herd resumed instantly" },
+        { "action": "add_jitter_backoff", "outcome": "worked", "note": "added exponential backoff with jitter; retry amplification fell to 1.1x" }
+      ],
+      "rootCause": "All clients shared a fixed retry interval, so retries arrived in synchronised waves."
+    },
+    {
+      "id": "inc-30",
+      "title": "checkout-api retry storm with a missing circuit breaker",
+      "serviceId": "checkout-api",
+      "signatureId": "retry-storm",
+      "version": "v2",
+      "severity": "sev2",
+      "symptom": "a slow dependency is retried into a full outage",
+      "logs": [
+        "2026-02-17T21:12:05Z WARN  retries to pricing-service 40x baseline",
+        "2026-02-17T21:12:07Z ERROR pricing-service saturated; 503s climbing",
+        "2026-02-17T21:12:09Z WARN  no circuit breaker between checkout and pricing"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart dropped in-flight work and did not stop the herd" },
+        { "action": "shed_load", "outcome": "failed", "note": "shedding at the edge reduced volume but the dependency stayed saturated" },
+        { "action": "enable_circuit_breaker", "outcome": "worked", "note": "tripped the breaker to pricing-service; its load dropped to a recoverable level" }
+      ],
+      "rootCause": "No circuit breaker isolated the slow dependency, so retries sustained the overload."
+    },
+    {
+      "id": "inc-31",
+      "title": "notifications-worker consumer lag after an incident surge",
+      "serviceId": "notifications-worker",
+      "signatureId": "queue-backlog",
+      "version": "v1",
+      "severity": "sev3",
+      "symptom": "queue depth grows without bound and lag passes a million messages",
+      "logs": [
+        "2026-01-30T06:02:11Z WARN  consumer lag 1,090,000 messages",
+        "2026-01-30T06:02:13Z WARN  partition 9/12 idle; lag concentrated on 3 partitions",
+        "2026-01-30T06:02:15Z ERROR notification delays exceeding 30m"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart dropped the consumer group's offsets and it re-read the same backlog" },
+        { "action": "scale_consumers", "outcome": "worked", "note": "added consumers (bounded by partitions) and drained the backlog in 20m" }
+      ],
+      "rootCause": "A surge briefly outran the fixed consumer count; nothing was broken, it just needed capacity."
+    },
+    {
+      "id": "inc-32",
+      "title": "notifications-worker lag caused by a poison message",
+      "serviceId": "notifications-worker",
+      "signatureId": "queue-backlog",
+      "version": "v2",
+      "severity": "sev3",
+      "symptom": "lag grows steadily while one partition is stuck re-processing a bad message",
+      "logs": [
+        "2026-02-18T15:26:40Z WARN  partition 4 offset not advancing; redeliveries 4,120",
+        "2026-02-18T15:26:42Z ERROR handler threw on message 0x9f1 every delivery",
+        "2026-02-18T15:26:44Z WARN  DLQ depth 0 (message never routed to DLQ)"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart re-delivered the poison message and the partition stalled again" },
+        { "action": "drain_dlq", "outcome": "failed", "note": "DLQ was empty; the poison message blocked before reaching it" },
+        { "action": "fix_poison_message", "outcome": "worked", "note": "guarded the handler against the malformed payload; partition advanced" }
+      ],
+      "rootCause": "A schema change produced a message the v2 handler could not parse, and it looped instead of dead-lettering."
+    },
+    {
+      "id": "inc-33",
+      "title": "analytics-ingest lag from an unparseable event batch",
+      "serviceId": "analytics-ingest",
+      "signatureId": "queue-backlog",
+      "version": "v2",
+      "severity": "sev3",
+      "symptom": "ingest lag on one shard while a batch is reprocessed forever",
+      "logs": [
+        "2026-02-19T09:48:14Z WARN  shard-6 consumer stuck; 0 progress 18m",
+        "2026-02-19T09:48:16Z ERROR deserialize failed: unexpected field 'session_v2'",
+        "2026-02-19T09:48:18Z WARN  retry budget exhausted without dead-lettering"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart re-read the same batch and stalled identically" },
+        { "action": "drain_dlq", "outcome": "failed", "note": "the bad batch never reached the DLQ" },
+        { "action": "fix_poison_message", "outcome": "worked", "note": "made the deserializer tolerant of the new field; the shard caught up in minutes" }
+      ],
+      "rootCause": "An upstream added a field the consumer's strict schema rejected, wedging the shard."
+    },
+    {
+      "id": "inc-34",
+      "title": "payments-gateway thread deadlock between settlement and refunds",
+      "serviceId": "payments-gateway",
+      "signatureId": "thread-deadlock",
+      "version": "v1",
+      "severity": "sev1",
+      "symptom": "request threads blocked and throughput collapsing to zero",
+      "logs": [
+        "2026-01-31T11:12:50Z ERROR deadlock detected: settlement holds lock A, refunds holds lock B",
+        "2026-01-31T11:12:52Z WARN  thread pool exhausted: 200/200 active, 0 completed in 60s",
+        "2026-01-31T11:12:54Z ERROR all payment threads stuck"
+      ],
+      "attemptedFixes": [
+        { "action": "rollback_deploy", "outcome": "failed", "note": "the deadlock predated the last deploy; rollback did not clear it" },
+        { "action": "restart_pods", "outcome": "worked", "note": "restart released the held locks; throughput recovered immediately" }
+      ],
+      "rootCause": "Settlement and refund paths acquired the same two locks in opposite order."
+    },
+    {
+      "id": "inc-35",
+      "title": "payments-gateway deadlock introduced by a v2 batch job",
+      "serviceId": "payments-gateway",
+      "signatureId": "thread-deadlock",
+      "version": "v2",
+      "severity": "sev1",
+      "symptom": "deadlocks appear right after the v2 batch job deployed",
+      "logs": [
+        "2026-02-20T04:31:19Z ERROR deadlock detected: batch job vs settlement",
+        "2026-02-20T04:31:21Z WARN  lock wait timeouts 300/min",
+        "2026-02-20T04:31:23Z ERROR throughput 0 on the settlement pool"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart cleared the deadlock but the v2 batch job recreated it within minutes" },
+        { "action": "rollback_deploy", "outcome": "worked", "note": "rolled back to v2.3 which serialised the batch; deadlocks stopped" }
+      ],
+      "rootCause": "The v2 batch job acquired locks in a different order than the settlement path."
+    },
+    {
+      "id": "inc-36",
+      "title": "edge-gateway DNS flapping to an upstream",
+      "serviceId": "edge-gateway",
+      "signatureId": "dns-flap",
+      "version": "v1",
+      "severity": "sev2",
+      "symptom": "intermittent name-resolution failures causing request timeouts",
+      "logs": [
+        "2026-02-01T17:05:44Z WARN  SERVFAIL resolving upstream.internal (4/120 queries)",
+        "2026-02-01T17:05:46Z ERROR upstream resolve failed; request timing out",
+        "2026-02-01T17:05:48Z WARN  resolver TTL 5s, high query churn"
+      ],
+      "attemptedFixes": [
+        { "action": "failover_region", "outcome": "failed", "note": "both regions shared the flapping resolver; failover did not isolate it" },
+        { "action": "raise_dns_cache", "outcome": "worked", "note": "raised the cache TTL to 60s; SERVFAILs no longer reached request paths" }
+      ],
+      "rootCause": "A short resolver TTL forced frequent lookups against a flaky upstream DNS."
+    },
+    {
+      "id": "inc-37",
+      "title": "edge-gateway DNS flapping after a resolver change",
+      "serviceId": "edge-gateway",
+      "signatureId": "dns-flap",
+      "version": "v2",
+      "severity": "sev2",
+      "symptom": "a resolver migration causes regional resolution failures",
+      "logs": [
+        "2026-02-22T08:57:12Z WARN  SERVFAIL spike in ap-south-1 after resolver cutover",
+        "2026-02-22T08:57:14Z ERROR 8% of upstream lookups failing",
+        "2026-02-22T08:57:16Z WARN  new resolver lacks the internal zone"
+      ],
+      "attemptedFixes": [
+        { "action": "restart_pods", "outcome": "failed", "note": "restart re-queried the same broken resolver" },
+        { "action": "failover_region", "outcome": "worked", "note": "failed serving traffic to a region on the old resolver; latency normalised" }
+      ],
+      "rootCause": "The new regional resolver was missing the internal zone, so it returned SERVFAIL."
+    }
+  ]
+}

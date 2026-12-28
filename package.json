@@ -27,6 +27,7 @@
     "repeatbench": "node --import tsx scripts/repeatbench.ts",
     "replay": "node --import tsx scripts/replay.ts",
     "relapse": "node --import tsx scripts/relapse.ts",
+    "seed": "node --import tsx scripts/seed.ts",
     "proof": "node --import tsx scripts/live-proof.ts"
   },
   "devDependencies": {

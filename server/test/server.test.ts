@@ -225,8 +225,8 @@ describe('HTTP API', () => {
 
   it('GET /api/scenarios lists the scripted runs', async () => {
     const body = (await request({ method: 'GET', url: '/api/scenarios' })).json();
-    expect(body).toHaveLength(2);
-    expect(body.map((s: { id: string }) => s.id).sort()).toEqual(['migration', 'onboarding']);
+    expect(body).toHaveLength(3);
+    expect(body.map((s: { id: string }) => s.id).sort()).toEqual(['field-notes', 'migration', 'onboarding']);
     expect(body[0].size).toBeGreaterThan(0);
   });
 

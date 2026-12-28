@@ -1,0 +1,71 @@
+# Changelog
+
+All notable changes to Relapse are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-28
+
+First tagged release — the HackwithHyderabad 4.0 build. The agent decides and
+scores actions in a **simulator**; remediation is never executed. Everything runs
+with zero API keys using the offline memory mirror, and every surface labels
+itself **live Hindsight** or **offline mirror**.
+
+### Added
+
+- **Memory-backed decision engine.** An incident (service + failure signature +
+  version) becomes a policy: failed actions are **banned**, version-matched
+  successes are **proven** and reused without a model call, successes from other
+  versions are **stale**, and a proven fix can **transfer** across services.
+- **Hindsight integration.** Retain/recall/reflect, consolidated observations,
+  directives, mental models (runbooks), pages/knowledge base, an entity graph,
+  bank profile/disposition, and bank templates — each surfaced in the UI and
+  gated on `getVersion().features`.
+- **Agent Guard.** One contract any agent can call: `POST /api/guard` returns
+  `allow | block | stale | escalate` with ordered evidence, and
+  `POST /api/outcome` records what actually happened. Also exposed over MCP
+  (`guard_action`, `record_outcome`, `recommend_action`, `explain_verdict`,
+  stdio + HTTP) and as a dependency-free TypeScript SDK (`@relapse/guard`) plus a
+  Python example.
+- **Judge mode.** A guided, real-API 90-second story behind the front door:
+  v1 incident → memory blocks a repeat → a version upgrade makes a fix stale →
+  two strikes page a human → a poisoned note is rejected.
+- **Memory firewall.** `POST /api/firewall/scan` scores untrusted text for eight
+  attack classes before it is ever stored.
+- **Integrity lab.** Live memory-poisoning attacks (instruction/role injection,
+  fake outcome, fake version, tag spoofing, unicode smuggling, sleeper notes,
+  oversized input) each get a result card against the real decision path.
+- **Real coding-agent demo.** A real loop (propose → run the project's tests in a
+  temp dir → record pass/fail) run twice, stateless vs guarded, with a console
+  page that streams the run. The committed run is the offline heuristic run and
+  is labelled as such.
+- **RepeatBench.** An open, reproducible benchmark of repeated-failure behaviour
+  with a stateless / naive-memory / guard leaderboard.
+- **Counterfactual replay.** Upload your own incident CSV/JSON, replay it through
+  the guard, and get a business case with every assumption editable.
+- **Policy as code + approvals.** `relapse.policy.yaml` constrains the guard
+  (strike limits, approval thresholds, prod rules, TTL); a human approval queue
+  records the approver and reason as evidence.
+- **Memory lifecycle.** Decay/expiry with a re-verify action, a contradiction
+  view, and provenance (source, recorder, redaction count) on every belief.
+- **Redaction.** Secrets and PII are stripped before anything reaches memory,
+  logs, or the LLM prompt, with the count surfaced in the UI.
+- **Ingest + voice.** Alertmanager/PagerDuty/generic ingest (HMAC-signed), and
+  hands-free postmortem capture via the Web Speech API.
+- **Resilience.** A request queue with backoff and a circuit breaker, per-visitor
+  sandboxes with a TTL, a read-only kill switch, and a load test.
+- **Production surface.** Strict CSP and security headers, Prometheus `/metrics`,
+  OpenAPI at `/api/openapi.json`, graceful shutdown, and a live Hindsight badge.
+- **Site and docs.** A multi-page marketing site, a public Agent Guard page, an
+  API explorer, a glossary, SEO/social metadata, `robots.txt` and `sitemap.xml`,
+  and an accessibility-and-performance pass (landing bundle under 150 kB gzip).
+
+### Security
+
+- Session cookies are HttpOnly, SameSite=Strict, and Secure in production;
+  passwords use scrypt with constant-time comparison.
+- Public-demo writes are sandboxed per visitor and never touch the operator bank.
+- See [docs/SECURITY.md](docs/SECURITY.md) for the current limitations and the
+  pre-production checklist.

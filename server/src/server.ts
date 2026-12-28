@@ -496,7 +496,22 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       return typeof value === 'function' ? value.bind(active) : value;
     },
   });
-  const app = Fastify({ logger: false, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
+  // Structured JSON logs on stdout, one line per request carrying Fastify's
+  // reqId so a log line and the x-request-id header correlate. Silenced under
+  // test so the suite output stays readable. No secrets/PII: Fastify's default
+  // serialisers emit method/url/host/status only, and auth-bearing headers are
+  // redacted defensively in case a custom serialiser is ever added.
+  const logger =
+    process.env.NODE_ENV === 'test' || process.env.VITEST
+      ? false
+      : {
+          level: process.env.LOG_LEVEL ?? (process.env.NODE_ENV === 'production' ? 'info' : 'warn'),
+          redact: {
+            paths: ['req.headers.authorization', 'req.headers.cookie', 'req.headers["x-relapse-token"]', 'res.headers["set-cookie"]'],
+            censor: '[redacted]',
+          },
+        };
+  const app = Fastify({ logger, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
   // Keep the raw JSON body so an HMAC-signed alert ingest can be verified
   // against exactly the bytes that were sent, not a re-serialised object.
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, raw, done) => {

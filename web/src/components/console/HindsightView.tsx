@@ -1,19 +1,26 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { BrainCircuit, ChevronDown, ChevronRight, ListChecks, Plus, RefreshCw, ScrollText, Search, Send, ShieldCheck, Sparkles } from 'lucide-react'
+import { BrainCircuit, BookOpen, ChevronDown, ChevronRight, ListChecks, Plus, RefreshCw, ScrollText, Search, Send, ShieldCheck, Sparkles } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
-import type { Directive, MentalModel, ProofReport, RecalledMemory, TrustReport } from '../../lib/types'
+import type { Directive, Lessons, MentalModel, ProofReport, RecalledMemory, TrustReport } from '../../lib/types'
 import { cn } from '../../lib/format'
 import { Panel, Pill } from '../ui/Primitives'
 import { SkeletonText } from '../ui/Skeleton'
 
 type Status = 'idle' | 'busy' | 'ok' | 'error'
+type Tab = 'surface' | 'knowledge'
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'surface', label: 'Memory surface' },
+  { id: 'knowledge', label: 'Knowledge base' },
+]
 
 export function HindsightView() {
   const { catalog } = useApp()
   const [trust, setTrust] = useState<TrustReport | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(true)
+  const [tab, setTab] = useState<Tab>('surface')
 
   const load = useCallback(async () => {
     setBusy(true)
@@ -81,6 +88,31 @@ export function HindsightView() {
         )}
       </section>
 
+      {/* ── Tabs ───────────────────────────────────────────────────────────── */}
+      <div role="tablist" aria-label="Hindsight sections" className="flex flex-wrap gap-2">
+        {TABS.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === entry.id}
+            onClick={() => setTab(entry.id)}
+            className={cn(
+              'rounded-xl border px-4 py-2 text-[12.5px] font-medium transition-colors',
+              tab === entry.id
+                ? 'border-[var(--brand-2)] bg-[var(--brand-bg)] text-[var(--brand-2)]'
+                : 'border-[var(--stroke)] bg-[var(--panel)] text-muted hover:text-[var(--fg)]',
+            )}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'knowledge' ? (
+        <KnowledgeTab services={catalog?.services ?? []} onSaved={() => void load()} />
+      ) : (
+        <>
       {/* ── Live proof ─────────────────────────────────────────────────────── */}
       <ProofPanel />
 
@@ -151,6 +183,100 @@ export function HindsightView() {
           </div>
           <RunbookPublisher onPublished={load} services={catalog?.services ?? []} />
         </div>
+      </Panel>
+        </>
+      )}
+    </div>
+  )
+}
+
+/* ── Knowledge base tab ────────────────────────────────────────────────────── */
+function KnowledgeTab({ services, onSaved }: { services: { id: string; name: string }[]; onSaved: () => void }) {
+  const [lessons, setLessons] = useState<Lessons | null>(null)
+  const [service, setService] = useState('')
+  const [note, setNote] = useState('')
+  const [status, setStatus] = useState('')
+  const [reflecting, setReflecting] = useState(false)
+
+  useEffect(() => {
+    api.lessons().then(setLessons).catch((cause: unknown) => setStatus(cause instanceof Error ? cause.message : 'Could not load lessons.'))
+  }, [])
+
+  useEffect(() => {
+    if (!service && services[0]) setService(services[0].id)
+  }, [services, service])
+
+  const save = async () => {
+    setStatus('Saving…')
+    try {
+      await api.postmortem({ serviceId: service, text: note.trim() })
+      setNote('')
+      setStatus('Retained in memory.')
+      onSaved()
+    } catch (cause: unknown) {
+      setStatus(cause instanceof Error ? cause.message : 'Save failed')
+    }
+  }
+
+  const reflect = async () => {
+    setReflecting(true)
+    try {
+      setLessons(await api.lessons())
+    } catch (cause: unknown) {
+      setStatus(cause instanceof Error ? cause.message : 'Reflection failed')
+    } finally {
+      setReflecting(false)
+    }
+  }
+
+  return (
+    <div className="grid gap-5 xl:grid-cols-2">
+      <Panel title="Teach a postmortem" subtitle="Store an operator-authored lesson for future recall." icon={<BookOpen size={15} />}>
+        <label className="text-xs text-muted" htmlFor="knowledge-service">Service scope</label>
+        <select id="knowledge-service" className="select mt-2 w-full" value={service} onChange={(event) => setService(event.target.value)}>
+          {services.map((entry) => (
+            <option key={entry.id} value={entry.id}>{entry.name}</option>
+          ))}
+        </select>
+        <label className="mt-5 block text-xs text-muted" htmlFor="knowledge-note">Operational lesson</label>
+        <textarea
+          id="knowledge-note"
+          className="input mt-2 min-h-40 w-full resize-y"
+          maxLength={4000}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          placeholder="Record what happened, which action was tried, and the verified outcome. Do not include credentials or customer data."
+        />
+        <div className="mt-2 flex justify-between text-[10px] text-faint">
+          <span>Use observed facts, not assumptions.</span>
+          <span>{note.length}/4000</span>
+        </div>
+        <button disabled={note.trim().length < 8} onClick={() => void save()} className="btn btn-primary mt-4">
+          <Plus size={14} /> Retain lesson
+        </button>
+        {status && <p role="status" className="mt-3 text-xs text-muted">{status}</p>}
+      </Panel>
+      <Panel
+        title="Reflect across experience"
+        subtitle="Generate a synthesis of retained incidents and operator notes."
+        icon={<Sparkles size={15} />}
+        actions={
+          <button disabled={reflecting} onClick={() => void reflect()} className="btn btn-sm">
+            <Sparkles size={13} />{reflecting ? 'Reflecting…' : 'Reflect now'}
+          </button>
+        }
+      >
+        {lessons?.text ? (
+          <>
+            <div className="rounded-xl border border-[var(--stroke)] bg-[var(--panel)] p-4 text-sm leading-7">{lessons.text}</div>
+            <div className="mt-3 text-[10px] text-faint">Based on {lessons.basedOn.length} references</div>
+            {lessons.basedOn.map((reference, index) => (
+              <p key={index} className="mt-2 rounded-lg border border-[var(--stroke)] p-3 text-xs text-muted">{reference}</p>
+            ))}
+          </>
+        ) : (
+          <Empty title="No reflection available" body="Retain outcomes or lessons, then ask Hindsight to reflect." />
+        )}
       </Panel>
     </div>
   )

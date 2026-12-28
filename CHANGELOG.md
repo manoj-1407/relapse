@@ -54,13 +54,18 @@ itself **live Hindsight** or **offline mirror**.
   logs, or the LLM prompt, with the count surfaced in the UI.
 - **Ingest + voice.** Alertmanager/PagerDuty/generic ingest (HMAC-signed), and
   hands-free postmortem capture via the Web Speech API.
+- **Operator ergonomics.** A copyable, read-only, sandbox-scoped **share link** for any
+  decision trace; toast notifications for retain/recall with the observed latency; the
+  redaction count shown on every decision trace; and structured JSON request logs
+  correlated by request id.
 - **Resilience.** A request queue with backoff and a circuit breaker, per-visitor
   sandboxes with a TTL, a read-only kill switch, and a load test.
 - **Production surface.** Strict CSP and security headers, Prometheus `/metrics`,
   OpenAPI at `/api/openapi.json`, graceful shutdown, and a live Hindsight badge.
 - **Site and docs.** A multi-page marketing site, a public Agent Guard page, an
   API explorer, a glossary, SEO/social metadata, `robots.txt` and `sitemap.xml`,
-  and an accessibility-and-performance pass (landing bundle under 150 kB gzip).
+  and an accessibility-and-performance pass (an automated axe gate in Playwright
+  plus a landing bundle under 150 kB gzip).
 
 ### Security
 

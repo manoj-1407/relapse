@@ -26,6 +26,7 @@
     "demo:coding": "node --import tsx scripts/coding-demo.ts",
     "repeatbench": "node --import tsx scripts/repeatbench.ts",
     "replay": "node --import tsx scripts/replay.ts",
+    "relapse": "node --import tsx scripts/relapse.ts",
     "proof": "node --import tsx scripts/live-proof.ts"
   },
   "devDependencies": {

@@ -29,7 +29,7 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "No live keys configured — skipping the live job."
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         if: steps.keys.outputs.present == 'true'
       - uses: actions/setup-node@v5
         if: steps.keys.outputs.present == 'true'

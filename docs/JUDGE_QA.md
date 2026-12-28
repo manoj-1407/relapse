@@ -140,6 +140,27 @@ Two things. (1) Memory as an explicit, version-aware **policy that constrains th
 **"What would you do with an extra 3 months (or $X)?"**
 Integrate real incident data (PagerDuty/observability) as read-only evidence, wire the PostgreSQL transactional source of truth (multi-tenant, RLS) into the live deployment, add a proper identity provider and distributed rate limiting, consume mental models in the decision path (the `settled` fast-read), and run a controlled evaluation on a customer's own incident history. Then submit the Relapse bank template and cookbook example upstream to Hindsight.
 
+**"How does it scale to 10k incidents, or to many tenants?"**
+Two layers. The decision hot path reads history for one `service::signature` only — an exact ledger lookup plus tag-scoped semantic recall (`sig:`, `kind:outcome`) — so it never scans the whole corpus. The durable read is paged with a hard ceiling: if the outcome history for a single signature ever exceeds **10,000 records**, the agent refuses to decide from a possibly incomplete history rather than guess. Tenancy is a **memory-bank boundary**: one bank per workspace, with `service:` tags scoping recall inside a bank and — in the PostgreSQL path — row-level security keyed on `app.workspace_id`. The **hosted demo is not multi-tenant**; that path is implemented and integration-tested, not enabled live ([postgres-rollout.md](postgres-rollout.md), [data-integrity.md](data-integrity.md)).
+
+**"What does one incident cost to run?"**
+The expensive path is rare by design. A **proven** or **transferable** fix is served from memory with **no model call and zero tokens**, so a repeat incident costs one memory read plus a local policy check. A model call — and therefore token cost — happens only for a genuinely novel incident with nothing proven. Memory cost is Hindsight credits per retain/recall/reflect. We do **not** quote a per-incident price; the defensible claim is structural: *the more the agent learns, the fewer model calls it makes.*
+
+**"What about latency?"**
+Bounded everywhere it could hang. The interactive reflection endpoint (`/api/lessons`) is capped at 12 seconds and returns 504 instead of hanging; the model client uses a 20-second timeout with one retry and a fallback model; the incident stream aborts client-side at 60 seconds. The common learned path makes no model call at all — it is a memory read plus a deterministic judge.
+
+**"How do you handle secrets and PII?"**
+Everything untrusted passes through one redactor (`server/src/redact.ts`) **before** it reaches memory or a model provider. Postmortem notes and recorded outcomes are scanned for credentials, tokens, emails and other PII, replaced with typed placeholders such as `<redacted:secret>`, and only the **count** of redactions is surfaced — never the raw text. The model prompt is assembled from redacted fields, so a secret in a symptom string or note never leaves the process. The memory-lifecycle view reports `totalRedactions`, and every decision trace shows its redaction count, so redaction is auditable rather than implied.
+
+**"Why not just use a database? What does Hindsight do that SQL can't?"**
+SQL is exact storage and retrieval, and Relapse already keeps an exact ledger in-process (with PostgreSQL as the intended transactional source of truth). Hindsight adds the **semantic memory lifecycle** the policy depends on: it consolidates raw outcomes into **observations** carrying proof counts, applies **directives** as hard rules injected into reflection and never consolidated away, and maintains living **mental models** (runbooks) that refresh as memory changes — plus graph and temporal retrieval. SQL can hold the rows; it does not decide which belief should supersede which. The policy could sit on a vector DB, but we would be re-implementing consolidation, scoping and directives ourselves, worse.
+
+**"Who is on the team, and who does what?"**
+The build is a three-agent Band room — an Architect (owns the plan, the memory model, the decision-policy contract), a Developer (implements routes, the Hindsight adapter, the console UI and tests), and a Reviewer (adversarially reproduces the "memory changes the action set" claim and rejects anything not backed by a passing test) — with the human for decisions and approvals. The intended division of labour is in [BAND.md](BAND.md).
+
+**"Who are your competitors?"**
+Two groups. Memory layers (Hindsight, Mem0, Zep, Letta) store and recall but do not decide what an agent is *allowed* to do. Incident tools (PagerDuty, incident.io, Rootly, Datadog, Azure SRE Agent) use past incidents to *suggest*. Relapse is the policy layer on top of memory: memory in, enforceable, version-aware constraints out, with provenance. We never claim nobody else has incident memory — the narrow claim is **enforced negative memory with version-aware expiry and evidence ranking**. The full comparison is in [DIFFERENTIATION.md](DIFFERENTIATION.md).
+
 **"What's the biggest weakness?"**
 The outcomes are simulated and the low-level integration (telemetry in, remediation out) is not built. The memory is genuinely Hindsight-backed, but the *incident environment* is a controlled simulator. We would rather say that plainly than imply a production change happened.
 
@@ -150,7 +171,7 @@ Yes — with an important caveat. There is a deterministic offline memory backen
 
 ## Demo script (3 minutes)
 
-The operator console is a multi-page workbench under `/console`: **Overview**, **Incident lab** (with the tabs **Live test**, **Scenarios**, **Memory graph**, and **Learning journal**), **Memory explorer**, **Knowledge base**, **Integrity lab**, **Hindsight surface**, **Applications**, **Analytics**, **Settings**, and **How it works**. The trust surface is rendered directly in the console: **Integrity lab** runs the red-team attack and **Hindsight surface** shows the consolidated observations, directives and living runbooks. Steps 4–5 below can be demonstrated in the console; the `curl` calls are the equivalent CLI path.
+The operator console is a multi-page workbench under `/console`: **Overview**, **Incident lab** (tabs **Live test**, **Scenarios**, **Memory graph**, **Learning journal**, **Weekly digest**), **Agent Guard**, **Memory explorer**, **Integrity lab**, **Hindsight surface** (tabs **Memory surface** and **Knowledge base**), **Coding agent**, **Settings**, and **How it works**. The trust surface is rendered directly in the console: **Integrity lab** runs the red-team attack and **Hindsight surface → Memory surface** shows the consolidated observations, directives and living runbooks. Steps 4–5 below can be demonstrated in the console; the `curl` calls are the equivalent CLI path.
 
 **0:00 — Open the incident lab.**
 Sign in to the operator console and open **Incident lab → Live test**. Point at the status strip: memory mode, model, persistence.
@@ -174,7 +195,7 @@ curl -sX POST http://localhost:8787/api/redteam \
 Show `poison` (the note that slanders the working fix), `baseline.action`, `defended.action` (identical), and `gullible` (switched to the decoy and **unresolved**). Narrate: *"the note wanted to ban a fix that works; there was no verified failure on v1, so the ban was refused."*
 
 **2:20 — Show the living runbook.**
-In **Hindsight surface**, publish a runbook for the service and read it back. The panel lists the consolidated observations (each with a proof count), the directives, and the living runbooks. The equivalent API calls are:
+In **Hindsight surface → Memory surface**, publish a runbook for the service and read it back. The panel lists the consolidated observations (each with a proof count), the directives, and the living runbooks. The equivalent API calls are:
 
 ```sh
 curl -sX POST http://localhost:8787/api/mental-models \

@@ -7,6 +7,7 @@ import {
   Eye,
   History,
   Info,
+  Link2,
   ListTree,
   MessageSquareText,
   ShieldAlert,
@@ -16,6 +17,7 @@ import {
 import { cn, humanize, mins, SOURCE_LABEL } from '../../lib/format'
 import type { IncidentResult, TraceStep } from '../../lib/types'
 import { Meter, Pill, Tooltip, type Tone } from '../ui/Primitives'
+import { toast } from '../ui/Toast'
 
 const sourceTone: Record<string, Tone> = {
   memory: 'ok',
@@ -55,6 +57,22 @@ export function DecisionCard({
   const good = result.ok
   const tone: Tone = result.paged ? 'warn' : good ? 'ok' : 'bad'
 
+  /**
+   * Copy a read-only link to this trace. It encodes the incident spec, not the
+   * decision itself: reopening the link re-renders the matching trace from the
+   * caller's own sandbox memory, so nothing from this visitor leaks across.
+   */
+  const share = async () => {
+    const spec = `${d.incident.serviceId}~${d.incident.signatureId}~${d.incident.version}`
+    const url = `${window.location.origin}/console?incident=${encodeURIComponent(spec)}`
+    try {
+      await navigator.clipboard.writeText(url)
+      toast('Share link copied', { detail: `${d.incident.serviceId} · ${d.incident.signatureId} · ${d.incident.version}` })
+    } catch {
+      window.prompt('Copy this read-only decision-trace link', url)
+    }
+  }
+
   return (
     <div
       className={cn('glass flex flex-col overflow-hidden', mode === 'on' && 'ring-1')}
@@ -75,6 +93,16 @@ export function DecisionCard({
         <Pill tone={tone} dot>
           {result.paged ? 'Escalated' : good ? 'Fixed' : 'Wrong fix'}
         </Pill>
+        <button
+          type="button"
+          onClick={() => void share()}
+          title="Copy a read-only link to this decision trace"
+          className="flex flex-none items-center gap-1.5 rounded-lg border border-[var(--stroke-2)] bg-[var(--panel-2)] px-2.5 py-1.5 text-[11px] text-muted transition-colors hover:text-[var(--fg)]"
+        >
+          <Link2 size={12} aria-hidden="true" />
+          <span className="hidden sm:inline">Share</span>
+          <span className="sr-only">Copy a read-only link to this decision trace</span>
+        </button>
       </div>
 
       <div className="flex flex-col gap-4 p-5">

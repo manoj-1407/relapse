@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowRight, BrainCircuit, CircleHelp, Clock3, Loader2, Play, RotateCcw, Send, ShieldCheck, Sparkles, Zap } from 'lucide-react'
+import { Activity, ArrowRight, BrainCircuit, CircleHelp, Clock3, Link2, Loader2, Play, RotateCcw, Send, ShieldCheck, Sparkles, X, Zap } from 'lucide-react'
 import { api, streamIncident } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { cn, mins } from '../../lib/format'
@@ -11,11 +11,24 @@ import { SkeletonCard } from '../ui/Skeleton'
 
 const STAGES = [{ key: 'ingest', label: 'Receive' }, { key: 'queued', label: 'Queued' }, { key: 'stateless', label: 'Baseline' }, { key: 'recall', label: 'Recall' }, { key: 'on', label: 'Decide' }]
 
+interface SharedSpec { serviceId: string; signatureId: string; version: string }
+
+/** Read the `?incident=service~signature~version` share link, if one is present. */
+function readShared(): SharedSpec | null {
+  if (typeof window === 'undefined') return null
+  const raw = new URLSearchParams(window.location.search).get('incident')
+  if (!raw) return null
+  const [serviceId, signatureId, version] = raw.split('~')
+  return serviceId && signatureId && version ? { serviceId, signatureId, version } : null
+}
+
 export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; onReset: () => Promise<void> }) {
   const { catalog } = useApp()
-  const [serviceId, setServiceId] = useState('checkout-api')
-  const [signatureId, setSignatureId] = useState('db-pool-exhaustion')
-  const [version, setVersion] = useState('v1')
+  const [shared, setShared] = useState<SharedSpec | null>(() => readShared())
+  const [sharedMissing, setSharedMissing] = useState(false)
+  const [serviceId, setServiceId] = useState(shared?.serviceId ?? 'checkout-api')
+  const [signatureId, setSignatureId] = useState(shared?.signatureId ?? 'db-pool-exhaustion')
+  const [version, setVersion] = useState(shared?.version ?? 'v1')
   const [stage, setStage] = useState('idle')
   const [off, setOff] = useState<IncidentResult | null>(null)
   const [on, setOn] = useState<IncidentResult | null>(null)
@@ -31,11 +44,25 @@ export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; o
       if (!active) return
       setHistory(session.results)
       setMetrics(session.metrics)
-      const latest = session.results.at(-1)
+      // A shared link is read-only: prefer the matching trace from this
+      // sandbox's own history over whatever the newest run happened to be.
+      const match = shared
+        ? [...session.results].reverse().find((r) => r.incident.serviceId === shared.serviceId && r.incident.signatureId === shared.signatureId && r.incident.version === shared.version)
+        : undefined
+      const latest = match ?? session.results.at(-1)
       if (latest) { setOn(latest); setStage('done') }
+      if (shared && !match) setSharedMissing(true)
     }).catch((e: unknown) => { if (active) setError(e instanceof Error ? e.message : String(e)) })
     return () => { active = false }
-  }, [])
+  }, [shared])
+
+  const clearShared = () => {
+    const url = new URL(window.location.href)
+    url.searchParams.delete('incident')
+    window.history.replaceState({}, '', url.pathname + url.search)
+    setShared(null)
+    setSharedMissing(false)
+  }
 
   const labelOf = useMemo(() => {
     const map = new Map<string, string>()
@@ -92,6 +119,12 @@ export function Simulator({ onCommitted, onReset }: { onCommitted: () => void; o
   const selectedSignature = signatures.find((s) => s.id === signatureId)
 
   return <div className="flex flex-col gap-5">
+    {shared && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--stroke-2)] bg-[var(--panel)] px-3 py-2.5 text-[11.5px] text-muted">
+      <Link2 size={13} className="flex-none text-[var(--brand-2)]" />
+      <span>Shared decision trace · <b className="font-medium text-[var(--fg)]">{shared.serviceId}</b> · {shared.signatureId} · <span className="num">{shared.version}</span></span>
+      <span className="text-faint">{sharedMissing ? 'No matching run in this sandbox yet — run the incident below to regenerate the trace.' : 'Read-only view from your own sandbox memory.'}</span>
+      <button type="button" className="btn btn-sm ml-auto" onClick={clearShared}><X size={12} /> Clear</button>
+    </div>}
     <Panel glass="glass-2" className="overflow-hidden" title={<span className="flex items-center gap-2">Incident input <Pill tone="brand">Step 01</Pill></span>} subtitle="Configure one incident. Relapse and the stateless baseline receive the same input, making the comparison controlled." icon={<Zap size={15} />} actions={<button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void reset()}><RotateCcw size={13} /> Reset session</button>}>
       <div className="grid gap-4 lg:grid-cols-[1fr_1.25fr_.7fr]">
         <Field label="Service" hint="Where the incident occurs">

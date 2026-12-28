@@ -19,12 +19,20 @@ export function usePageMeta(title: string, description?: string): void {
       }
       tag.setAttribute('content', description)
     }
-    let og = document.querySelector('meta[property="og:title"]')
-    if (!og) {
-      og = document.createElement('meta')
-      og.setAttribute('property', 'og:title')
-      document.head.appendChild(og)
+    const setMeta = (selector: string, attr: 'property' | 'name', key: string, content: string): void => {
+      let tag = document.querySelector(selector)
+      if (!tag) {
+        tag = document.createElement('meta')
+        tag.setAttribute(attr, key)
+        document.head.appendChild(tag)
+      }
+      tag.setAttribute('content', content)
     }
-    og.setAttribute('content', document.title)
+    setMeta('meta[property="og:title"]', 'property', 'og:title', document.title)
+    setMeta('meta[name="twitter:title"]', 'name', 'twitter:title', document.title)
+    if (description) {
+      setMeta('meta[property="og:description"]', 'property', 'og:description', description)
+      setMeta('meta[name="twitter:description"]', 'name', 'twitter:description', description)
+    }
   }, [title, description])
 }

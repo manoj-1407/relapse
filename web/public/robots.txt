@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+
+# The API is not a crawl target.
+Disallow: /api/
+
+# The operator console is behind a login in production.
+Disallow: /console
+
+Sitemap: https://relapse-k19v.onrender.com/sitemap.xml

@@ -134,8 +134,8 @@ export function CommandPalette() {
 
   return (
     <div className="fixed inset-0 z-[100] flex items-start justify-center px-4 pt-[14vh]" role="dialog" aria-modal="true" aria-label="Command palette">
-      <button type="button" aria-label="Close command palette" className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-sm" onClick={() => setOpen(false)} />
-      <div className="glass-2 noise relative w-full max-w-[560px] overflow-hidden rounded-2xl border border-[var(--stroke-2)] shadow-[var(--shadow-lg)]">
+      <button type="button" aria-label="Close command palette" className="absolute inset-0 cursor-default bg-black/75" onClick={() => setOpen(false)} />
+      <div className="relative w-full max-w-[560px] overflow-hidden rounded-2xl border border-[var(--stroke-2)] bg-[var(--bg-1)] shadow-[var(--shadow-lg)]">
         <div className="flex items-center gap-3 border-b border-[var(--stroke)] px-4 py-3">
           <Search size={16} className="text-faint" />
           <input

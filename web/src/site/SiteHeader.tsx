@@ -58,7 +58,7 @@ export function SiteHeader() {
             type="button"
             onClick={() => openPalette()}
             title="Search (Ctrl/Cmd+K)"
-            className="hidden h-9 items-center gap-2 rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)] px-3 text-muted transition-colors hover:text-[var(--fg)] md:flex"
+            className="hidden h-9 items-center gap-2 rounded-xl border border-[var(--stroke-2)] bg-[var(--bg-1)] px-3 text-muted transition-colors hover:text-[var(--fg)] md:flex"
           >
             <Search size={15} aria-hidden="true" />
             <span className="sr-only">Search — open the command palette</span>

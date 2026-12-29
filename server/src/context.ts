@@ -34,6 +34,16 @@ export class Context {
   }
 
   async initialize(): Promise<void> {
+    // Warm the Hindsight connection in the background so the first real request
+    // doesn't pay the cold-start latency. The warm-up is a cheap probe (getVersion)
+    // that also ensures the bank exists. Failures are silent — the application
+    // runs fine without it; it just means the first guarded action may be slower.
+    if (this.memory.kind === 'hindsight') {
+      this.memory.ensureBank(this.bank).catch((err: unknown) => {
+        console.warn('[hindsight] warm-up bank creation failed; first request will retry:', err instanceof Error ? err.message : String(err));
+      });
+    }
+
     if (!this.database) return;
     try {
       await this.database.initialize(config.database.migrateOnStart, config.database.migrationUrl);

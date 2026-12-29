@@ -15,12 +15,47 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `flex-shrink-0`. The fix works at all supported viewport heights, with mouse
   wheel, trackpad, keyboard, and touch.
 
+- **Judge Tour transparent overlay.** The tour was rendered as an overlay on top
+  of the console, causing the page behind to bleed through the semi-transparent
+  `glass-2` backdrop. The tour now renders as a full-screen page takeover when
+  `?tour=1` is in the URL — no console is rendered underneath it.
+
+- **Judge Tour auth redirect race.** Navigating to `/console?tour=1`
+  caused `Workbench` to redirect unauthenticated users to `/login`,
+  stripping `?tour=1` and dropping judges on the sign-in page. The
+  landing "Watch the story" button now navigates to `/?tour=1`; the
+  Shell intercepts `tour` before the path check so the tour works
+  at any URL.
+
+- **Judge Tour long silent wait.** Per-step timeout reduced from 45 s to 15 s.
+  An elapsed-second counter shows during loading so the user sees progress
+  immediately. A "Skip this step" button appears after 5 s, and the error
+  card includes a "Skip to next step" button. The "Next" button is disabled
+  while loading so double-clicks cannot skip steps.
+
+- **Transparent form inputs, selects, and command palette.** All `.input` and
+  `.select` elements used a 60% see-through background. The command palette
+  backdrop was 50% transparent and the palette card used `glass-2`
+  (semi-transparent). All fixed to use solid `var(--bg-1)` backgrounds.
+
+- **Non-English reflect and LLM responses.** The Hindsight reflect call and all
+  LLM chat turns now carry explicit English-language instructions in the
+  system message, in the query string, and in the bank's `reflectMission` and
+  `observationsMission`. Decision reasons are also sanitised to strip
+  non-Latin characters as a last-resort fallback.
+
 ### Added
+
+- **In-app changelog.** `v1.0.1` release entry added to the `/changelog` page.
 
 - **Requirements traceability report.** A complete audit of every WORK_ORDER
   requirement against the current code, with implementation file references, test
   coverage, production vs offline status, and an honest verdict on what works,
   what needs live credentials, and what a human must do.
+
+- **English language tests.** Two new tests in `server/test/memory.test.ts`
+  verify that the offline `reflect()` output is Latin-only even when the query
+  contains non-Latin characters, and that the empty-state message is pure ASCII.
 
 ## [1.0.1] - 2026-12-28
 

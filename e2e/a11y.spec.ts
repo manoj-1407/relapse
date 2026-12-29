@@ -78,3 +78,32 @@ test('dark theme also clears contrast in both the landing and console', async ({
   await expect(page.getByRole('heading', { name: 'See what memory changes.' })).toBeVisible();
   await scan(page, 'incident lab (dark)');
 });
+
+test('additional marketing routes have no serious accessibility violations', async ({ page }) => {
+  for (const route of ['/trust', '/use-cases', '/about', '/contact', '/docs', '/benchmark']) {
+    await page.goto(route);
+    await expect(page).toHaveTitle(/· Relapse/);
+    await scan(page, route);
+  }
+});
+
+test('console operator pages have no serious accessibility violations', async ({ page }) => {
+  await signIn(page);
+
+  // Settings page
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'System settings' })).toBeVisible();
+  await scan(page, 'settings page');
+
+  // Memory explorer
+  await page.getByRole('button', { name: 'Memory explorer', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Memory explorer' })).toBeVisible();
+  await scan(page, 'memory explorer');
+});
+
+test('Agent Guard page has no serious accessibility violations', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Agent Guard', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Guard' })).toBeVisible({ timeout: 30_000 });
+  await scan(page, 'agent guard');
+});

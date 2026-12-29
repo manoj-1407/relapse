@@ -69,7 +69,7 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
           className="flex-none"
           options={TABS.map((t) => ({ value: t.value, title: t.title, label: <span className="flex items-center gap-2">{t.icon}<span>{t.label}</span></span> }))}
           value={tab}
-          onChange={setTab}
+          onChange={(v) => setTab(v as Tab)}
         />
         <span className="ml-auto hidden items-center gap-1.5 whitespace-nowrap pr-2 text-[10.5px] text-faint md:flex"><Activity size={12} /> Controlled incident environment</span>
       </div>

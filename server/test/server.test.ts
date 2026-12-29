@@ -49,6 +49,27 @@ describe('HTTP API', () => {
   });
 
 
+  it('GET /api/syshealth returns real Node.js process metrics', async () => {
+    const res = await request({ method: 'GET', url: '/api/syshealth' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { uptime: number; memory: { heapUsedMb: number; heapTotalMb: number; heapUsedPct: number; rssMb: number }; cpu: { userMs: number; systemMs: number }; node: string; platform: string; healthy: boolean };
+    expect(typeof body.uptime).toBe('number');
+    expect(body.uptime).toBeGreaterThan(0);
+    expect(typeof body.memory.heapUsedMb).toBe('number');
+    expect(body.memory.heapUsedMb).toBeGreaterThan(0);
+    expect(typeof body.memory.heapTotalMb).toBe('number');
+    expect(typeof body.memory.heapUsedPct).toBe('number');
+    expect(body.memory.heapUsedPct).toBeGreaterThanOrEqual(0);
+    expect(body.memory.heapUsedPct).toBeLessThanOrEqual(100);
+    expect(typeof body.memory.rssMb).toBe('number');
+    expect(typeof body.cpu.userMs).toBe('number');
+    expect(typeof body.cpu.systemMs).toBe('number');
+    expect(body.node).toMatch(/^v\d+/);
+    expect(typeof body.healthy).toBe('boolean');
+    // healthy should be true in a test environment (heap < 90%)
+    expect(body.healthy).toBe(true);
+  });
+
   it('GET /api/version exposes deployment metadata', async () => {
     const res = await request({ method: 'GET', url: '/api/version' });
     expect(res.statusCode).toBe(200);

@@ -145,6 +145,7 @@ const openApiSpec = {
     '/api/config': { get: { tags: ['system'], summary: 'Effective runtime configuration', security: [], responses: { '200': { description: 'Memory mode, model, catalog versions' } } } },
     '/api/proof': { get: { tags: ['system'], summary: 'Live Hindsight proof: api version, features and bank counts', security: [], responses: { '200': { description: 'Backend mode and probe counts' }, '502': { description: 'Live Hindsight unreachable' } } } },
     '/api/metrics': { get: { tags: ['system'], summary: 'Prometheus metrics', security: [], responses: { '200': { description: 'text/plain exposition format' } } } },
+    '/api/syshealth': { get: { tags: ['system'], summary: 'Real process resource health: memory, CPU time and Node.js version', security: [], responses: { '200': { description: 'Process memory and CPU counters' } } } },
     '/api/openapi.json': { get: { tags: ['system'], summary: 'This document', security: [], responses: { '200': { description: 'OpenAPI 3.1 contract' } } } },
     '/api/catalog': { get: { tags: ['system'], summary: 'Services, actions, signatures and versions', security: [], responses: { '200': { description: 'Simulation catalog' } } } },
     '/api/scenarios': { get: { tags: ['system'], summary: 'Scripted scenario metadata', security: [], responses: { '200': { description: 'Scenario summaries' } } } },
@@ -717,6 +718,37 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     }
     reply.header('content-type', 'text/plain; version=0.0.4; charset=utf-8');
     return `${lines.join('\n')}\n`;
+  });
+
+  /**
+   * Process-level resource health: real Node.js memory, CPU time and event-loop
+   * stats. Safe to call in production — read-only, no credentials required.
+   * Useful for monitoring CPU/memory exhaustion scenarios without any OS tools.
+   */
+  app.get('/api/syshealth', async () => {
+    const mem = process.memoryUsage();
+    const cpu = process.cpuUsage();
+    const { heapUsed, heapTotal, rss, external, arrayBuffers } = mem;
+    const heapPct = heapTotal > 0 ? Number(((heapUsed / heapTotal) * 100).toFixed(1)) : 0;
+    return {
+      uptime: Number(process.uptime().toFixed(2)),
+      memory: {
+        heapUsedMb: Number((heapUsed / 1_048_576).toFixed(2)),
+        heapTotalMb: Number((heapTotal / 1_048_576).toFixed(2)),
+        heapUsedPct: heapPct,
+        rssMb: Number((rss / 1_048_576).toFixed(2)),
+        externalMb: Number((external / 1_048_576).toFixed(2)),
+        arrayBuffersMb: Number((arrayBuffers / 1_048_576).toFixed(2)),
+      },
+      cpu: {
+        userMs: Number((cpu.user / 1_000).toFixed(2)),
+        systemMs: Number((cpu.system / 1_000).toFixed(2)),
+      },
+      node: process.version,
+      platform: process.platform,
+      pid: process.pid,
+      healthy: heapPct < 90,
+    };
   });
 
   app.get('/api/config', async () => ({

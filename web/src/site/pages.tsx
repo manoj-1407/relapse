@@ -953,16 +953,17 @@ function ContactPage() {
 function StatusPage() {
   const { config } = useApp()
   const [health, setHealth] = useState<{ ok: boolean; uptime: number } | null>(null)
+  const [syshealth, setSyshealth] = useState<{ memory: { heapUsedMb: number; heapTotalMb: number; heapUsedPct: number; rssMb: number }; cpu: { userMs: number; systemMs: number }; node: string; healthy: boolean } | null>(null)
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let alive = true
     const load = () =>
-      api
-        .health()
-        .then((h) => {
+      Promise.all([api.health(), api.syshealth()])
+        .then(([h, s]) => {
           if (alive) {
             setHealth(h)
+            setSyshealth(s)
             setFailed(false)
           }
         })
@@ -1003,6 +1004,8 @@ function StatusPage() {
             ['Model', config ? <span className="num">{config.model}</span> : '—', config ? (config.llmOnline ? 'provider reachable' : 'heuristic fallback active') : 'Loading configuration'],
             ['Persistence', config ? <Pill tone={config.database?.online ? 'ok' : 'muted'} key="db">{config.database?.online ? 'PostgreSQL' : 'process-local'}</Pill> : '—', 'Exact ledger mirror'],
             ['Access', config ? <Pill tone="brand" key="ac">{config.publicDemo ? 'public demo' : config.auth?.configured ? 'operator login' : 'unconfigured'}</Pill> : '—', 'How the console is gated'],
+            ['Heap', syshealth ? <Pill tone={syshealth.memory.heapUsedPct < 80 ? 'ok' : syshealth.memory.heapUsedPct < 90 ? 'warn' : 'bad'} key="heap">{syshealth.memory.heapUsedPct}%</Pill> : '—', syshealth ? `${syshealth.memory.heapUsedMb} MB / ${syshealth.memory.heapTotalMb} MB · RSS ${syshealth.memory.rssMb} MB` : 'Awaiting metrics'],
+            ['Runtime', syshealth ? <span className="mono text-[11px]" key="rt">{syshealth.node}</span> : '—', syshealth ? `CPU user ${syshealth.cpu.userMs} ms · system ${syshealth.cpu.systemMs} ms` : ''],
           ]}
         />
       </Band>

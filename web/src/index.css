@@ -611,10 +611,17 @@ button {
 .input::placeholder {
   color: var(--fg-4);
 }
-.input:focus {
+/* Mouse/pointer focus: show branded border without outer ring */
+.input:focus:not(:focus-visible) {
   outline: none;
   border-color: var(--brand-2);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand-2) 20%, transparent);
+}
+/* Keyboard focus: show the global ring so keyboard users always see where they are */
+.input:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-color: var(--brand-2);
 }
 
 .select {
@@ -631,8 +638,13 @@ button {
   font-weight: 500;
   transition: border-color 0.18s ease;
 }
-.select:focus {
+.select:focus:not(:focus-visible) {
   outline: none;
+  border-color: var(--brand-2);
+}
+.select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
   border-color: var(--brand-2);
 }
 .select option {

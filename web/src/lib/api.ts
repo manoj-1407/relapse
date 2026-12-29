@@ -58,6 +58,7 @@ const post = <T,>(path: string, body: unknown) =>
 
 export const api = {
   health: () => get<{ ok: boolean; uptime: number }>('/api/health'),
+  syshealth: () => get<{ uptime: number; memory: { heapUsedMb: number; heapTotalMb: number; heapUsedPct: number; rssMb: number }; cpu: { userMs: number; systemMs: number }; node: string; platform: string; healthy: boolean }>('/api/syshealth'),
   authSession: () => get<{ configured: boolean; authenticated: boolean; email: string | null; publicDemo?: boolean }>('/api/auth/session'),
   login: (email: string, password: string) => post<{ authenticated: boolean; email: string }>('/api/auth/login', { email, password }),
   logout: () => post<{ authenticated: boolean }>('/api/auth/logout', {}),

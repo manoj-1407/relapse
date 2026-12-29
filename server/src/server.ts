@@ -730,6 +730,10 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const cpu = process.cpuUsage();
     const { heapUsed, heapTotal, rss, external, arrayBuffers } = mem;
     const heapPct = heapTotal > 0 ? Number(((heapUsed / heapTotal) * 100).toFixed(1)) : 0;
+    // healthy is based on RSS vs a reasonable limit (400MB safety buffer for Render free tier 512MB)
+    // rather than heap%, because V8 deliberately keeps heap ~90% full to minimize GC
+    const rssMb = Number((rss / 1_048_576).toFixed(2));
+    const rssHealthy = rssMb < 400;
     return {
       uptime: Number(process.uptime().toFixed(2)),
       memory: {
@@ -752,7 +756,9 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
        *  in-process exact ledger is per-instance. If instanceId varies across requests
        *  with the same cookie, the session history may be incomplete. */
       instanceId: process.env.RENDER_INSTANCE_ID ?? process.env.HOSTNAME ?? `pid-${process.pid}`,
-      healthy: heapPct < 90,
+      // healthy=true when RSS < 400MB (safe for Render free 512MB limit)
+      // heap% is intentionally excluded: V8 keeps heap ~90% full to minimise GC pauses
+      healthy: rssHealthy,
     };
   });
 

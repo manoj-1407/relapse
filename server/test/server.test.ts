@@ -66,7 +66,7 @@ describe('HTTP API', () => {
     expect(typeof body.cpu.systemMs).toBe('number');
     expect(body.node).toMatch(/^v\d+/);
     expect(typeof body.healthy).toBe('boolean');
-    // healthy should be true in a test environment (heap < 90%)
+    // healthy should be true in a test environment (RSS well under 400MB)
     expect(body.healthy).toBe(true);
   });
 

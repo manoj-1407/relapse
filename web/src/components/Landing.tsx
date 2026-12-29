@@ -43,7 +43,7 @@ export function Landing() {
   }, [])
 
   const toConsole = () => navigate('/console')
-  const toTour = () => navigate('/console?tour=1')
+  const toTour = () => navigate('/?tour=1')
   const toLogin = () => navigate('/login')
   const go = (to: string) => {
     setOpen(false)

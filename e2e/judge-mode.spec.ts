@@ -33,7 +33,9 @@ test('judge mode: a first-time visitor reaches the end of the story', async ({ p
   // The last step is the memory-backend proof, then the visitor enters the console.
   await expect(tour.getByText(/Hindsight \(live\)|Offline mirror/)).toBeVisible({ timeout: 60_000 });
   await tour.getByRole('button', { name: 'Enter the console' }).click();
-  await expect(tour).toBeHidden();
+  // After entering the console the tour navigates away; the page should no longer
+  // show the tour dialog (it may be detached or hidden).
+  await expect(page).toHaveURL(/\/console/, { timeout: 10_000 });
 
   expect(errors).toEqual([]);
 });

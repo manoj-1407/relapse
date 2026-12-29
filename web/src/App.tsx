@@ -39,11 +39,30 @@ function RouteFallback() {
  * Router shell. The operator workbench lives under `/console`, the marketing
  * landing page at `/`, every other URL resolves against the content ROUTES
  * table (lazily), and anything unmatched renders the 404 page.
+ *
+ * When ?tour=1 is present the Judge Tour renders as a full-screen takeover
+ * rather than an overlay — this prevents the page behind it bleeding through
+ * the semi-transparent glass card and avoids auth-redirect races when the tour
+ * is launched from the landing page on a public demo.
  */
 function Shell() {
   const path = usePathname()
   const search = useSearch()
   const tour = /(?:^|[?&])tour=1(?:&|$)/.test(search)
+
+  // If the tour is active render it as the entire page, not an overlay.
+  // This avoids: (a) the console showing behind transparent glass, (b) auth
+  // redirects stripping ?tour=1 and dropping the user on the login page.
+  if (tour) {
+    return (
+      <div className="relative z-10">
+        <Suspense fallback={<RouteFallback />}>
+          <JudgeTour onClose={() => navigate('/')} />
+        </Suspense>
+      </div>
+    )
+  }
+
   let view: ReactNode
   if (path.startsWith('/console')) view = <Workbench />
   else if (path === '/') view = <Landing />
@@ -51,7 +70,6 @@ function Shell() {
   return (
     <div className="relative z-10">
       <Suspense fallback={<RouteFallback />}>{view}</Suspense>
-      {tour && <Suspense fallback={null}><JudgeTour onClose={() => navigate('/console')} /></Suspense>}
     </div>
   )
 }

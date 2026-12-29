@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, Pause, Play, ShieldCheck, Sparkles, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Loader2, Pause, Play, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import { usePrefersReducedMotion } from '../../lib/hooks'
 import type { Lessons, ProofReport, RedTeamReport, ScenarioRun } from '../../lib/types'
@@ -65,9 +65,10 @@ const STEPS: TourStep[] = [
 
 /**
  * Judge mode: a hands-free, 90-second guided story driven entirely by real API
- * calls. Nothing here is a canned animation — each step runs the same endpoints
- * the operator console uses and shows the data that came back. Auto-advances,
- * pauses on demand, and is keyboard accessible with reduced-motion support.
+ * calls. Renders as a full-screen page (not an overlay) so the content behind
+ * it never bleeds through. Each step calls the same endpoints the operator
+ * console uses. Auto-advances, pauses on demand, keyboard-accessible,
+ * reduced-motion safe.
  */
 export function JudgeTour({ onClose }: { onClose: () => void }) {
   const reduced = usePrefersReducedMotion()
@@ -78,6 +79,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   const [paused, setPaused] = useState(false)
   const [started, setStarted] = useState(false)
   const timer = useRef<number | null>(null)
+  const stepTimer = useRef<number | null>(null)
   const dialog = useRef<HTMLDivElement | null>(null)
 
   const step = STEPS[index]
@@ -88,12 +90,19 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
     if (!target) return
     setLoading(true)
     setError(null)
+    setRun(null)
+    // Per-step timeout: 45 s max, so a slow API call doesn't hang forever
+    const timeout = new Promise<never>((_, reject) =>
+      stepTimer.current = window.setTimeout(() => reject(new Error('Step timed out — the API is taking too long. You can skip to the next step.')), 45_000)
+    )
     try {
-      setRun(await target.run())
+      const result = await Promise.race([target.run(), timeout])
+      setRun(result)
     } catch (cause: unknown) {
       setRun(null)
       setError(cause instanceof Error ? cause.message : 'This step could not reach the API.')
     } finally {
+      if (stepTimer.current) { window.clearTimeout(stepTimer.current); stepTimer.current = null }
       setLoading(false)
     }
   }, [])
@@ -102,6 +111,9 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!started) return
     void execute(index)
+    return () => {
+      if (stepTimer.current) { window.clearTimeout(stepTimer.current); stepTimer.current = null }
+    }
   }, [index, started, execute])
 
   // Auto-advance once a step has loaded.
@@ -115,8 +127,11 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
 
   const close = useCallback(() => {
     onClose()
-    navigate('/console')
   }, [onClose])
+
+  const enterConsole = useCallback(() => {
+    navigate('/console')
+  }, [])
 
   const next = useCallback(() => setIndex((value) => Math.min(value + 1, STEPS.length - 1)), [])
   const prev = useCallback(() => setIndex((value) => Math.max(value - 1, 0)), [])
@@ -142,16 +157,22 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   const progress = ((index + (loading ? 0 : 1)) / STEPS.length) * 100
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-3 sm:p-6">
-      <div
-        ref={dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Judge tour"
-        tabIndex={-1}
-        className="glass-2 flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-[24px] outline-none"
-      >
-        <div className="flex items-center gap-3 border-b border-[var(--stroke)] px-5 py-4">
+    <div
+      ref={dialog}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Judge tour"
+      tabIndex={-1}
+      className="min-h-screen bg-[var(--bg-0)] outline-none"
+    >
+      {/* Full-screen gradient header */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-[320px] opacity-20"
+        style={{ background: 'radial-gradient(ellipse 80% 60% at 50% 0%, color-mix(in oklab, var(--brand-2) 60%, transparent), transparent 72%)' }}
+      />
+
+      <div className="relative mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6 sm:px-6">
+        {/* Header */}
+        <div className="flex items-center gap-3 pb-4">
           <span className="grid h-9 w-9 place-items-center rounded-xl bg-[var(--brand-bg)] text-[var(--brand-2)]">
             <Sparkles size={17} />
           </span>
@@ -164,19 +185,32 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
-        <div className="h-1 w-full bg-[var(--panel-3)]">
-          <div className="h-full bg-gradient-to-r from-cyan-400 to-fuchsia-400 transition-[width] duration-500" style={{ width: `${progress}%` }} />
+        {/* Progress bar */}
+        <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--panel-3)]">
+          <div
+            className="h-full bg-gradient-to-r from-cyan-400 to-fuchsia-400 transition-[width] duration-500"
+            style={{ width: `${progress}%` }}
+          />
         </div>
 
-        <div className="flex-1 overflow-auto px-5 py-5">
+        {/* Step content */}
+        <div className="mt-5 flex-1">
           <p className="text-sm leading-7 text-muted" aria-live="polite">
             {step?.caption}
           </p>
           <div className="mt-4">
             {!started ? (
-              <div className="rounded-xl border border-[var(--stroke)] bg-[var(--panel)] p-4 text-[12.5px] leading-6 text-muted">
-                Five steps, each a real API call: two scenarios, a memory-poisoning attack, a reflection, and the live
-                backend proof. It plays on its own — use the controls or the arrow keys to steer.
+              <div className="rounded-2xl border border-[var(--stroke-2)] bg-[var(--panel-2)] p-5 text-[12.5px] leading-7 text-muted">
+                <p>Five steps, each a real API call:</p>
+                <ol className="mt-3 space-y-2 pl-4">
+                  {STEPS.map((s, i) => (
+                    <li key={s.title} className="text-[12px]">
+                      <span className="num text-[var(--brand-2)]">{String(i + 1).padStart(2, '0')}</span>
+                      <span className="ml-2">{s.title}</span>
+                    </li>
+                  ))}
+                </ol>
+                <p className="mt-4 text-[11.5px] text-faint">Use ← → arrow keys to navigate, Space to pause, Esc to exit.</p>
               </div>
             ) : (
               <StepBody loading={loading} run={run} error={error} />
@@ -184,7 +218,8 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--stroke)] px-5 py-4">
+        {/* Controls */}
+        <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-[var(--stroke)] pt-4">
           <div className="flex items-center gap-1.5">
             {STEPS.map((entry, i) => (
               <button
@@ -215,12 +250,12 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
                 <Play size={13} /> Start the story
               </button>
             ) : last ? (
-              <button type="button" className="btn btn-sm btn-primary" onClick={close}>
+              <button type="button" className="btn btn-sm btn-primary" onClick={enterConsole}>
                 <Check size={13} /> Enter the console
               </button>
             ) : (
-              <button type="button" className="btn btn-sm btn-primary" onClick={next}>
-                Next <ArrowRight size={13} />
+              <button type="button" className="btn btn-sm btn-primary" onClick={next} disabled={loading}>
+                {loading ? 'Loading…' : 'Next'} <ArrowRight size={13} />
               </button>
             )}
           </div>
@@ -233,16 +268,24 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
 function StepBody({ loading, run, error }: { loading: boolean; run: StepRun | null; error: string | null }) {
   if (loading) {
     return (
-      <div className="grid gap-2">
-        <div className="skeleton h-16 rounded-xl" />
-        <div className="skeleton h-16 rounded-xl" />
+      <div className="flex flex-col items-center gap-4 py-8">
+        <div className="grid h-14 w-14 place-items-center rounded-2xl bg-[var(--brand-bg)]">
+          <Loader2 size={26} className="animate-spin text-[var(--brand-2)]" />
+        </div>
+        <p className="text-[12.5px] text-muted">Running this step against the live API…</p>
+        <div className="grid w-full gap-2">
+          <div className="skeleton h-14 rounded-xl" />
+          <div className="skeleton h-14 rounded-xl" />
+        </div>
       </div>
     )
   }
   if (error) {
     return (
       <div role="alert" className="rounded-xl border border-[var(--stroke-2)] bg-[var(--panel)] p-4 text-[12.5px] text-[var(--warn)]">
+        <b className="block mb-1">Step failed</b>
         {error}
+        <p className="mt-2 text-[11.5px] text-faint">Use the Next button to skip to the next step.</p>
       </div>
     )
   }

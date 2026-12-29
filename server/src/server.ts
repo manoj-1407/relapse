@@ -747,6 +747,11 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       node: process.version,
       platform: process.platform,
       pid: process.pid,
+      /** instanceId helps callers detect multi-instance deployments without sticky sessions.
+       *  The relapse_visitor cookie scopes Hindsight memory (durable, shared), but the
+       *  in-process exact ledger is per-instance. If instanceId varies across requests
+       *  with the same cookie, the session history may be incomplete. */
+      instanceId: process.env.RENDER_INSTANCE_ID ?? process.env.HOSTNAME ?? `pid-${process.pid}`,
       healthy: heapPct < 90,
     };
   });
@@ -766,6 +771,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     readonly: config.readonly,
     auth: { configured: config.auth.enabled },
     database: { configured: Boolean(process.env.DATABASE_URL), enabled: config.database.enabled, online: Boolean(ctx.database?.ready && !ctx.database.error), error: ctx.database?.error ? 'unavailable' : null },
+    instanceId: process.env.RENDER_INSTANCE_ID ?? process.env.HOSTNAME ?? `pid-${process.pid}`,
   }));
 
   app.get('/api/catalog', async () => ({ services: SERVICES, actions: ACTIONS, signatures: SIGNATURES, versions: VERSIONS }));

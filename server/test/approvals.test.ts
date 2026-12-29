@@ -122,4 +122,16 @@ describe('approval queue', () => {
     const listed = queue.list(future).find((e) => e.id === entry.id);
     expect(listed?.status).toBe('approved');
   });
+
+  it('cannot approve an already-expired entry', () => {
+    const queue = new ApprovalQueue();
+    const past = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+    const old = queue.enqueue({ ...escalation, at: past });
+    // Force expiration by calling pending()
+    expect(queue.pending()).toHaveLength(0);
+    expect(old.status).toBe('expired');
+    // Trying to approve it now should return already-decided (expired counts as decided)
+    const result = queue.decide(old.id, { decision: 'approve', approver: 'a', reason: 'late' });
+    expect(result).toEqual({ ok: false, error: 'already-decided' });
+  });
 });

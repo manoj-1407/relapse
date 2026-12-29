@@ -256,6 +256,8 @@ export interface RuntimeConfig {
   readonly?: boolean
   auth?: { configured: boolean }
   database?: { configured: boolean; enabled: boolean; online: boolean; error: string | null }
+  /** Instance identifier — helps detect multi-instance deployments without sticky sessions */
+  instanceId?: string
 }
 
 export interface MemoryProbe {

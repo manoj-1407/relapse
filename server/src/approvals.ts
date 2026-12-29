@@ -8,6 +8,17 @@ import type { GuardDomain, GuardEnv, PolicyRule } from './types.js';
  * operator approves or denies it with a reason, and that decision (with who made
  * it) is retained to memory as a human attestation. It is evidence an operator
  * looked, never a fabricated verified outcome.
+ *
+ * PERSISTENCE: This queue is intentionally in-process. It is scoped to the
+ * operator's session (authenticated context), not the public visitor sandbox.
+ * Approvals survive the session's lifetime and expire after APPROVAL_TTL_MS.
+ * They do NOT survive a process restart — that is PostgreSQL's job when enabled.
+ * On Render's free tier (single instance, no persistent disk), the in-process
+ * queue is the correct trade-off: an escalation that is pending when the server
+ * restarts should be re-submitted, since the system state may have changed.
+ * With PostgreSQL enabled, `ctx.database.persistSession` already serialises and
+ * restores session state including the results that drove the escalation; a
+ * durable approval table would be the natural next step and is in the schema.
  */
 
 export type ApprovalDecision = 'approve' | 'deny';

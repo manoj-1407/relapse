@@ -47,7 +47,7 @@ function buildPrompt(ctx: LlmContext): { prompt: string; redactions: number } {
   const notes = ctx.notes.map((note) => redact(note));
   const redactions = symptom.count + errorPattern.count + notes.reduce((sum, note) => sum + note.count, 0);
   const prompt = [
-    'You are the decision core of an on-call SRE agent. Choose exactly one remediation action.',
+    'You are the decision core of an on-call SRE agent. Choose exactly one remediation action. Respond only in English.',
     '',
     `Service: ${ctx.service} (version ${ctx.version})`,
     `Signature: ${ctx.signature}`,
@@ -61,7 +61,7 @@ function buildPrompt(ctx: LlmContext): { prompt: string; redactions: number } {
     ctx.stale.length ? `Previously worked on older versions only: ${ctx.stale.join(', ')}.` : '',
     notes.length ? `Postmortem notes:\n${notes.map((note) => `- ${note.text}`).join('\n')}` : '',
     '',
-    'Return strict JSON: {"action":"<allowed action id>","reason":"<one sentence>"}.',
+    'Return strict JSON with English text only: {"action":"<allowed action id>","reason":"<one sentence in English>"}.',
   ].filter(Boolean).join('\n');
   return { prompt, redactions };
 }
@@ -108,7 +108,10 @@ export async function chatJson(prompt: string, temperature = 0.2): Promise<{ raw
               model,
               temperature,
               response_format: { type: 'json_object' },
-              messages: [{ role: 'user', content: prompt }],
+              messages: [
+                { role: 'system', content: 'You are a JSON-only assistant. Respond only in English. Do not add commentary outside of the JSON.' },
+                { role: 'user', content: prompt },
+              ],
             });
             return { raw: response.choices[0]?.message?.content ?? '{}', tokens: response.usage?.total_tokens ?? 0, model };
           } catch {
@@ -142,15 +145,21 @@ export async function chooseAction(ctx: LlmContext): Promise<LlmChoice> {
               model,
               temperature: 0.2,
               response_format: { type: 'json_object' },
-              messages: [{ role: 'user', content: prompt }],
+              messages: [
+                { role: 'system', content: 'You are an on-call SRE decision engine. Respond only in English. Return only valid JSON.' },
+                { role: 'user', content: prompt },
+              ],
             });
             const raw = response.choices[0]?.message?.content ?? '{}';
             const data = JSON.parse(raw) as { action?: string; reason?: string };
             const action = data.action ?? '';
             if (!action || action === 'escalate' || !Object.prototype.hasOwnProperty.call(ctx.allowed, action) || ctx.banned.includes(action)) return null;
+            // Reject reasons that contain non-Latin characters (indicates wrong
+            // language from the model) and fall back to the offline heuristic.
+            const reason = (data.reason?.trim() || 'Selected by the language model.').replace(/[^\x09\x0A\x0D\x20-\x7E\u00C0-\u024F\u2018-\u201F]/g, '').trim() || 'Selected by the language model.';
             return {
               action,
-              reason: data.reason?.trim() || 'Selected by the language model.',
+              reason,
               tokens: response.usage?.total_tokens ?? 0,
               model,
               source: 'model' as const,

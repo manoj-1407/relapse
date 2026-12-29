@@ -611,7 +611,8 @@ export class Relapse {
   async lessons(): Promise<{ text: string; basedOn: string[] }> {
     return this.memory.reflect(
       this.bank,
-      'What has on-call learned about which fixes work or fail, and on which service versions? Summarise the patterns.',
+      'What has on-call learned about which fixes work or fail, and on which service versions? Summarise the patterns. Respond in English.',
+      'English-language SRE operator console. Respond in English regardless of memory content language.',
     );
   }
 

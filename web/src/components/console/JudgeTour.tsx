@@ -76,14 +76,24 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   const [run, setRun] = useState<StepRun | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [elapsed, setElapsed] = useState(0)
   const [paused, setPaused] = useState(false)
   const [started, setStarted] = useState(false)
   const timer = useRef<number | null>(null)
   const stepTimer = useRef<number | null>(null)
+  const elapsedTimer = useRef<number | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
   const dialog = useRef<HTMLDivElement | null>(null)
 
   const step = STEPS[index]
   const last = index === STEPS.length - 1
+
+  const clearTimers = useCallback(() => {
+    if (stepTimer.current) { window.clearTimeout(stepTimer.current); stepTimer.current = null }
+    if (elapsedTimer.current) { window.clearInterval(elapsedTimer.current); elapsedTimer.current = null }
+    abortRef.current?.abort()
+    abortRef.current = null
+  }, [])
 
   const execute = useCallback(async (next: number) => {
     const target = STEPS[next]
@@ -91,9 +101,13 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
     setLoading(true)
     setError(null)
     setRun(null)
-    // Per-step timeout: 45 s max, so a slow API call doesn't hang forever
+    setElapsed(0)
+    clearTimers()
+    // Track elapsed seconds so the user sees progress during the API call
+    elapsedTimer.current = window.setInterval(() => setElapsed((s) => s + 1), 1000)
+    // 15-second timeout — enough for a real Hindsight scenario run
     const timeout = new Promise<never>((_, reject) =>
-      stepTimer.current = window.setTimeout(() => reject(new Error('Step timed out — the API is taking too long. You can skip to the next step.')), 45_000)
+      stepTimer.current = window.setTimeout(() => reject(new Error('Step timed out after 15 s. The API is slow or unavailable.')), 15_000)
     )
     try {
       const result = await Promise.race([target.run(), timeout])
@@ -102,19 +116,17 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
       setRun(null)
       setError(cause instanceof Error ? cause.message : 'This step could not reach the API.')
     } finally {
-      if (stepTimer.current) { window.clearTimeout(stepTimer.current); stepTimer.current = null }
+      clearTimers()
       setLoading(false)
     }
-  }, [])
+  }, [clearTimers])
 
   // Load the current step whenever it changes (after the visitor starts).
   useEffect(() => {
     if (!started) return
     void execute(index)
-    return () => {
-      if (stepTimer.current) { window.clearTimeout(stepTimer.current); stepTimer.current = null }
-    }
-  }, [index, started, execute])
+    return clearTimers
+  }, [index, started, execute, clearTimers])
 
   // Auto-advance once a step has loaded.
   useEffect(() => {
@@ -213,7 +225,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
                 <p className="mt-4 text-[11.5px] text-faint">Use ← → arrow keys to navigate, Space to pause, Esc to exit.</p>
               </div>
             ) : (
-              <StepBody loading={loading} run={run} error={error} />
+              <StepBody loading={loading} elapsed={elapsed} run={run} error={error} onSkip={next} />
             )}
           </div>
         </div>
@@ -265,14 +277,23 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   )
 }
 
-function StepBody({ loading, run, error }: { loading: boolean; run: StepRun | null; error: string | null }) {
+function StepBody({ loading, elapsed, run, error, onSkip }: { loading: boolean; elapsed: number; run: StepRun | null; error: string | null; onSkip: () => void }) {
   if (loading) {
     return (
       <div className="flex flex-col items-center gap-4 py-8">
         <div className="grid h-14 w-14 place-items-center rounded-2xl bg-[var(--brand-bg)]">
           <Loader2 size={26} className="animate-spin text-[var(--brand-2)]" />
         </div>
-        <p className="text-[12.5px] text-muted">Running this step against the live API…</p>
+        <p className="text-[12.5px] text-muted">
+          Running this step against the live API
+          {elapsed > 0 && <span className="ml-1 font-mono text-[11px] text-faint">({elapsed}s)</span>}
+          …
+        </p>
+        {elapsed >= 5 && (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onSkip}>
+            Skip this step
+          </button>
+        )}
         <div className="grid w-full gap-2">
           <div className="skeleton h-14 rounded-xl" />
           <div className="skeleton h-14 rounded-xl" />
@@ -282,10 +303,12 @@ function StepBody({ loading, run, error }: { loading: boolean; run: StepRun | nu
   }
   if (error) {
     return (
-      <div role="alert" className="rounded-xl border border-[var(--stroke-2)] bg-[var(--panel)] p-4 text-[12.5px] text-[var(--warn)]">
-        <b className="block mb-1">Step failed</b>
-        {error}
-        <p className="mt-2 text-[11.5px] text-faint">Use the Next button to skip to the next step.</p>
+      <div role="alert" className="rounded-xl border border-[var(--stroke-2)] bg-[var(--panel)] p-4 text-[12.5px]">
+        <b className="block mb-1 text-[var(--warn)]">Step failed</b>
+        <p className="text-muted">{error}</p>
+        <button type="button" className="btn btn-sm mt-3" onClick={onSkip}>
+          Skip to next step
+        </button>
       </div>
     )
   }

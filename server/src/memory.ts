@@ -181,13 +181,15 @@ class HindsightMemory implements MemoryBackend {
       await this.client.createBank(bankId, {
         reflectMission:
           'You are the long-term memory of an on-call SRE agent. Track which remediation actions were verified to work ' +
-          'or fail, for which failure signature, on which service version, and why.',
+          'or fail, for which failure signature, on which service version, and why. ' +
+          'Always respond in English regardless of the language of retained memories.',
         retainMission:
           'Extract verified incident outcomes and operator postmortems. Keep the service, failure signature, software ' +
           'version, action and observed result attached to every experience.',
         observationsMission:
           'Consolidate experiences into beliefs about which remediation actions work or fail per failure signature and ' +
-          'service version. Never merge a success on one version with a failure on another into a single belief.',
+          'service version. Never merge a success on one version with a failure on another into a single belief. ' +
+          'State beliefs in English.',
         enableObservations: true,
         enableGraphRetrieval: true,
         enableTemporalRetrieval: true,

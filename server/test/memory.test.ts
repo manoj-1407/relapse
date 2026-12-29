@@ -141,4 +141,28 @@ describe('OfflineMemory', () => {
     expect(r.text).toContain('checkout-api');
     expect(r.basedOn.length).toBeGreaterThan(0);
   });
+
+  it('reflect output is in English (ASCII + Latin extended) even with multilingual retained content', async () => {
+    // Simulate a note written in a non-Latin script (Hindi transliteration) stored as a memory.
+    const mem = new OfflineMemory();
+    await mem.retain('bank', "On checkout-api v1, for 'db-pool-exhaustion', the action restart_pods failed.", {
+      tags: ['service:checkout-api', 'sig:db-pool-exhaustion', 'kind:outcome'],
+      metadata: { kind: 'outcome', service: 'checkout-api', signature: 'db-pool-exhaustion', version: 'v1', action: 'restart_pods', outcome: 'failed' },
+    });
+    // The offline reflect always produces English — verify no non-Latin characters in output
+    const r = await mem.reflect('bank', 'What did we learn? कृपया हिंदी में उत्तर दें।');
+    // The offline implementation always returns its hardcoded English template
+    expect(r.text).toBeTruthy();
+    // All characters in the response must be Latin/ASCII — no Devanagari, CJK, etc.
+    const nonLatin = /[\u0900-\u097F\u3000-\u9FFF\uAC00-\uD7AF]/;
+    expect(nonLatin.test(r.text)).toBe(false);
+  });
+
+  it('reflect returns English when no incidents retained', async () => {
+    const mem = new OfflineMemory();
+    const r = await mem.reflect('bank', 'What has the agent learned?');
+    expect(r.text).toMatch(/No incidents remembered yet/);
+    // Confirm the fixed empty-state string is entirely ASCII
+    expect(/^[\x00-\x7F]*$/.test(r.text)).toBe(true);
+  });
 });

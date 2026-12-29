@@ -371,3 +371,58 @@ describe('HTTP API', () => {
     expect(last?.headers['retry-after']).toBe('60');
   });
 });
+
+describe('HTTP API · concurrency', () => {
+  let app: Awaited<ReturnType<typeof buildServer>>;
+  let ctx: Context;
+  let authCookie = '';
+  const request = (options: { method: 'GET' | 'POST'; url: string; payload?: Record<string, unknown> }) =>
+    app.inject({ ...options, headers: { cookie: authCookie } });
+
+  beforeAll(async () => {
+    ctx = new Context();
+    app = await buildServer(ctx);
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'operator@example.test', password: 'test-operator-password' } });
+    const cookie = login.headers['set-cookie'];
+    authCookie = Array.isArray(cookie) ? cookie[0]?.split(';')[0] ?? '' : cookie?.split(';')[0] ?? '';
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('handles 5 concurrent incident requests without corruption', async () => {
+    const spec = { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' };
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => request({ method: 'POST', url: '/api/incident', payload: spec })),
+    );
+    for (const res of results) {
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as { off: { verdict: string }; on: { verdict: string }; metrics: { incidents: number } };
+      expect(body.off).toBeTruthy();
+      expect(body.on).toBeTruthy();
+      expect(typeof body.metrics.incidents).toBe('number');
+      expect(['ok', 'bad', 'paged']).toContain(body.off.verdict);
+      expect(['ok', 'bad', 'paged']).toContain(body.on.verdict);
+    }
+    // Session should have accumulated at least some of the concurrent incidents
+    const session = (await request({ method: 'GET', url: '/api/session' })).json() as { metrics: { incidents: number } };
+    expect(session.metrics.incidents).toBeGreaterThanOrEqual(1);
+  });
+
+  it('concurrent guard requests all return valid verdicts', async () => {
+    const guardReq = { domain: 'sre', subject: 'checkout-api', context: { version: 'v1', signature: 'db-pool-exhaustion', env: 'nonprod' }, proposedAction: 'raise_pool_size' };
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => request({ method: 'POST', url: '/api/guard', payload: guardReq })),
+    );
+    for (const res of results) {
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as { verdict: string; requestId: string };
+      expect(['allow', 'block', 'stale', 'escalate']).toContain(body.verdict);
+      expect(body.requestId).toMatch(/^grd_/);
+    }
+    // All request IDs must be unique even under concurrency
+    const ids = results.map((r) => (r.json() as { requestId: string }).requestId);
+    expect(new Set(ids).size).toBe(5);
+  });
+});

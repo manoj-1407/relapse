@@ -628,7 +628,7 @@ export interface Policy {
 }
 
 export type ApprovalDecision = 'approve' | 'deny'
-export type ApprovalStatus = 'pending' | 'approved' | 'denied'
+export type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired'
 export type ApprovalRule = PolicyRule | 'memory'
 
 export interface ApprovalEntry {
@@ -688,6 +688,8 @@ export interface GuardResult {
   memoryMode: 'hindsight' | 'offline'
   requestId: string
   policy?: GuardPolicyNote
+  /** Plain-language summary of the evidence state: explains "allow with no evidence". */
+  evidenceSummary?: string
 }
 
 /** An agent reports what actually happened after a guarded action ran. */

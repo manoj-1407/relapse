@@ -11,10 +11,13 @@ import type { GuardDomain, GuardEnv, PolicyRule } from './types.js';
  */
 
 export type ApprovalDecision = 'approve' | 'deny';
-export type ApprovalStatus = 'pending' | 'approved' | 'denied';
+export type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired';
 
 /** Why the escalation happened: a policy rule, or memory alone. */
 export type ApprovalRule = PolicyRule | 'memory';
+
+/** How long a pending approval lives before it auto-expires (24 hours). */
+export const APPROVAL_TTL_MS = 24 * 60 * 60_000;
 
 export interface ApprovalEntry {
   id: string;
@@ -56,6 +59,9 @@ export class ApprovalQueue {
 
   /** Add an escalation. Identical *pending* escalations are de-duplicated. */
   enqueue(input: Omit<ApprovalEntry, 'id' | 'at' | 'status'> & { at?: string }): ApprovalEntry {
+    // Expire stale pending entries before de-duplicating.
+    this.expireStale();
+
     const existing = this.entries.find(
       (entry) =>
         entry.status === 'pending' &&
@@ -74,11 +80,22 @@ export class ApprovalQueue {
     return entry;
   }
 
-  list(): ApprovalEntry[] {
+  /** Mark any pending entry older than APPROVAL_TTL_MS as expired. */
+  private expireStale(now = Date.now()): void {
+    for (const entry of this.entries) {
+      if (entry.status === 'pending' && now - Date.parse(entry.at) > APPROVAL_TTL_MS) {
+        entry.status = 'expired';
+      }
+    }
+  }
+
+  list(now = Date.now()): ApprovalEntry[] {
+    this.expireStale(now);
     return [...this.entries];
   }
 
-  pending(): ApprovalEntry[] {
+  pending(now = Date.now()): ApprovalEntry[] {
+    this.expireStale(now);
     return this.entries.filter((entry) => entry.status === 'pending');
   }
 

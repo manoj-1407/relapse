@@ -900,7 +900,22 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     ctx.session.add(on);
     if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
 
-    return { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode() };
+    return { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode(),
+      /**
+       * Memory context for this run: explains what the memory-backed agent found.
+       * On a fresh bank recalled will be 0 — run the same incident after a
+       * failure to see memory block the failed action. Use POST /api/demo/run
+       * with scenarioId=migration for a full scripted timeline demonstrating
+       * the memory effect across 20 incidents.
+       */
+      memoryContext: {
+        recalledOutcomes: on.decision.recalled?.length ?? 0,
+        bannedActions: on.decision.banned?.length ?? 0,
+        provenActions: on.decision.proven?.length ?? 0,
+        memoryChanged: (on.decision.banned?.length ?? 0) > 0 || (on.decision.proven?.length ?? 0) > 0,
+        source: on.decision.source,
+      },
+    };
   });
 
   // ── Same, streamed as Server-Sent Events so the UI can skeleton-load. ────────
@@ -1020,7 +1035,26 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.post('/api/guard', async (req, reply) => {
     const parsed = parseGuardRequest(req.body);
     if ('error' in parsed) return reply.code(422).send({ error: parsed.error });
-    const result = await ctx.agent.guard(parsed.value);
+
+    // Bound the guard call so a slow Hindsight connection produces a clean error
+    // rather than a 502 from the Render/CDN proxy timing out the connection.
+    let result: Awaited<ReturnType<typeof ctx.agent.guard>>;
+    try {
+      result = await Promise.race([
+        ctx.agent.guard(parsed.value),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Guard timed out waiting for memory — escalating to a human.')), 25_000),
+        ),
+      ]);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return reply.code(503).send({
+        error: message,
+        verdict: 'escalate',
+        reason: 'The memory backend did not respond in time. Escalating rather than acting blind.',
+        memoryMode: memoryMode(),
+      });
+    }
     // An escalation is a request for a human, so it lands in the queue instead
     // of being forgotten. The queue is de-duplicated by the queue itself.
     if (result.verdict === 'escalate') {
@@ -1036,7 +1070,15 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         reason: result.reason,
       });
     }
-    return result;
+    // Add a clear evidence summary so callers understand what "allow with no
+    // evidence" means: absence of a verified failure ≠ verified safe. Use
+    // POST /api/outcome to teach the guard what actually happened after the
+    // action ran — that is what builds the evidence for future calls.
+    const hasVerifiedEvidence = result.evidence.some((e) => e.class === 'verified');
+    const evidenceSummary = hasVerifiedEvidence
+      ? `${result.evidence.filter((e) => e.class === 'verified').length} verified outcome(s) on record for this action+version.`
+      : `No verified outcomes on record yet for "${result.action}" on ${result.subject} ${result.version}. Verdict is based on absence of failure, not confirmed safety. Use POST /api/outcome after the action runs to teach the guard.`;
+    return { ...result, evidenceSummary };
   });
 
   app.post('/api/outcome', async (req, reply) => {
@@ -1283,7 +1325,20 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     return { ok: true, entry };
   });
 
-  app.get('/api/session', async () => ({ results: ctx.session.results, metrics: ctx.session.metrics }));
+  app.get('/api/session', async () => ({
+    results: ctx.session.results,
+    metrics: ctx.session.metrics,
+    /**
+     * A note for first-time callers: results are scoped to the visitor sandbox
+     * associated with the relapse_visitor cookie on this request. If no incidents
+     * have been run in this sandbox yet, results and metrics will be empty. Run
+     * POST /api/incident or POST /api/demo/run to populate the session, then
+     * call this endpoint again with the same cookie to retrieve the history.
+     */
+    note: ctx.session.results.length === 0
+      ? 'No incidents in this sandbox yet. Run POST /api/incident or POST /api/demo/run to populate your session.'
+      : undefined,
+  }));
 
   // ── Run a full scripted scenario (fresh memory bank each run). ───────────────
   app.post('/api/scenario', async (req, reply) => {

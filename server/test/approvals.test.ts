@@ -93,4 +93,33 @@ describe('approval queue', () => {
     expect(queue.size).toBe(0);
     expect(queue.list()).toEqual([]);
   });
+
+  it('expires pending entries older than APPROVAL_TTL_MS and allows re-queuing', () => {
+    const queue = new ApprovalQueue();
+    // Enqueue an escalation with an at timestamp far in the past
+    const past = new Date(Date.now() - 25 * 60 * 60_000).toISOString(); // 25 hours ago
+    const old = queue.enqueue({ ...escalation, at: past });
+    expect(old.status).toBe('pending');
+
+    // Calling list() or pending() triggers expiration
+    const now = Date.now();
+    expect(queue.pending(now)).toHaveLength(0);
+    expect(queue.list(now).find((e) => e.id === old.id)?.status).toBe('expired');
+
+    // A new identical escalation can now be enqueued (the old one is expired)
+    const fresh = queue.enqueue(escalation);
+    expect(fresh.id).not.toBe(old.id);
+    expect(fresh.status).toBe('pending');
+    expect(queue.pending()).toHaveLength(1);
+  });
+
+  it('does not expire entries decided within the TTL window', () => {
+    const queue = new ApprovalQueue();
+    const entry = queue.enqueue(escalation);
+    queue.decide(entry.id, { decision: 'approve', approver: 'a', reason: 'ok' });
+    // Decided entries should not be re-marked as expired
+    const future = Date.now() + 48 * 60 * 60_000;
+    const listed = queue.list(future).find((e) => e.id === entry.id);
+    expect(listed?.status).toBe('approved');
+  });
 });

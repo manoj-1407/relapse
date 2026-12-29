@@ -252,6 +252,13 @@ export function GuardLab() {
             </section>
 
             <Panel title="Evidence behind the verdict" subtitle="Grouped by trust class. Memory is not a prompt dump — it is a ranked stack you can audit." icon={<BadgeCheck size={15} />}>
+              {/* Show the evidence summary prominently when no verified evidence exists */}
+              {result.evidenceSummary && (
+                <div className={`mb-3 rounded-xl border px-3 py-2.5 text-[12px] leading-6 ${result.evidence.some(e => e.class === 'verified') ? 'border-[var(--ok)]/30 bg-[var(--ok-bg)] text-[var(--ok)]' : 'border-[var(--info)]/30 bg-[var(--info-bg)] text-muted'}`}>
+                  <span className="font-semibold">{result.evidence.some(e => e.class === 'verified') ? 'Evidence found: ' : 'No prior evidence: '}</span>
+                  {result.evidenceSummary}
+                </div>
+              )}
               {CLASS_ORDER.map((key) => {
                 const rows = result.evidence.filter((e) => e.class === key)
                 const meta = CLASS[key]

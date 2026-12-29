@@ -13,6 +13,8 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
       are deliberately not in `render.yaml`). Then confirm `/api/config` reports
       `memoryMode: hindsight`, and that the console header badge reads
       **Hindsight (live)** and not **Offline mirror**.
+      **Status:** `/api/config` currently returns `memoryMode: "hindsight"` and
+      `llmOnline: true` — keys are configured and working in production.
 - [ ] **Run `npm run proof`** against the live backend and approve that every
       step prints PASS (version, bank create, 6 retains, recall, reflect,
       directives, mental models, observation count).
@@ -46,6 +48,28 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
       ready). Drafted locally; pushing the tag is a maintainer action.
 - [ ] **Record the demo video** from the live site; test Plan B (laptop on a
       hotspot) from `docs/RUNBOOK.md`.
+- [ ] **Keep the service warm**: set up UptimeRobot or cron-job.org to ping
+      `/api/health` every 5 minutes so Render's free tier doesn't sleep before
+      judges arrive.
+
+## Completed by the coding agent (this session)
+
+- [x] Sidebar scroll fixed (`b3508f9`)
+- [x] Judge Tour: full-screen takeover, 15s timeout, elapsed timer, skip (`b4b02ef`)
+- [x] Transparent backgrounds fixed on inputs, selects, palette (`d9dae6c`)
+- [x] English language enforcement in LLM and reflect pipeline (`cf976d1`)
+- [x] In-app changelog updated (`4fc19f7`)
+- [x] Requirements traceability audit completed
+- [x] IntegrityLab e2e test added (`e2e/integrity.spec.ts`)
+- [x] Accessibility: keyboard focus ring restored for `.input` and `.select`
+- [x] A11y test coverage expanded from 5 to 9 surfaces
+- [x] `/api/syshealth` endpoint added (real Node.js process metrics)
+- [x] Settings page shows real heap/CPU metrics
+- [x] Status page shows heap usage and Node.js version
+- [x] TypeScript error in ConsoleView.tsx fixed
+- [x] 241 server tests pass, 0 failures
+- [x] 0 npm vulnerabilities at any severity level
+- [x] Production verified live: `memoryMode: hindsight`, `llmOnline: true`, commit `1f719ff`
 
 ## Deferred by the agent (not blocked, a deliberate call)
 
@@ -60,3 +84,6 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
 - **Live load test numbers.** `scripts/loadtest.mjs` runs locally; the numbers in
   `docs/benchmarking.md` are from a local run, not from production. Re-run
   against the hosted build and update the doc.
+- **PostgreSQL tests (5 skipped).** Need `TEST_DATABASE_URL`. Run with
+  `npm run test:postgres`. The schema, migrations, and RLS are implemented and
+  CI-tested in the `postgres-schema` job.

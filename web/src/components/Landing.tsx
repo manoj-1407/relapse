@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowUpRight, ExternalLink, LogIn, LogOut, Menu, Play, X } from 'lucide-react'
 import { useApp } from '../lib/app-context'
 import { navigate } from '../lib/hooks'
+import { preloadRoute } from '../lib/preload'
 import { Hero } from './landing/Hero'
 import { Sections } from './landing/Sections'
 import { Showcase } from './landing/Showcase'
@@ -75,6 +76,8 @@ export function Landing() {
                 key={l.to}
                 type="button"
                 onClick={() => go(l.to)}
+                onMouseEnter={() => preloadRoute(l.to)}
+                onFocus={() => preloadRoute(l.to)}
                 className="rounded-lg px-3 py-2 text-[12.5px] font-medium text-muted transition-colors hover:bg-[var(--panel-2)] hover:text-[var(--fg)]"
               >
                 {l.label}
@@ -108,7 +111,7 @@ export function Landing() {
             <button type="button" onClick={toTour} className="btn btn-sm hidden xl:inline-flex">
               <Play size={13} /> Watch the story
             </button>
-            <button type="button" onClick={toConsole} className="btn btn-primary btn-sm hidden sm:inline-flex">
+            <button type="button" onClick={toConsole} onMouseEnter={() => preloadRoute('/console')} onFocus={() => preloadRoute('/console')} className="btn btn-primary btn-sm hidden sm:inline-flex">
               Open console <ArrowUpRight size={13} />
             </button>
             <button
@@ -131,6 +134,8 @@ export function Landing() {
                   key={l.to}
                   type="button"
                   onClick={() => go(l.to)}
+                onMouseEnter={() => preloadRoute(l.to)}
+                onFocus={() => preloadRoute(l.to)}
                   className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-muted hover:bg-[var(--panel-2)] hover:text-[var(--fg)]"
                 >
                   {l.label}

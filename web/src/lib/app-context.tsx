@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api } from './api'
+import { api, clearApiCache } from './api'
 import type { Catalog, RuntimeConfig, ScenarioMeta } from './types'
 
 /** The operator session as reported by `/api/auth/session`. */
@@ -90,7 +90,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('relapse:auth-expired', onExpired)
   }, [])
 
-  const refresh = useCallback(() => setNonce((n) => n + 1), [])
+  const refresh = useCallback(() => { clearApiCache(); setNonce((n) => n + 1) }, [])
   const refreshAuth = useCallback(() => setAuthNonce((n) => n + 1), [])
 
   const signIn = useCallback(async (email: string, password: string) => {

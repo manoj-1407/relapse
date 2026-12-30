@@ -3,6 +3,7 @@ import { ArrowUpRight, ExternalLink, LogOut, Menu, Search, TerminalSquare, X } f
 import { useApp } from '../lib/app-context'
 import { cn } from '../lib/format'
 import { navigate, usePathname } from '../lib/hooks'
+import { preloadRoute } from '../lib/preload'
 import { Logo } from '../components/Logo'
 import { ThemeToggle } from '../components/Nav'
 import { Pill } from '../components/ui/Primitives'
@@ -34,7 +35,7 @@ export function SiteHeader() {
             <button
               key={link.to}
               type="button"
-              onClick={() => go(link.to)}
+              onClick={() => go(link.to)} onMouseEnter={() => preloadRoute(link.to)} onFocus={() => preloadRoute(link.to)}
               aria-current={path === link.to ? 'page' : undefined}
               className={cn(
                 'rounded-lg px-3 py-2 text-[12.5px] font-medium transition-colors',
@@ -84,7 +85,7 @@ export function SiteHeader() {
               Sign in
             </button>
           )}
-          <button type="button" onClick={() => go('/console')} className="btn btn-primary btn-sm hidden sm:inline-flex">
+          <button type="button" onClick={() => go('/console')} onMouseEnter={() => preloadRoute('/console')} onFocus={() => preloadRoute('/console')} className="btn btn-primary btn-sm hidden sm:inline-flex">
             <TerminalSquare size={13} /> Open console <ArrowUpRight size={12} />
           </button>
           <button
@@ -106,7 +107,7 @@ export function SiteHeader() {
               <button
                 key={link.to}
                 type="button"
-                onClick={() => go(link.to)}
+                onClick={() => go(link.to)} onMouseEnter={() => preloadRoute(link.to)} onFocus={() => preloadRoute(link.to)}
                 className={cn(
                   'rounded-lg px-3 py-2.5 text-left text-sm font-medium',
                   path === link.to ? 'bg-[var(--panel-2)] text-[var(--fg)]' : 'text-muted hover:bg-[var(--panel-2)] hover:text-[var(--fg)]',

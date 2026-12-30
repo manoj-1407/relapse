@@ -7,7 +7,6 @@ import {
   CircleX,
   GitBranch,
   Play,
-  ReceiptText,
   ShieldCheck,
   TerminalSquare,
 } from 'lucide-react'
@@ -124,23 +123,6 @@ export function Hero({ onConsole, onTour }: { onConsole: () => void; onTour: () 
             }}
           />
 
-          {/* Floating telemetry badges that live in front of the card. */}
-          <span className="tilt-pop pointer-events-none absolute -left-5 top-16 z-20 hidden animate-float md:flex">
-            <FloatBadge icon={<ReceiptText size={14} />} title="Audit trail" sub="every decision logged" tone="brand" />
-          </span>
-          <span
-            className="tilt-pop pointer-events-none absolute -right-4 top-[38%] z-20 hidden animate-float md:flex"
-            style={{ animationDelay: '-2.4s' }}
-          >
-            <FloatBadge icon={<ShieldCheck size={14} />} title="v2-scoped" sub="stale fixes excluded" tone="ok" />
-          </span>
-          <span
-            className="tilt-pop-sm pointer-events-none absolute -bottom-5 left-10 z-20 hidden animate-float md:flex"
-            style={{ animationDelay: '-4.1s' }}
-          >
-            <FloatBadge icon={<BrainCircuit size={14} />} title="0 tokens" sub="proven fix reused" tone="warn" />
-          </span>
-
           <div
             ref={sceneRef}
             onMouseMove={onMove}
@@ -250,20 +232,5 @@ function FlowStep({ icon, label, active = false }: { icon: ReactNode; label: str
       <span className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--stroke-2)] bg-[var(--panel-2)]">{icon}</span>
       <span className="text-[10px] font-semibold">{label}</span>
     </div>
-  )
-}
-
-function FloatBadge({ icon, title, sub, tone }: { icon: ReactNode; title: string; sub: string; tone: 'ok' | 'warn' | 'brand' }) {
-  const color = tone === 'ok' ? 'var(--ok)' : tone === 'warn' ? 'var(--warn)' : 'var(--brand-2)'
-  return (
-    <span className="glass flex items-center gap-2.5 rounded-2xl px-3 py-2 shadow-[var(--shadow-lg)]">
-      <span className="grid h-7 w-7 place-items-center rounded-lg border border-[var(--stroke-2)] bg-[var(--panel-2)]" style={{ color }}>
-        {icon}
-      </span>
-      <span className="leading-tight">
-        <span className="block text-[11.5px] font-semibold">{title}</span>
-        <span className="block text-[10px] text-faint">{sub}</span>
-      </span>
-    </span>
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Activity, BookOpen, GitBranch, Lightbulb, Network, Newspaper, Repeat, TerminalSquare } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
@@ -6,7 +6,7 @@ import { cn } from '../../lib/format'
 import type { Graph, ScenarioRun } from '../../lib/types'
 import { DigestSheet } from './DigestSheet'
 import { BankInspector, ReflectPanel, TeachPanel } from './Lessons'
-import { MemoryGraph } from './MemoryGraph'
+const MemoryGraph = lazy(() => import('./MemoryGraph').then((m) => ({ default: m.MemoryGraph })))
 import { ScenarioView } from './ScenarioView'
 import { Simulator } from './Simulator'
 import { Panel, Pill, Segmented } from '../ui/Primitives'
@@ -41,27 +41,26 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
 
   return (
     <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-6 pb-8">
-      <section className="relative overflow-hidden rounded-[22px] border border-[var(--stroke-2)] bg-[var(--panel-2)] px-5 py-6 sm:px-7 sm:py-7">
-        <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full opacity-50 blur-3xl" style={{ background: 'radial-gradient(circle, color-mix(in oklab,var(--brand-2) 24%,transparent),transparent 68%)' }} />
-        <div className="relative flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-          <div className="max-w-[720px]">
+      <section className="surface flex flex-col gap-4 px-5 py-5 sm:px-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="max-w-[680px]">
             <div className="flex flex-wrap items-center gap-2">
-              <Pill tone="brand" dot>RELAPSE / OPERATOR WORKSPACE</Pill>
-              <span className="num text-[10px] tracking-[0.13em] text-faint">INCIDENT INTELLIGENCE</span>
+              <Pill tone="brand" dot>INCIDENT WORKBENCH</Pill>
+              <span className="text-[11px] text-faint">Controlled simulation · no live infrastructure changes</span>
             </div>
-            <h1 className="mt-4 text-[clamp(28px,4vw,42px)] font-semibold leading-[1.04] tracking-[-0.045em]">See what memory changes.</h1>
-            <p className="mt-3 max-w-[66ch] text-[13.5px] leading-[1.8] text-muted sm:text-[14px]">
-              Run the same incident through a stateless agent and Relapse. Inspect the evidence, compare their decisions, and see when prior outcomes change what the agent is allowed to do.
+            <h1 className="mt-3 text-[clamp(24px,3vw,32px)] font-semibold leading-[1.08] tracking-[-0.04em]">See what memory changes.</h1>
+            <p className="mt-2 max-w-[64ch] text-[13px] leading-6 text-muted">
+              Run one incident through a stateless agent and Relapse. Compare the selected action, the evidence used and the recorded outcome.
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:w-[460px]">
             <StatusItem label="Memory" value={config?.memoryMode === 'hindsight' ? 'Hindsight' : config ? 'Offline' : loading ? 'Checking' : 'Unknown'} tone={config?.memoryMode === 'hindsight' ? 'ok' : 'warn'} />
-            <StatusItem label="Model" value={config?.model ?? '—'} />
-            <StatusItem label="Persistence" value={config?.database?.online ? 'PostgreSQL' : config?.database?.enabled ? 'DB unavailable' : 'Process-local'} tone={config?.database?.online ? 'ok' : config?.database?.enabled ? 'warn' : 'muted'} />
-            <StatusItem label="Mode" value="Simulation" tone="brand" />
+            <StatusItem label="Model" value={config?.offline ? 'Heuristic' : config?.llmOnline ? 'Live model' : 'Offline'} title={config?.model} />
+            <StatusItem label="Storage" value={config?.database?.online ? 'PostgreSQL' : config?.database?.enabled ? 'Unavailable' : 'Local'} title={config?.database?.online ? 'PostgreSQL persistence is connected' : 'Session state is process-local until PostgreSQL is connected'} tone={config?.database?.online ? 'ok' : config?.database?.enabled ? 'warn' : 'muted'} />
+            <StatusItem label="Execution" value="Simulated" tone="brand" />
           </div>
         </div>
-        {error && <div className="relative mt-4 rounded-xl border border-[var(--stroke-2)] bg-[var(--panel)] px-3 py-2 text-[12px] text-[var(--warn)]">Runtime connection: {error}</div>}
+        {error && <div role="alert" className="rounded-xl border border-[color-mix(in_oklab,var(--warn)_35%,transparent)] bg-[var(--warn-bg)] px-3 py-2 text-[12px] text-[var(--warn)]">Runtime connection: {error}</div>}
       </section>
 
       <div className="sticky top-[66px] z-30 -mx-2 flex items-center gap-3 overflow-x-auto border-b border-[var(--stroke)] bg-[color-mix(in_oklab,var(--bg-0)_90%,transparent)] px-2 py-2 backdrop-blur-xl">
@@ -89,8 +88,8 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
   )
 }
 
-function StatusItem({ label, value, tone = 'muted' }: { label: string; value: string; tone?: 'ok' | 'warn' | 'brand' | 'muted' }) {
-  return <div className="min-w-[100px] rounded-xl border border-[var(--stroke)] bg-[var(--panel)] px-3 py-2.5"><div className="text-[10px] uppercase tracking-[0.12em] text-faint">{label}</div><div className={cn('mt-1 truncate text-[12px] font-semibold', tone === 'ok' && 'text-[var(--ok)]', tone === 'warn' && 'text-[var(--warn)]', tone === 'brand' && 'text-[var(--brand-2)]')}>{value}</div></div>
+function StatusItem({ label, value, tone = 'muted', title }: { label: string; value: string; tone?: 'ok' | 'warn' | 'brand' | 'muted'; title?: string }) {
+  return <div className="min-w-0 rounded-xl border border-[var(--stroke)] bg-[var(--panel)] px-3 py-2.5" title={title}><div className="text-[10px] uppercase tracking-[0.12em] text-faint">{label}</div><div className={cn('mt-1 truncate text-[12px] font-semibold', tone === 'ok' && 'text-[var(--ok)]', tone === 'warn' && 'text-[var(--warn)]', tone === 'brand' && 'text-[var(--brand-2)]')}>{value}</div></div>
 }
 
 function ScenariosTab() {
@@ -137,7 +136,7 @@ function GraphTab({ refreshKey }: { refreshKey: number }) {
     return () => { alive = false }
   }, [refreshKey])
   if (!graph) return <Panel title="Memory graph" subtitle="Services, failure signatures and remediation outcomes retained by the memory system." icon={<Network size={15} />} bodyClassName="px-3 pb-3 pt-0"><SkeletonGraph height={520} /></Panel>
-  return <MemoryGraph graph={graph} />
+  return <Suspense fallback={<Panel title="Memory graph" icon={<Network size={15} />}><SkeletonGraph height={520} /></Panel>}><MemoryGraph graph={graph} /></Suspense>
 }
 
 function JournalTab({ refreshKey, onCommitted }: { refreshKey: number; onCommitted: () => void }) {

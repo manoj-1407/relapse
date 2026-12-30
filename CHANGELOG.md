@@ -8,6 +8,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Watch Story no longer times out or skips steps.** A live scenario run
+  returned HTTP 502 at the ~30 s Render proxy limit, and the tour's 15 s timer
+  then offered to skip the step. Scenario runs now execute as resumable
+  server-side jobs (`POST /api/scenario/jobs`, `POST /api/demo/jobs`,
+  `GET /api/scenario/jobs/:id`, `GET /api/scenario/jobs/:id/events`). Clients
+  stream per-incident progress, reconnect or poll if the stream drops, and a
+  reload resumes the current step because the step index and job ids are saved.
+  The tour has no automatic Skip and no short fixed timeout. A failed step shows
+  a real error with Retry; continuing without it is an explicit manual choice
+  and never reported as passed. Transient failures retry up to three times with
+  exponential backoff and jitter.
+- **Scenario and red-team calls are faster.** The stateless and memory-backed
+  timelines run concurrently. Independent recall calls inside one decision run
+  concurrently, and the three guard-attack experiments run concurrently.
+- **Trusted proxy chain validation fails closed.** With `TRUST_PROXY=1` the
+  limiter now requires a private/loopback socket peer, trailing Render internal
+  hops, then a verified Cloudflare edge hop, then a public client address. Any
+  malformed chain falls back to the shared socket identity; the independent
+  global endpoint limit still applies. Tests cover direct public peers, missing
+  Cloudflare hops, wrong hops and rotating headers.
+- **Public demo page uses the job API.** The live proof page streams progress
+  and no longer loses a slow demo run at the proxy timeout.
+
 - **Late GET responses cannot repopulate the cache after logout.** The web API
   cache now bumps an epoch on every clear, so a request started before sign-out
   cannot write its response into the next session's cache. A Node regression

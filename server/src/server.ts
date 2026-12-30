@@ -1,7 +1,7 @@
 import fastifyStatic from '@fastify/static';
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { existsSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,7 @@ import { config } from './config.js';
 import { Context } from './context.js';
 import type { ApprovalEntry } from './approvals.js';
 import { buildDigest, renderDigestMarkdown, slackText } from './digest.js';
-import { runIncident, runScenario } from './engine.js';
+import { runIncident, runScenario, type ScenarioProgress } from './engine.js';
 import { FIREWALL_SAMPLES, MAX_SCAN_LENGTH, scanFirewall } from './firewall.js';
 import { llmGateSnapshot } from './gate.js';
 import { buildGraph } from './graph.js';
@@ -24,7 +24,7 @@ import type { IngestSource } from './ingest.js';
 import { Ledger, type LedgerRow } from './ledger.js';
 import { buildLifecycle, decayDaysFromEnv } from './lifecycle.js';
 import { mountMcpHttp } from './mcp.js';
-import { getMemory, memoryMode } from './memory.js';
+import { getMemory, memoryMode, type MemoryBackend } from './memory.js';
 import { cheapProof } from './proof.js';
 import { runGuardRedTeam, runRedTeam } from './redteam.js';
 import { loadLeaderboard } from './repeatbench.js';
@@ -32,8 +32,8 @@ import { loadSampleExport, parseIncidentExport, replayIncidents } from './replay
 import type { ReplayAssumptions } from './replay.js';
 import { allScenarios, scenarioById } from './scenarios.js';
 import { datasetSummary, loadDataset } from './dataset.js';
-import type { IncidentSpec } from './scenarios.js';
-import type { GuardDomain, GuardOutcome, GuardRequest } from './types.js';
+import type { IncidentSpec, ScenarioDef } from './scenarios.js';
+import type { GuardDomain, GuardOutcome, GuardRequest, ScenarioRun } from './types.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDist = resolve(here, '..', '..', 'web', 'dist');
@@ -533,6 +533,42 @@ const SANDBOX_TTL_MS = 30 * 60_000;
 
 /** Scenarios the unauthenticated marketing-site demo is allowed to replay. */
 const PUBLIC_DEMO_SCENARIOS = new Set(['migration', 'onboarding']);
+
+/**
+ * A scenario run takes tens of seconds against live Hindsight and a model, which
+ * is longer than the Render proxy lets one synchronous request live (~30 s).
+ * The job runs in the background, keeps its result for replays, and streams
+ * progress so a client never has to time out or skip the step.
+ */
+const SCENARIO_JOB_TTL_MS = 15 * 60_000;
+const SCENARIO_JOB_LIMIT = 200;
+
+type ScenarioJobState = 'running' | 'done' | 'error';
+
+interface ScenarioJob {
+  id: string;
+  scenarioId: string;
+  scenarioName: string;
+  owner: string;
+  demo: boolean;
+  total: number;
+  state: ScenarioJobState;
+  progress: {
+    phase: 'without-memory' | 'with-memory';
+    completed: number;
+    total: number;
+    serviceId?: string;
+    signatureId?: string;
+    version?: string;
+  } | null;
+  result?: ScenarioRun & { simulated: true; demo?: boolean };
+  error?: string;
+  createdAt: number;
+  finishedAt?: number;
+  /** Recent progress snapshots, replayed to a client that connects late or reconnects. */
+  progressLog: unknown[];
+  listeners: Set<(event: string, data: unknown) => void>;
+}
 
 /** The alert sources the ingest routes accept. */
 const INGEST_SOURCES = new Set<IngestSource>(['alertmanager', 'pagerduty', 'generic']);
@@ -1847,30 +1883,197 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       : undefined,
   }));
 
+  // ── Scenario rate limits, shared by the synchronous route and job starts. ────
+  const checkScenarioLimit = (request: FastifyRequest, reply: FastifyReply): boolean => {
+    if (process.env.RELAPSE_BENCHMARK === '1') return true;
+    const now = Date.now();
+    const client = clientIdentity(request);
+    const recent = (scenarioRequests.get(client) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+    const globalRecent = (scenarioRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+    if (recent.length >= 5 || globalRecent.length >= 40) {
+      reply.header('retry-after', '600');
+      reply.code(429).send({ error: 'public scenario limit reached; retry in ten minutes' });
+      return false;
+    }
+    recent.push(now);
+    globalRecent.push(now);
+    scenarioRequests.set(client, recent);
+    scenarioRequests.set('__global__', globalRecent);
+    if (scenarioRequests.size > 5000) {
+      for (const [key, timestamps] of scenarioRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) scenarioRequests.delete(key);
+    }
+    return true;
+  };
+  const checkDemoLimit = (request: FastifyRequest, reply: FastifyReply): boolean => {
+    const now = Date.now();
+    const client = clientIdentity(request);
+    const recent = (demoRequests.get(client) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+    const globalRecent = (demoRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+    if (recent.length >= 6 || globalRecent.length >= 60) {
+      reply.header('retry-after', '600');
+      reply.code(429).send({ error: 'demo limit reached; retry in ten minutes' });
+      return false;
+    }
+    recent.push(now);
+    globalRecent.push(now);
+    demoRequests.set(client, recent);
+    demoRequests.set('__global__', globalRecent);
+    if (demoRequests.size > 5000) {
+      for (const [key, timestamps] of demoRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) demoRequests.delete(key);
+    }
+    return true;
+  };
+
+  // ── Resumable scenario jobs: start, poll, or stream progress. ────────────────
+  const scenarioJobs = new Map<string, ScenarioJob>();
+  const pruneScenarioJobs = () => {
+    const now = Date.now();
+    for (const [id, job] of scenarioJobs) if (job.finishedAt && now - job.finishedAt > SCENARIO_JOB_TTL_MS) scenarioJobs.delete(id);
+    if (scenarioJobs.size >= SCENARIO_JOB_LIMIT) {
+      for (const [id, job] of scenarioJobs) {
+        if (job.finishedAt) scenarioJobs.delete(id);
+        if (scenarioJobs.size < SCENARIO_JOB_LIMIT) break;
+      }
+    }
+  };
+  const jobSnapshot = (job: ScenarioJob) => ({
+    id: job.id,
+    scenarioId: job.scenarioId,
+    scenarioName: job.scenarioName,
+    demo: job.demo,
+    state: job.state,
+    total: job.total,
+    progress: job.progress,
+    createdAt: job.createdAt,
+    finishedAt: job.finishedAt ?? null,
+    error: job.error ?? null,
+    result: job.state === 'done' ? job.result : undefined,
+  });
+  const findJob = (request: FastifyRequest): ScenarioJob | null => {
+    const id = (request.params as { id?: string }).id ?? '';
+    const job = scenarioJobs.get(id);
+    // A job is visible only to the operator or visitor that started it.
+    if (!job || job.owner !== ctx.approvalScope) return null;
+    return job;
+  };
+  const startScenarioJob = (scenario: ScenarioDef, deps: { memory: MemoryBackend; baseBank: string }, demo: boolean): ScenarioJob => {
+    pruneScenarioJobs();
+    const job: ScenarioJob = {
+      id: `scj_${randomBytes(12).toString('hex')}`,
+      scenarioId: scenario.id,
+      scenarioName: scenario.name,
+      owner: ctx.approvalScope,
+      demo,
+      total: scenario.timeline.length,
+      state: 'running',
+      progress: { phase: 'without-memory', completed: 0, total: scenario.timeline.length },
+      createdAt: Date.now(),
+      progressLog: [],
+      listeners: new Set(),
+    };
+    scenarioJobs.set(job.id, job);
+    const emit = (event: string, data: unknown) => {
+      for (const listener of job.listeners) listener(event, data);
+    };
+    void runScenario(deps, scenario, (progress: ScenarioProgress) => {
+      job.progress = {
+        phase: progress.phase,
+        completed: progress.completed,
+        total: progress.total,
+        serviceId: progress.serviceId,
+        signatureId: progress.signatureId,
+        version: progress.version,
+      };
+      const snapshot = jobSnapshot(job);
+      job.progressLog.push(snapshot);
+      if (job.progressLog.length > 200) job.progressLog.shift();
+      emit('progress', snapshot);
+    })
+      .then((result) => {
+        job.result = { ...result, simulated: true, ...(demo ? { demo: true } : {}) };
+        job.state = 'done';
+        job.finishedAt = Date.now();
+        emit('done', jobSnapshot(job));
+        job.listeners.clear();
+      })
+      .catch((error: unknown) => {
+        job.state = 'error';
+        job.error = error instanceof Error ? error.message : String(error);
+        job.finishedAt = Date.now();
+        emit('error', jobSnapshot(job));
+        job.listeners.clear();
+      });
+    return job;
+  };
+
   // ── Run a full scripted scenario (fresh memory bank each run). ───────────────
   app.post('/api/scenario', async (req, reply) => {
     const body = req.body as { id?: string };
     const scenario = scenarioById(body?.id ?? '');
     if (!scenario) return reply.code(422).send({ error: 'unknown scenario' });
-    if (process.env.RELAPSE_BENCHMARK !== '1') {
-      const now = Date.now();
-      const client = clientIdentity(req);
-      const recent = (scenarioRequests.get(client) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
-      const globalRecent = (scenarioRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
-      if (recent.length >= 5 || globalRecent.length >= 40) {
-        reply.header('retry-after', '600');
-        return reply.code(429).send({ error: 'public scenario limit reached; retry in ten minutes' });
-      }
-      recent.push(now);
-      globalRecent.push(now);
-      scenarioRequests.set(client, recent);
-      scenarioRequests.set('__global__', globalRecent);
-      if (scenarioRequests.size > 5000) {
-        for (const [key, timestamps] of scenarioRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) scenarioRequests.delete(key);
-      }
-    }
+    if (!checkScenarioLimit(req, reply)) return reply;
     const run = await runScenario({ memory: ctx.memory, baseBank: ctx.bank }, scenario);
     return { ...run, simulated: true };
+  });
+
+  // Start the same run as a background job. Returns at once; the client follows
+  // GET /api/scenario/jobs/:id or the /events stream and resumes after a reload.
+  app.post('/api/scenario/jobs', async (req, reply) => {
+    const body = req.body as { id?: unknown };
+    const scenario = scenarioById(typeof body?.id === 'string' ? body.id : '');
+    if (!scenario) return reply.code(422).send({ error: 'unknown scenario' });
+    if (!checkScenarioLimit(req, reply)) return reply;
+    const job = startScenarioJob(scenario, { memory: ctx.memory, baseBank: ctx.bank }, false);
+    reply.code(202);
+    return jobSnapshot(job);
+  });
+
+  app.get('/api/scenario/jobs/:id', async (req, reply) => {
+    const job = findJob(req);
+    if (!job) return reply.code(404).send({ error: 'scenario job not found' });
+    return jobSnapshot(job);
+  });
+
+  app.get('/api/scenario/jobs/:id/events', async (req, reply) => {
+    const job = findJob(req);
+    if (!job) return reply.code(404).send({ error: 'scenario job not found' });
+    const raw = reply.raw;
+    raw.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    const send = (event: string, data: unknown) => {
+      if (raw.writableEnded) return;
+      raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const heartbeat = setInterval(() => {
+      if (!raw.writableEnded) raw.write(': keep-alive\n\n');
+    }, 10_000);
+    const listener = (event: string, data: unknown) => {
+      send(event, data);
+      if (event === 'done' || event === 'error') finish();
+    };
+    const finish = () => {
+      clearInterval(heartbeat);
+      job.listeners.delete(listener);
+      if (!raw.writableEnded) raw.end();
+    };
+    req.raw.on('close', () => {
+      clearInterval(heartbeat);
+      job.listeners.delete(listener);
+    });
+    send('state', jobSnapshot(job));
+    for (const entry of job.progressLog) send('progress', entry);
+    if (job.state === 'running') {
+      job.listeners.add(listener);
+    } else {
+      if (job.state === 'done') send('done', jobSnapshot(job));
+      else send('error', jobSnapshot(job));
+      finish();
+    }
+    return reply;
   });
 
   // ── Public, sandboxed live demo (no sign-in). Each run gets an ephemeral,
@@ -1880,24 +2083,23 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const body = req.body as { scenarioId?: string };
     const scenario = scenarioById(body?.scenarioId ?? '');
     if (!scenario || !PUBLIC_DEMO_SCENARIOS.has(scenario.id)) return reply.code(422).send({ error: 'unknown demo scenario' });
-    const now = Date.now();
-    const client = clientIdentity(req);
-    const recent = (demoRequests.get(client) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
-    const globalRecent = (demoRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
-    if (recent.length >= 6 || globalRecent.length >= 60) {
-      reply.header('retry-after', '600');
-      return reply.code(429).send({ error: 'demo limit reached; retry in ten minutes' });
-    }
-    recent.push(now);
-    globalRecent.push(now);
-    demoRequests.set(client, recent);
-    demoRequests.set('__global__', globalRecent);
-    if (demoRequests.size > 5000) {
-      for (const [key, timestamps] of demoRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) demoRequests.delete(key);
-    }
+    if (!checkDemoLimit(req, reply)) return reply;
     const sandbox = new Context({ sandbox: { memory: root.memory, visitor: `demo-${randomBytes(8).toString('hex')}` } });
     const run = await runScenario({ memory: sandbox.memory, baseBank: sandbox.bank }, scenario);
     return { ...run, demo: true };
+  });
+
+  // Same demo run as a resumable background job, so the public demo page does
+  // not hit the proxy's response timeout either.
+  app.post('/api/demo/jobs', async (req, reply) => {
+    const body = req.body as { scenarioId?: unknown };
+    const scenario = scenarioById(typeof body?.scenarioId === 'string' ? body.scenarioId : '');
+    if (!scenario || !PUBLIC_DEMO_SCENARIOS.has(scenario.id)) return reply.code(422).send({ error: 'unknown demo scenario' });
+    if (!checkDemoLimit(req, reply)) return reply;
+    const sandbox = new Context({ sandbox: { memory: root.memory, visitor: `demo-${randomBytes(8).toString('hex')}` } });
+    const job = startScenarioJob(scenario, { memory: sandbox.memory, baseBank: sandbox.bank }, true);
+    reply.code(202);
+    return jobSnapshot(job);
   });
 
   // ── "Start fresh" for one visitor: drop their sandbox so the next request

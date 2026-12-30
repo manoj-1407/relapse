@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Brain, Play, RefreshCw, Sparkles, Timer } from 'lucide-react'
-import { api } from '../lib/api'
+import { api, streamScenarioJob, type ScenarioJobSnapshot } from '../lib/api'
 import { cn } from '../lib/format'
 import type { ScenarioMeta, ScenarioRun } from '../lib/types'
 import { ScenarioView } from '../components/console/ScenarioView'
@@ -22,6 +22,10 @@ export function DemoPage() {
   const [run, setRun] = useState<(ScenarioRun & { demo: boolean }) | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [progress, setProgress] = useState<ScenarioJobSnapshot | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => () => abortRef.current?.abort(), [])
 
   useEffect(() => {
     let alive = true
@@ -39,16 +43,64 @@ export function DemoPage() {
   }, [])
 
   const start = async (id: string) => {
+    // Each run is a resumable server job with streamed progress. The live
+    // run takes longer than one proxy response allows, so it is never awaited
+    // as a single synchronous request.
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     setActive(id)
     setBusy(true)
     setError(null)
     setRun(null)
+    setProgress(null)
     try {
-      setRun(await api.demoRun(id))
+      const created = await api.startDemoJob(id)
+      if (controller.signal.aborted) return
+      setProgress(created)
+      let snapshot: ScenarioJobSnapshot = created
+      if (created.state === 'running') {
+        snapshot = await new Promise<ScenarioJobSnapshot>((resolve, reject) => {
+          let settled = false
+          const finish = (fn: () => void) => { if (!settled) { settled = true; fn() } }
+          void streamScenarioJob(
+            created.id,
+            {
+              onProgress: (next) => { if (!controller.signal.aborted) setProgress(next) },
+              onDone: (next) => finish(() => resolve(next)),
+              onError: (message) => finish(() => reject(new Error(message))),
+              onDisconnect: () => finish(() => reject(new Error('disconnected'))),
+            },
+            controller.signal,
+          ).catch((cause: unknown) => {
+            if (controller.signal.aborted) return
+            // The stream dropped (or the job ended between events); poll the job below.
+            if (cause instanceof Error && /^404\b/.test(cause.message)) finish(() => reject(cause))
+            else finish(() => reject(new Error('disconnected')))
+          })
+        }).catch(async (cause: unknown) => {
+          if (controller.signal.aborted) throw cause
+          if (cause instanceof Error && /^404\b/.test(cause.message)) throw cause
+          // Fall back to polling the job; it keeps running server-side.
+          const deadline = Date.now() + 10 * 60_000
+          for (;;) {
+            if (controller.signal.aborted) throw new Error('Cancelled.')
+            if (Date.now() > deadline) throw new Error('The demo is still running after 10 minutes. Try again shortly.')
+            const snap = await api.scenarioJob(created.id)
+            if (!controller.signal.aborted) setProgress(snap)
+            if (snap.state === 'done') return snap
+            if (snap.state === 'error') throw new Error(snap.error ?? 'The demo failed.')
+            await new Promise((r) => setTimeout(r, 2_000))
+          }
+        })
+      }
+      if (snapshot.state === 'error') throw new Error(snapshot.error ?? 'The demo failed.')
+      if (!snapshot.result) throw new Error('The demo finished without a result.')
+      if (!controller.signal.aborted) setRun({ ...snapshot.result, demo: true })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The demo could not run. Please try again.')
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'The demo could not run. Please try again.')
     } finally {
-      setBusy(false)
+      if (abortRef.current === controller) setBusy(false)
     }
   }
 
@@ -114,9 +166,22 @@ export function DemoPage() {
 
       <Band eyebrow="Result" title="Stateless vs memory, on the same timeline">
         {busy && (
-          <div className="flex items-center gap-3 rounded-2xl border border-[var(--stroke)] bg-[var(--panel)] px-5 py-6 text-[13px] text-muted">
-            <RefreshCw size={15} className="animate-spin text-[var(--brand-2)]" />
-            Replaying the incident through both agents…
+          <div className="rounded-2xl border border-[var(--stroke)] bg-[var(--panel)] px-5 py-6 text-[13px] text-muted">
+            <div className="flex items-center gap-3">
+              <RefreshCw size={15} className="animate-spin text-[var(--brand-2)]" />
+              Replaying the incident through both agents…
+            </div>
+            {progress?.progress && (
+              <div className="mt-4 max-w-md">
+                <div className="flex items-center justify-between text-[11.5px]">
+                  <span>{progress.progress.phase === 'without-memory' ? 'Without memory' : 'With Relapse'}</span>
+                  <span className="mono">{progress.progress.completed} / {progress.progress.total}</span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--panel-3)]">
+                  <div className="h-full bg-[var(--brand-2)] transition-all" style={{ width: `${Math.max(4, (progress.progress.completed / Math.max(1, progress.progress.total)) * 100)}%` }} />
+                </div>
+              </div>
+            )}
           </div>
         )}
 

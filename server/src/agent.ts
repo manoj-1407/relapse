@@ -244,20 +244,18 @@ export class Relapse {
     let notes: string[] = [];
     let observations: RecalledMemory[] = [];
     try {
-      let outcomeHits: RecalledMemory[] = [];
-      try {
-        outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] });
-        notes = (await this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] })).slice(0, 4).map((n) => n.text);
-      } catch (error) {
-        if (!this.database?.ready) throw error;
-        console.error('[hindsight] semantic recall unavailable; continuing with PostgreSQL exact history');
-      }
-      let durableOutcomes: RecalledMemory[] = [];
-      let durableCrossOutcomes: RecalledMemory[] = [];
-      if (this.database?.ready) {
-        durableOutcomes = await this.database.listOutcomes(inc.serviceId, inc.signatureId);
-        durableCrossOutcomes = await this.database.listCrossServiceOutcomes(inc.signatureId, inc.serviceId);
-      } else {
+      // Notes, consolidated observations and the exact outcome list are
+      // independent of the semantic outcome recall. Start them together so one
+      // decision costs one round trip instead of four sequential waits.
+      const observationsPromise = this.memory.observations(this.bank, [sigTag], 8).catch(() => [] as RecalledMemory[]);
+      const durablePromise = (async (): Promise<{ durableOutcomes: RecalledMemory[]; durableCrossOutcomes: RecalledMemory[] }> => {
+        if (this.database?.ready) {
+          return {
+            durableOutcomes: await this.database.listOutcomes(inc.serviceId, inc.signatureId),
+            durableCrossOutcomes: await this.database.listCrossServiceOutcomes(inc.signatureId, inc.serviceId),
+          };
+        }
+        const durableOutcomes: RecalledMemory[] = [];
         const pageSize = 1000;
         const maxRows = 10_000;
         let scannedRows = 0;
@@ -277,7 +275,29 @@ export class Relapse {
           });
           if (overflow.length) throw new Error('Outcome history exceeds the 10,000-record safety limit. Refusing to decide from incomplete history.');
         }
+        return { durableOutcomes, durableCrossOutcomes: [] };
+      })();
+      // If any of the parallel calls fails while there is no durable history to
+      // fall back to, the outer catch escalates rather than acting blind. When
+      // PostgreSQL is ready, a Hindsight outage falls back to the exact history.
+      const [outcomeOutcome, notesOutcome, durableOutcome] = await Promise.allSettled([
+        this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] }),
+        this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] }),
+        durablePromise,
+      ]);
+      if (outcomeOutcome.status === 'rejected') {
+        if (!this.database?.ready) throw outcomeOutcome.reason;
+        console.error('[hindsight] semantic recall unavailable; continuing with PostgreSQL exact history');
       }
+      if (notesOutcome.status === 'rejected') {
+        if (!this.database?.ready) throw notesOutcome.reason;
+        console.error('[hindsight] semantic note recall unavailable; continuing with PostgreSQL exact history');
+      } else {
+        notes = notesOutcome.value.slice(0, 4).map((n) => n.text);
+      }
+      if (durableOutcome.status === 'rejected') throw durableOutcome.reason;
+      const outcomeHits = outcomeOutcome.status === 'fulfilled' ? outcomeOutcome.value : [];
+      const { durableOutcomes, durableCrossOutcomes } = durableOutcome.value;
       const unique = new Map<string, RecalledMemory>();
       for (const row of [...outcomeHits, ...durableOutcomes, ...durableCrossOutcomes]) {
         const key = [row.serviceId, row.signatureId, row.version, row.action, row.outcome, row.at, row.text].join('|');
@@ -290,11 +310,7 @@ export class Relapse {
         kind: 'recall',
       });
       // Consolidated beliefs Hindsight already built — layered above raw facts.
-      try {
-        observations = await this.memory.observations(this.bank, [sigTag], 8);
-      } catch {
-        /* observations are an enhancement; never let them break a decision */
-      }
+      observations = await observationsPromise;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error('[hindsight] recall failed', { bank: this.bank, message });

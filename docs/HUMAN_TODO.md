@@ -109,6 +109,10 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
 - [x] Browser audit executed with Playwright (31 tests); fixed Settings scrollable-table keyboard access and three stale IntegrityLab test assertions
 - [x] Local load test (50 connections, 5 s per route): 0 5xx, 0 timeouts; health/config p99 <= 72 ms, scenario write p99 913 ms
 - [x] RepeatBench re-run 2026-12-30: relapse-guard repeatMistakes 0, harm 0, stale 0, poison 0; stateless repeats 105
+- [x] Final refinement pass: design-system fixes (missing `.btn-icon`, mobile pill/button overflow, hero overlap), lazy console chunks + intent preloading + safe GET cache/dedupe/timeouts, immutable asset caching, 404 for missing assets, backend timeouts/error envelope/sandbox sweep/stream disconnect guard, PostgreSQL statement/lock timeouts, migration 006 indexes
+- [x] 263 server tests pass, 0 failures (13 database tests still skip without TEST_DATABASE_URL and pass 13/13 via `npm run test:postgres:embedded`)
+- [x] Playwright 31/31 after the refinement pass; measurements and demo-path classification in `docs/ui-refinement.md` and `docs/demo-architecture.md`
+- [x] Local load test after refinement: 0 5xx, 0 timeouts (exact run in `docs/ui-refinement.md` notes)
 
 ## Deferred by the agent (not blocked, a deliberate call)
 

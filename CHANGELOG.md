@@ -8,6 +8,45 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Mobile header no longer overflows.** `.btn` and `.pill` styles moved into
+  the Tailwind `components` layer, so `hidden sm:inline-flex` actually hides
+  them. The missing `.btn-icon` style was added; menu and icon buttons now have
+  proper size and focus styling. Console header status pills hide on small
+  screens, and the duplicate mobile page title was removed.
+- **Landing hero overlap removed.** Decorative floating badges that covered the
+  illustrative decision card are gone; the card keeps its honest labels.
+- **Missing build assets return 404.** After a rebuild on a running server,
+  requests for old hashed assets now get a real 404 instead of the HTML shell,
+  which previously broke the page with MIME errors.
+- **Streaming survives client disconnects.** `/api/incident/stream` stops
+  writing after the client closes and skips work when the client is already
+  gone.
+
+### Changed
+
+- **Frontend design system and navigation.** Consistent button/icon/pill
+  surfaces, a keyboard skip link, wrapping panel headers, a compact incident
+  page header strip, and a real status summary in the sidebar (the fake "LIVE"
+  gauge was removed).
+- **Faster console navigation.** Console pages, the memory graph and the coding
+  agent are lazy chunks; links preload on hover/focus; idle time warms the main
+  chunks; the route fallback is a layout skeleton. The 153 KB Workbench chunk is
+  now a 39 KB shell plus per-page chunks.
+- **Safe request caching and deduplication.** Identical in-flight GETs share one
+  request; config, catalog, scenarios and policy get short TTLs; every mutation
+  clears the cache; requests time out with a clear error.
+- **HTTP caching.** Hashed `/assets/*` are `immutable` for a year; the HTML
+  shell is `no-cache`; API responses remain `no-store`.
+- **Backend hardening.** Fastify request/connection/keep-alive timeouts,
+  uniform `{ error, requestId }` error envelope with internal errors hidden in
+  production, structured error logging, periodic sandbox sweep, PostgreSQL
+  `statement_timeout` and `lock_timeout`, and migration 006 indexes for
+  incident-history and outcome-timeline queries. Added
+  `server/test/hardening.test.ts`.
+- **Demo paths documented.** `docs/demo-architecture.md` classifies every demo,
+  simulated and fixture path and what was removed or kept. Measurements are in
+  `docs/ui-refinement.md`.
+
 - **Settings policy table is keyboard accessible.** Scrollable tables on the
   Settings, memory and lifecycle surfaces are focusable regions with labels, so
   axe's `scrollable-region-focusable` rule passes.

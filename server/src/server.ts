@@ -855,6 +855,16 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   app.get('/api/health', async () => ({ ok: true, uptime: process.uptime(), database: ctx.database?.ready ?? false }));
+  // TEMPORARY diagnostic route: returns only the request's forwarding headers
+  // and socket peer so the production proxy chain can be verified. Remove it
+  // after the chain is read.
+  app.get('/api/diag/xff', async (request) => ({
+    xff: request.headers['x-forwarded-for'] ?? null,
+    remoteAddress: request.socket.remoteAddress ?? null,
+    realIp: request.headers['x-real-ip'] ?? null,
+    cfConnectingIp: request.headers['cf-connecting-ip'] ?? null,
+    forwarded: request.headers['forwarded'] ?? null,
+  }));
 
   app.get('/api/ready', async (_req, reply) => {
     const databaseReady = !config.database.enabled || Boolean(ctx.database?.ready && await ctx.database.ping());

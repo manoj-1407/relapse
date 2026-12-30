@@ -72,6 +72,14 @@ Screenshots: `docs/screenshots/`.
 | Complete live walkthrough | no silent skipping; resumable on failure | VERIFIED reliability/resume; 116.9–146.9 s wall time |
 | Full live scenario | 30 s illustrative | NOT MET — median 126.8 s (4 migration runs), dominated by sequential live Gemini calls; see PERFORMANCE.md |
 
+## Follow-up findings (2026-12-30, live `737da6b`)
+
+- Live Watch Story browser run completed 5/5 steps with no error or skip; live migration job took 93.4 s with first decision at 5.6 s and 40 progress events.
+- Recorded walkthrough completed 3/3 browser runs with zero live step-endpoint calls.
+- **Defect found:** Reflect and Live proof read the empty visitor base bank instead of the scenario run's bank, so the story ended by showing zero retained memory. Fixed in PR #43 (`ScenarioRun.bank`, `?bank=` scoped to the caller's own bank prefix on `/api/lessons` and `/api/proof`, updated `scripts/capture-tour.mjs`). Local checks pass; live verification and a fresh recorded capture are pending merge/deploy.
+- **Defect found:** a transient PostgreSQL failure at boot left the database offline for the whole process lifetime. Fixed in PR #43 (bounded background retry plus `/api/ready` retry; non-sensitive `database.errorCode` in `/api/config` so production can be diagnosed without Render logs). Live verification pending deploy.
+- Local `npm test`: 313 passed, 17 PostgreSQL-only skipped; embedded PostgreSQL 17/17; typecheck and build pass. Playwright e2e could not be re-run in this workspace because the VM has no browser system libraries (`libglib-2.0.so.0`) and no root access.
+
 ## Security and persistence verification
 
 - **CodeQL alert #24** — `fixed` on `main` since 2026-12-30T13:53:46Z, not dismissed or suppressed. `POST /api/execute` now calls the write rate limiter directly at the handler (and the pre-auth hook still runs first; each request is counted once). `rate-limit.test.ts` and `rate-limit-proxy.test.ts` pass.

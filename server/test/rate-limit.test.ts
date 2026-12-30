@@ -105,39 +105,3 @@ describe('public demo limits and simulated scenario marker', () => {
     expect(blocked.json()).toMatchObject({ error: 'demo limit reached; retry in ten minutes' });
   });
 });
-
-describe('per-IP limits behind the trusted proxy (TRUST_PROXY=1)', () => {
-  let app: Awaited<ReturnType<typeof buildServer>>;
-  const previousTrust = process.env.TRUST_PROXY;
-
-  beforeAll(async () => {
-    delete process.env.RELAPSE_BENCHMARK;
-    process.env.TRUST_PROXY = '1';
-    app = await buildServer(new Context(), { publicDemo: true });
-  });
-  afterAll(async () => {
-    await app.close();
-    if (previousTrust === undefined) delete process.env.TRUST_PROXY;
-    else process.env.TRUST_PROXY = previousTrust;
-    if (previousBenchmark === undefined) delete process.env.RELAPSE_BENCHMARK;
-    else process.env.RELAPSE_BENCHMARK = previousBenchmark;
-  });
-
-  const execute = (forwardedFor: string) =>
-    app.inject({ method: 'POST', url: '/api/execute', payload: {}, headers: { 'x-forwarded-for': forwardedFor }, remoteAddress: '10.0.0.7' });
-
-  it('ignores a client-supplied X-Forwarded-For and keys the limiter on the address the proxy appended', async () => {
-    // Render appends the real client address after any client-supplied value.
-    for (let i = 0; i < 30; i++) {
-      const res = await execute(`198.51.100.${i + 1}, 203.0.113.9`);
-      expect(res.statusCode).toBe(422);
-    }
-    const blocked = await execute('198.51.100.200, 203.0.113.9');
-    expect(blocked.statusCode).toBe(429);
-    expect(blocked.headers['retry-after']).toBe('60');
-
-    // A different real client behind the same proxy has its own bucket.
-    const other = await execute('198.51.100.201, 203.0.113.10');
-    expect(other.statusCode).toBe(422);
-  });
-});

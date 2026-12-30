@@ -8,6 +8,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Browser suite no longer trips the production write limiter.** The e2e
+  servers run with `RELAPSE_BENCHMARK=1` (which only skips the per-IP
+  shedder and public demo limits), and the expired-session test dispatches its
+  click directly because the app redirects and removes the sidebar as the
+  unauthorized response arrives.
+- **Auth changes clear the request cache.** Sign-in, sign-out, refresh and
+  session-expiry now clear the short-TTL GET cache, so no earlier user's data
+  can be reused after an identity change.
 - **Mobile header no longer overflows.** `.btn` and `.pill` styles moved into
   the Tailwind `components` layer, so `hidden sm:inline-flex` actually hides
   them. The missing `.btn-icon` style was added; menu and icon buttons now have
@@ -24,6 +32,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Idempotent incident and outcome writes.** `POST /api/incident` and
+  `POST /api/outcome` accept an optional `Idempotency-Key` header. Same key and
+  body replays the first response (`idempotent-replayed: true`); a different
+  body returns 409; requests without a key still allow intentional duplicates.
+  Keys are scoped per operator or public-demo visitor and stored in
+  `idempotency_records` for 24 hours when PostgreSQL is online. The OpenAPI
+  document lists the header and 409 responses.
 - **Frontend design system and navigation.** Consistent button/icon/pill
   surfaces, a keyboard skip link, wrapping panel headers, a compact incident
   page header strip, and a real status summary in the sidebar (the fake "LIVE"

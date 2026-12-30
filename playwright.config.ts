@@ -19,6 +19,9 @@ export default defineConfig({
       env: {
         PORT: '8787',
         RELAPSE_OFFLINE: '1',
+        // The suite sends more than 30 POSTs per minute from one IP; the
+        // per-IP write limiter is a production shedder, not an e2e behaviour.
+        RELAPSE_BENCHMARK: '1',
         TRUST_PROXY: '0',
         RELAPSE_ADMIN_EMAIL: 'operator@example.test',
         RELAPSE_ADMIN_PASSWORD_SALT: '00112233445566778899aabbccddeeff',
@@ -37,6 +40,7 @@ export default defineConfig({
       env: {
         PORT: '8788',
         RELAPSE_OFFLINE: '1',
+        RELAPSE_BENCHMARK: '1',
         RELAPSE_PUBLIC_DEMO: '1',
         TRUST_PROXY: '0',
       },

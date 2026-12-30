@@ -130,3 +130,15 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
 - **PostgreSQL tests (6 skipped).** Need `TEST_DATABASE_URL`. Run with
   `npm run test:postgres`. The schema, migrations, and RLS are implemented and
   CI-tested in the `postgres-schema` job.
+
+## Final verification pass (before release)
+
+- [x] Idempotency keys on `POST /api/incident` and `POST /api/outcome`: offline tests (6) and real PostgreSQL replay/concurrency/new-pool test
+- [x] Embedded PostgreSQL suite: 16/16 (schema/RLS, approvals, timelines, visitor-session restart, idempotency, query plans)
+- [x] Query plans use `incidents_workspace_recent_idx`, `audit_events_timeline_idx` and `remediation_outcomes_incident_idx` with 1,200 seeded rows and `ANALYZE` (`server/test/pg-performance.test.ts`)
+- [x] Core Web Vitals measured on the production build: all measured pages LCP < 2.5 s, CLS < 0.1 (lab, local; INP not measured) — numbers in `docs/ui-refinement.md`
+- [x] Route audit: 43 routes × 2 widths (86 visits), no page errors, no horizontal scroll, every route has content; unknown path shows 404
+- [x] Preload audit: idle/hover/focus loads only `/assets/*` chunks, no API calls; auth/session never cached; auth transitions clear the GET cache
+- [x] Demo endpoint audit recorded in `docs/demo-architecture.md`; every simulated execution carries `simulated: true` or is labelled in the UI
+- [ ] Production deployment: provision PostgreSQL, apply migrations 001–006, set `DATABASE_URL` / `DATABASE_MIGRATION_URL`, redeploy, verify restart persistence, live Hindsight/Gemini, production approvals/audit/timelines
+- [ ] Push branch, open/merge PR, production screenshots and final demo recording after deployment

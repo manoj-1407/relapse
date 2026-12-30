@@ -48,3 +48,25 @@ lives, and how it is classified.
   carries `simulated: true` or is labelled in the UI.
 - Public access, when enabled, stays a per-visitor sandbox. Do not make the
   operator session reachable without sign-in to expose a demo.
+
+## Endpoint audit (final verification pass)
+
+Checked directly in `server/src/server.ts` and the action/coding modules:
+
+| Endpoint | What it does | How it is identified as simulated / fixture-backed |
+| --- | --- | --- |
+| `POST /api/scenario` | Replays a scripted incident timeline against a fresh bank | The UI labels it "scripted incidents" and "simulated outcomes"; the response body has no machine flag |
+| `POST /api/demo/run` | Runs a demo scenario in an ephemeral bank | Response includes `demo: true`; rate-limited per client and globally |
+| `POST /api/demo/fresh` | Drops the caller's sandbox | Response includes `fresh: true`, `reset` |
+| `POST /api/redteam` | Runs guard attack experiments against the caller's memory | Computed results from real guard logic; fixture attack notes are in `server/src/redteam.ts`; UI section is the red-team lab |
+| `POST /api/firewall/scan` | Pattern scan of submitted text | Real deterministic scan, stores nothing; not a simulation claim |
+| `POST /api/replay` | Cost/attempt replay from an uploaded or sample export | Real computation over the input; report keeps `source: 'sample'` or `'upload'` |
+| `POST /api/coding/demo` | Live coding-agent run over fixture repositories | Runs real `node --test` in a throwaway temp copy; SSE `done` event carries the demo report; UI states fixtures are synthetic |
+| `GET /api/coding/recording` | Replays a recorded coding-agent run | Response has `recorded: true`; UI labels it "Recorded run" |
+| `POST /api/execute` | Consumes an approval for one remediation plan | Always returns `simulated: true`; adapters are `simulated` or `dryRunKubectl`; audit event is `execution.simulated` |
+| `POST /api/ingest/:source` | Maps an inbound webhook/JSON payload to an incident | Response carries `adapter` from `planAction()` with `simulated: true` and a "never executed" note |
+| `GET /api/actions/adapters` | Lists adapters | Each adapter has `simulated: true` |
+
+The only unlabelled-in-response case is `POST /api/scenario`; its UI surfaces
+call it scripted and simulated, so no API shape change was made late in the
+release.

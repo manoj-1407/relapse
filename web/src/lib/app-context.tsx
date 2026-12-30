@@ -85,21 +85,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [authNonce])
 
   useEffect(() => {
-    const onExpired = () => setAuthNonce((n) => n + 1)
+    const onExpired = () => {
+      clearApiCache()
+      setAuthNonce((n) => n + 1)
+    }
     window.addEventListener('relapse:auth-expired', onExpired)
     return () => window.removeEventListener('relapse:auth-expired', onExpired)
   }, [])
 
   const refresh = useCallback(() => { clearApiCache(); setNonce((n) => n + 1) }, [])
-  const refreshAuth = useCallback(() => setAuthNonce((n) => n + 1), [])
+  const refreshAuth = useCallback(() => { clearApiCache(); setAuthNonce((n) => n + 1) }, [])
 
   const signIn = useCallback(async (email: string, password: string) => {
     const result = await api.login(email, password)
+    clearApiCache()
     setSession({ configured: true, authenticated: true, email: result.email })
   }, [])
 
   const signOut = useCallback(async () => {
     await api.logout()
+    clearApiCache()
     setSession((current) => ({ configured: current?.configured ?? true, authenticated: false, email: null }))
   }, [])
 

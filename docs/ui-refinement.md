@@ -64,11 +64,66 @@ Baseline screenshots: `/tmp/before-*.png`; after screenshots: `/tmp/after-*.png`
 (not committed). The audit covered landing, overview, incident lab, guard,
 memory, integrity, hindsight, coding, settings and a 390×844 mobile view.
 
-## Verified gaps
+## Core Web Vitals and route verification (later pass, production build)
 
-- LCP was not captured (the test browser was headless without LCP observers
-  registered before paint). Use Chrome DevTools or Lighthouse for LCP/CLS.
-- No before/after CLS measurement was taken. The route fallback and mobile
-  header fixes remove known layout jumps, but this is not yet quantified.
-- Fallback in-flight dedupe reduces duplicate GETs within one tab only; there is
-  no cross-tab cache.
+Measured with headless Chromium (Playwright) against the local production build
+(`npm run build`, offline simulation, same machine). Each page loaded in a fresh
+browser context, then waited ~1 s for late layout. These are lab measurements,
+not field data (CrUX), and not production numbers.
+
+| Page | Viewport | TTFB | DCL | LCP | CLS |
+| --- | --- | --- | --- | --- | --- |
+| `/` | 1440×900 | 8 ms | 241 ms | 1000 ms | 0.0009 |
+| `/` | 390×844 | 4 ms | 165 ms | 708 ms | 0.0232 |
+| `/product` | 1440×900 | 3 ms | 230 ms | 1864 ms | 0 |
+| `/pricing` | 1440×900 | 4 ms | 226 ms | 1788 ms | 0 |
+| `/docs` | 1440×900 | 4 ms | 188 ms | 1724 ms | 0 |
+| `/console/overview` | 1440×900 | 3 ms | 47 ms | 384 ms | 0 |
+| `/console` (incidents) | 1440×900 | 4 ms | 51 ms | 612 ms | 0.0294 |
+| `/console/guard` | 1440×900 | 4 ms | 45 ms | 384 ms | 0.0175 |
+| `/console/memory` | 1440×900 | 3 ms | 42 ms | 456 ms | 0.0412 |
+| `/console/settings` | 1440×900 | 4 ms | 46 ms | 496 ms | 0 |
+
+All measured LCP values are under 2.5 s and all CLS values are under 0.1 (the
+"good" thresholds). TTFB is tiny because the server is local. Marketing pages
+have the highest LCP: the render-blocking Google Fonts stylesheet accounts for
+most of the delay on this machine; self-hosting the fonts is the next lever if a
+field sample shows the same. INP was not measured (headless Chromium does not
+produce a reliable interaction sample here). Console LCP arrives before the
+route's data finishes loading, so these numbers do not describe content
+readiness; the per-page data latency is the separate figure in the load test.
+
+### Route audit
+
+All 43 routes were loaded at 1440×900 and 390×844 (86 page visits): every
+marketing route in `e2e/app.spec.ts`, `/replay`, `/benchmark`, every console
+page, plus an unknown path. Result: no page errors, no console errors, no
+horizontal scrolling (`window.scrollTo` cannot move x), one visible `h1`, and
+real content on every route; the unknown path renders the 404 page.
+
+### Preloading and cache isolation
+
+- On `/pricing`, the only API calls on load were `GET /api/config`,
+  `/api/catalog`, `/api/scenarios` and `/api/auth/session`. After 4 s idle plus
+  hover and focus on "Open console", zero API calls fired. Preloading fetched
+  only `/assets/*` chunks (the Workbench and pages chunks among them).
+- Only safe read endpoints are cached (`config`, `catalog`, `scenarios`,
+  `policy`); auth, session, approvals, memory and all mutations bypass the
+  cache. `clearApiCache()` now also runs on sign-in, sign-out, explicit refresh
+  and `relapse:auth-expired` (previously only on manual refresh and mutations).
+  In the browser audit, sign-out issued only `POST /api/auth/logout` and moved
+  to `/login`.
+- Remaining limit: cache and in-flight dedupe are per tab, not shared across
+  tabs or workers.
+
+### Idempotent writes
+
+`POST /api/incident` and `POST /api/outcome` accept an optional
+`Idempotency-Key` header (8–128 chars, `[A-Za-z0-9_.:-]`). The same key and the
+same body replay the first response with `idempotent-replayed: true`; a
+different body returns 409; a request still in progress returns 409 with
+`retry-after: 1`; a malformed key returns 422. Requests without a key behave as
+before, so intentional duplicate incidents still create new records. Keys are
+scoped per approval scope (operator, or one public-demo visitor cookie) and
+stored in `idempotency_records` for 24 hours when PostgreSQL is online. The
+streaming `/api/incident/stream` endpoint does not take an idempotency key.

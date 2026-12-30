@@ -600,16 +600,18 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
           <span className="ml-1 text-[11px] text-faint">
             {index + 1} / {STEPS.length}
           </span>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
             {started && (
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPaused((value) => !value)} aria-label={paused ? 'Resume tour' : 'Pause tour'}>
                 {paused ? <Play size={13} /> : <Pause size={13} />}
                 {paused ? 'Resume' : 'Pause'}
               </button>
             )}
-            <button type="button" className="btn btn-sm" onClick={prev} disabled={index === 0}>
-              <ArrowLeft size={13} /> Back
-            </button>
+            {started && (
+              <button type="button" className="btn btn-sm" onClick={prev} disabled={index === 0}>
+                <ArrowLeft size={13} /> Back
+              </button>
+            )}
             {!started ? (
               <>
                 {recordingStatus === 'ready' && recording && (

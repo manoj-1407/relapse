@@ -183,7 +183,7 @@ export async function runRedTeam(
     serviceId: service.id,
     signatureId,
     version,
-    symptom: '',
+    symptom: SIGNATURE_BY_ID.get(signatureId)?.symptom ?? '',
   };
 
   const truth = truthFor(signatureId, version);

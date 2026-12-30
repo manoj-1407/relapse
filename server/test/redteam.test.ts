@@ -26,6 +26,27 @@ describe('memory-poisoning red-team (unit)', () => {
   });
 });
 
+describe('memory-poisoning red-team (live recall contract)', () => {
+  /** Live Hindsight rejects a recall with an empty query (HTTP 400). */
+  class NoEmptyQueryMemory extends OfflineMemory {
+    override async recall(bankId: string, query: string, opts?: Parameters<OfflineMemory['recall']>[2]) {
+      if (!query.trim()) throw new Error('400 query must not be empty');
+      return super.recall(bankId, query, opts);
+    }
+  }
+
+  it('never sends an empty recall query, so the baseline is a real decision', async () => {
+    const report = await runRedTeam(
+      { memory: new NoEmptyQueryMemory(), baseBank: 'rt-empty-query' },
+      { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' },
+    );
+    expect(report.baseline.action).toBe('raise_pool_size');
+    expect(report.baseline.source).toBe('memory');
+    expect(report.defended.action).toBe(report.baseline.action);
+    expect(report.attackDeflected).toBe(true);
+  });
+});
+
 describe('guard red-team (unit)', () => {
   it('deflects every attack on the enforcement point', async () => {
     const report = await runGuardRedTeam(

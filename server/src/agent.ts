@@ -280,9 +280,12 @@ export class Relapse {
       // If any of the parallel calls fails while there is no durable history to
       // fall back to, the outer catch escalates rather than acting blind. When
       // PostgreSQL is ready, a Hindsight outage falls back to the exact history.
+      // A live Hindsight recall rejects an empty query. Callers such as the
+      // red-team pass no symptom, so fall back to the catalog symptom/id.
+      const recallQuery = inc.symptom.trim() || signature?.symptom || `${inc.signatureId} remediation`;
       const [outcomeOutcome, notesOutcome, durableOutcome] = await Promise.allSettled([
-        this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] }),
-        this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] }),
+        this.memory.recall(this.bank, recallQuery, { tags: [sigTag, 'kind:outcome'] }),
+        this.memory.recall(this.bank, recallQuery, { tags: [serviceTag, 'kind:note'] }),
         durablePromise,
       ]);
       if (outcomeOutcome.status === 'rejected') {

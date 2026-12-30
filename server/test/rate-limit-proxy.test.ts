@@ -81,6 +81,29 @@ describe('write limiter with TRUST_PROXY=1', () => {
     });
   });
 
+  it('keys on the client entry before the Cloudflare and Render hops', async () => {
+    await withApp('1', async (app) => {
+      // Production chain: client-supplied entries, real client, Cloudflare edge, Render internal.
+      for (let i = 0; i < 30; i++) {
+        const res = await post(app, { 'x-forwarded-for': `203.0.113.${i + 1}, 198.51.100.7, 104.22.160.${i + 1}, 10.25.${i + 1}.91` }, `10.7.0.${i + 1}`);
+        expect(res.statusCode).not.toBe(429);
+      }
+      const blocked = await post(app, { 'x-forwarded-for': '203.0.113.250, 198.51.100.7, 104.22.160.250, 10.25.250.91' }, '10.7.0.1');
+      expect(blocked.statusCode).toBe(429);
+    });
+  });
+
+  it('ignores a Cloudflare-looking entry supplied by the client', async () => {
+    await withApp('1', async (app) => {
+      for (let i = 0; i < 30; i++) {
+        const res = await post(app, { 'x-forwarded-for': `104.22.160.${i + 1}, 198.51.100.20, 162.159.120.226, 10.25.77.91` }, '10.8.0.1');
+        expect(res.statusCode).not.toBe(429);
+      }
+      const blocked = await post(app, { 'x-forwarded-for': '104.22.160.250, 198.51.100.20, 162.159.120.226, 10.25.77.91' }, '10.8.0.1');
+      expect(blocked.statusCode).toBe(429);
+    });
+  });
+
   it('falls back to the socket address when the proxy header is absent', async () => {
     await withApp('1', async (app) => {
       for (let i = 0; i < 30; i++) {

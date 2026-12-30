@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import type {
   Catalog,
   CodingDemo,
@@ -49,8 +50,12 @@ const CACHE_TTL_MS: Record<string, number> = {
 const DEFAULT_TIMEOUT_MS = 25_000
 const responseCache = new Map<string, { expires: number; value: unknown }>()
 const inFlightGets = new Map<string, Promise<unknown>>()
+// Bumped on every clear. A GET that started before the clear (for example
+// before sign-out) must not write its late response into the new cache.
+let cacheEpoch = 0
 
 export function clearApiCache(): void {
+  cacheEpoch += 1
   responseCache.clear()
   inFlightGets.clear()
 }
@@ -67,6 +72,7 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = DEFAULT_
     if (pending) return pending as Promise<T>
   }
 
+  const epoch = cacheEpoch
   const controller = new AbortController()
   const callerSignal = init?.signal
   const onAbort = () => controller.abort()
@@ -97,7 +103,7 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = DEFAULT_
         throw new Error(message)
       }
       const data = (await res.json()) as T
-      if (isGet && ttl !== undefined) responseCache.set(path, { expires: Date.now() + ttl, value: data })
+      if (isGet && ttl !== undefined && epoch === cacheEpoch) responseCache.set(path, { expires: Date.now() + ttl, value: data })
       return data
     } catch (error) {
       if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) {

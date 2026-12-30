@@ -85,11 +85,26 @@ export interface ScenarioDeps {
   baseBank: string;
 }
 
+/** One progress tick emitted while a scenario timeline is running. */
+export interface ScenarioProgress {
+  phase: 'without-memory' | 'with-memory';
+  /** Incidents completed in this phase so far. */
+  completed: number;
+  /** Incidents in this phase's timeline. */
+  total: number;
+  /** The incident that just finished. */
+  incidentIndex: number;
+  serviceId: string;
+  signatureId: string;
+  version: string;
+}
+
 async function runTimeline(
   deps: ScenarioDeps,
   scenario: ScenarioDef,
   useMemory: boolean,
   bankSuffix: string,
+  onProgress?: (progress: ScenarioProgress) => void,
 ): Promise<ScenarioRun['off']> {
   const ledger: Ledger = new LedgerClass();
   const bank = useMemory ? `${deps.baseBank}-${bankSuffix}` : `${deps.baseBank}-unused`;
@@ -103,15 +118,35 @@ async function runTimeline(
     const result = await runIncident(rt, spec, useMemory);
     results.push(result);
     accumulate(m, result);
+    onProgress?.({
+      phase: useMemory ? 'with-memory' : 'without-memory',
+      completed: results.length,
+      total: scenario.timeline.length,
+      incidentIndex: rt.index,
+      serviceId: spec.serviceId,
+      signatureId: spec.signatureId,
+      version: spec.version,
+    });
   }
   return { results, metrics: finalize(m), series: series(results) };
 }
 
-/** Run a scenario twice — once with no memory, once with Hindsight — and compare. */
-export async function runScenario(deps: ScenarioDeps, scenario: ScenarioDef): Promise<ScenarioRun> {
+/**
+ * Run a scenario twice — once with no memory, once with Hindsight — and compare.
+ * The two timelines use separate banks and do not read each other's state, so
+ * they run concurrently. An optional progress callback reports each finished
+ * incident so a caller can stream real progress instead of timing out.
+ */
+export async function runScenario(
+  deps: ScenarioDeps,
+  scenario: ScenarioDef,
+  onProgress?: (progress: ScenarioProgress) => void,
+): Promise<ScenarioRun> {
   const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
-  const off = await runTimeline(deps, scenario, false, `off-${stamp}`);
-  const on = await runTimeline(deps, scenario, true, `on-${stamp}`);
+  const [off, on] = await Promise.all([
+    runTimeline(deps, scenario, false, `off-${stamp}`, onProgress),
+    runTimeline(deps, scenario, true, `on-${stamp}`, onProgress),
+  ]);
   return {
     id: scenario.id,
     name: scenario.name,

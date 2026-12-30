@@ -126,6 +126,10 @@ export function clientIdentity(request: ClientIdentityRequest, trustProxy = proc
   const socket = normalizeIp(request.socket?.remoteAddress ?? '');
   const fallback = socket || 'unknown';
   if (!trustProxy) return fallback;
+  // The directly connected peer must be the local platform proxy. A public
+  // peer (a direct connection that bypassed the proxy) can never supply a
+  // trusted chain, so its headers are ignored.
+  if (!socket || !inAnyRange(socket, INTERNAL_RANGES)) return fallback;
   const header = request.headers['x-forwarded-for'];
   const raw = Array.isArray(header) ? header.join(',') : header ?? '';
   // Only the last 20 entries matter: the platform hops are at the right.
@@ -136,8 +140,16 @@ export function clientIdentity(request: ClientIdentityRequest, trustProxy = proc
     .slice(-20);
   if (entries.length === 0) return fallback;
   let index = entries.length - 1;
-  // Skip the Render internal hop(s), then one Cloudflare edge hop.
+  // Skip the Render internal hop(s). Exactly one Cloudflare edge hop must come
+  // next; if it does not, the chain is malformed and we fail closed to the
+  // shared socket identity (plus the independent global endpoint limit).
   while (index >= 0 && inAnyRange(entries[index]!, INTERNAL_RANGES)) index--;
-  if (index >= 0 && inAnyRange(entries[index]!, CLOUDFLARE_RANGES)) index--;
-  return index >= 0 ? entries[index]! : fallback;
+  if (index < 0 || !inAnyRange(entries[index]!, CLOUDFLARE_RANGES)) return fallback;
+  index--;
+  // The entry before the edge hop is the client. It must be a public address;
+  // a private or Cloudflare address there is not a real client.
+  if (index < 0) return fallback;
+  const candidate = entries[index]!;
+  if (inAnyRange(candidate, INTERNAL_RANGES) || inAnyRange(candidate, CLOUDFLARE_RANGES)) return fallback;
+  return candidate;
 }

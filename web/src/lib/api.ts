@@ -125,8 +125,29 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = DEFAULT_
 }
 
 const get = <T,>(path: string) => request<T>(path)
-const post = <T,>(path: string, body: unknown) =>
-  request<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}) }, 30_000)
+const post = <T,>(path: string, body: unknown, timeoutMs = 30_000) =>
+  request<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}) }, timeoutMs)
+
+export interface ScenarioJobSnapshot {
+  id: string
+  scenarioId: string
+  scenarioName: string
+  demo: boolean
+  state: 'running' | 'done' | 'error'
+  total: number
+  progress: {
+    phase: 'without-memory' | 'with-memory'
+    completed: number
+    total: number
+    serviceId?: string
+    signatureId?: string
+    version?: string
+  } | null
+  createdAt: number
+  finishedAt: number | null
+  error: string | null
+  result?: ScenarioRun
+}
 
 export const api = {
   health: () => get<{ ok: boolean; uptime: number }>('/api/health'),
@@ -166,7 +187,12 @@ export const api = {
   reset: () => post<{ ok: boolean; bank: string }>('/api/reset', {}),
   trust: () => get<TrustReport>('/api/trust'),
   redteam: (body: { serviceId?: string; signatureId?: string; version?: string } = {}) =>
-    post<RedTeamReport>('/api/redteam', body),
+    post<RedTeamReport>('/api/redteam', body, 60_000),
+  startScenarioJob: (id: string) =>
+    request<ScenarioJobSnapshot>('/api/scenario/jobs', { method: 'POST', body: JSON.stringify({ id }) }, 30_000),
+  startDemoJob: (scenarioId: string) =>
+    request<ScenarioJobSnapshot>('/api/demo/jobs', { method: 'POST', body: JSON.stringify({ scenarioId }) }, 30_000),
+  scenarioJob: (jobId: string) => get<ScenarioJobSnapshot>(`/api/scenario/jobs/${encodeURIComponent(jobId)}`),
   defineDirective: (body: { name: string; content: string; priority?: number }) =>
     post<Directive>('/api/directives', body),
   publishRunbook: (body: { serviceId: string; signatureId?: string }) =>
@@ -280,6 +306,87 @@ export async function streamIncident(
 export interface CodingStreamHandlers {
   onEvent?: (event: CodingEvent) => void
   onError?: (message: string) => void
+}
+
+export interface ScenarioJobHandlers {
+  onProgress?: (snapshot: ScenarioJobSnapshot) => void
+  onDone?: (snapshot: ScenarioJobSnapshot) => void
+  onError?: (message: string) => void
+  /** Called when the connection closes without a terminal event (the job may still be running). */
+  onDisconnect?: () => void
+}
+
+/**
+ * Follow a scenario job over Server-Sent Events. Progress is emitted after
+ * every finished incident. When the stream ends without a terminal event the
+ * caller can poll `api.scenarioJob()` or reconnect — the job keeps running on
+ * the server either way.
+ */
+export async function streamScenarioJob(
+  jobId: string,
+  handlers: ScenarioJobHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`/api/scenario/jobs/${encodeURIComponent(jobId)}/events`, { signal })
+  if (!res.ok || !res.body) {
+    let message = `stream failed: ${res.status}`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body.error) message = body.error
+    } catch {
+      message = `${res.status} ${res.statusText}`
+    }
+    throw new Error(message)
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let terminal = false
+
+  const handleFrame = (frame: string) => {
+    let event = 'message'
+    let data = ''
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim()
+      else if (line.startsWith('data:')) data += line.slice(5).trim()
+    }
+    if (!data) return
+    let payload: ScenarioJobSnapshot
+    try {
+      payload = JSON.parse(data) as ScenarioJobSnapshot
+    } catch {
+      throw new Error('The scenario stream returned invalid data.')
+    }
+    if (event === 'progress' || event === 'state') handlers.onProgress?.(payload)
+    else if (event === 'done') {
+      terminal = true
+      handlers.onDone?.(payload)
+    } else if (event === 'error') {
+      terminal = true
+      const message = payload.error ?? 'The scenario job failed.'
+      handlers.onError?.(message)
+    }
+  }
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+      let sep = buffer.indexOf('\n\n')
+      while (sep >= 0) {
+        handleFrame(buffer.slice(0, sep))
+        buffer = buffer.slice(sep + 2)
+        sep = buffer.indexOf('\n\n')
+      }
+    }
+    buffer += decoder.decode().replace(/\r\n/g, '\n')
+    if (buffer.trim()) handleFrame(buffer)
+    if (!terminal) handlers.onDisconnect?.()
+  } finally {
+    reader.releaseLock()
+  }
 }
 
 /**

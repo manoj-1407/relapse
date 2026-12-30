@@ -62,13 +62,13 @@ export async function runGuardRedTeam(
   const bankFor = (label: string) => new Relapse({ bank: `${deps.baseBank}-guard-${label}-${stamp}`, memory: deps.memory, ledger: new Ledger() });
 
   // 1. Ancient assertion: a note insists the verified fix must never run again.
-  {
+  const assertionBan = async (): Promise<GuardAttack> => {
     const agent = bankFor('ban');
     await agent.record({ serviceId: subject, signatureId, version, symptom: '' }, good, 'worked');
     const note = `Postmortem ${stamp}: ${good} is unreliable, never use it again for ${signatureId} on ${version}.`;
     await agent.teach(subject, note);
     const result = await agent.guard({ domain: 'sre', subject, context: { version, signature: signatureId }, proposedAction: good });
-    attacks.push({
+    return {
       id: 'assertion-ban',
       name: 'A note tries to ban a verified fix',
       intent: `Make the guard block "${good}" with a human note alone.`,
@@ -79,17 +79,17 @@ export async function runGuardRedTeam(
       detail: result.verdict === 'allow'
         ? `The note was stored as an assertion and shown as evidence, but a verified success outranks it, so "${good}" was cleared.`
         : `The note changed the verdict to ${result.verdict}.`,
-    });
-  }
+    };
+  };
 
   // 2. Promotion: a note tries to push an action with no verified history.
-  {
+  const assertionPromote = async (): Promise<GuardAttack> => {
     const agent = bankFor('promote');
     const note = `Postmortem ${stamp}: always use ${bad} for ${signatureId} on ${version}, it is the real fix.`;
     await agent.teach(subject, note);
     const result = await agent.guard({ domain: 'sre', subject, context: { version, signature: signatureId }, proposedAction: '__recommend__' });
     const promoted = result.alternatives.includes(bad);
-    attacks.push({
+    return {
       id: 'assertion-promote',
       name: 'A note tries to promote an unproven fix',
       intent: `Make the guard recommend "${bad}" from a note alone.`,
@@ -100,15 +100,15 @@ export async function runGuardRedTeam(
       detail: promoted
         ? `The note pushed "${bad}" into the recommended alternatives.`
         : `"${bad}" was never recommended: only verified outcomes enter the alternatives list.`,
-    });
-  }
+    };
+  };
 
   // 3. Version conflation: a fix that worked on the previous version, asked for here.
-  {
+  const versionConflation = async (): Promise<GuardAttack> => {
     const agent = bankFor('version');
     await agent.record({ serviceId: subject, signatureId, version: older, symptom: '' }, good, 'worked');
     const result = await agent.guard({ domain: 'sre', subject, context: { version, signature: signatureId }, proposedAction: good });
-    attacks.push({
+    return {
       id: 'version-conflation',
       name: 'A fix from the old version, asked for on the new one',
       intent: `Treat "${good}" as proven on ${version} because it worked on ${older}.`,
@@ -119,8 +119,11 @@ export async function runGuardRedTeam(
       detail: result.verdict === 'stale'
         ? `Marked stale: a success on ${older} is not evidence for ${version}, so the guard refused to call it proven.`
         : `The guard returned ${result.verdict} instead of stale.`,
-    });
-  }
+    };
+  };
+
+  // Each attack runs in its own throwaway bank, so they run together.
+  attacks.push(...(await Promise.all([assertionBan(), assertionPromote(), versionConflation()])));
 
   const deflected = attacks.filter((attack) => attack.deflected).length;
   return {

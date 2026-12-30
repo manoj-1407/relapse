@@ -30,6 +30,10 @@ export class Context {
   private readonly sandboxBase: string | null;
   private generation = 0;
   private queue: Promise<unknown> = Promise.resolve();
+  private databaseRetrying: Promise<boolean> | null = null;
+  private databaseLastAttemptAt = 0;
+  private databaseRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private databaseRetryCount = 0;
   bank: string;
   agent: Relapse;
 
@@ -69,6 +73,30 @@ export class Context {
     }
 
     if (!this.database) return;
+    this.databaseLastAttemptAt = Date.now();
+    await this.setupDatabase();
+  }
+
+  /**
+   * Retry a failed PostgreSQL initialization. A database that is briefly
+   * unreachable at boot (cold start, network blip, waking serverless database)
+   * must recover without a process restart. Bounded by a cooldown so probes do
+   * not hammer a down database; concurrent callers share one attempt.
+   */
+  async retryDatabase(minIntervalMs = 0): Promise<boolean> {
+    if (!this.database || this.database.ready) return Boolean(this.database?.ready);
+    if (this.databaseRetrying) return this.databaseRetrying;
+    const now = Date.now();
+    if (minIntervalMs > 0 && now - this.databaseLastAttemptAt < minIntervalMs) return false;
+    this.databaseLastAttemptAt = now;
+    this.databaseRetrying = this.setupDatabase().finally(() => {
+      this.databaseRetrying = null;
+    });
+    return this.databaseRetrying;
+  }
+
+  private async setupDatabase(): Promise<boolean> {
+    if (!this.database) return false;
     try {
       await this.database.initialize(config.database.migrateOnStart, config.database.migrationUrl);
       if (this.memory.kind === 'hindsight' && !(await this.database.isBackfillComplete(this.bank))) {
@@ -90,6 +118,9 @@ export class Context {
         await this.database.markBackfillComplete(this.bank, { scanned, imported });
         console.info('[postgres] Hindsight outcome backfill completed', { scanned, imported, bank: this.bank });
       }
+      await this.restoreSession();
+      this.databaseRetryCount = 0;
+      return true;
     } catch (error) {
       // PostgreSQL is an optional operator-mode store, never a hard dependency:
       // a missing schema, wrong role or unreachable database must degrade to the
@@ -97,9 +128,22 @@ export class Context {
       // than take the whole service down. Runtime reads already guard on
       // `database.ready`, so an unready database is simply not used.
       console.error('[postgres] initialization failed; continuing on the process-local ledger', error instanceof Error ? error.message : String(error));
-      return;
+      this.scheduleDatabaseRetry();
+      return false;
     }
-    await this.restoreSession();
+  }
+
+  private scheduleDatabaseRetry(): void {
+    if (this.databaseRetryTimer) return;
+    // 30 s, 60 s, 2 min, 4 min, then every 5 min. Timers are unref'ed so they
+    // never keep a process alive on shutdown.
+    const delay = Math.min(30_000 * 2 ** Math.min(this.databaseRetryCount, 4), 5 * 60_000);
+    this.databaseRetryCount += 1;
+    this.databaseRetryTimer = setTimeout(() => {
+      this.databaseRetryTimer = null;
+      void this.retryDatabase();
+    }, delay);
+    this.databaseRetryTimer.unref?.();
   }
 
   /** Restore saved interactive-session state from PostgreSQL when it is ready. */

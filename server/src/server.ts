@@ -13,6 +13,7 @@ import { clientIdentity } from './client-ip.js';
 import { loadRecording, loadRepos, runCodingDemo } from './coding.js';
 import { config } from './config.js';
 import { Context } from './context.js';
+import { classifyDatabaseError } from './database.js';
 import type { ApprovalEntry } from './approvals.js';
 import { buildDigest, renderDigestMarkdown, slackText } from './digest.js';
 import { runIncident, runScenario, type ScenarioProgress } from './engine.js';
@@ -924,6 +925,11 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.get('/api/health', async () => ({ ok: true, uptime: process.uptime(), database: ctx.database?.ready ?? false }));
 
   app.get('/api/ready', async (_req, reply) => {
+    // A readiness probe is also the trigger to retry a database that was down
+    // at startup (cooldown-bounded, one shared attempt).
+    if (config.database.enabled && ctx.database && !ctx.database.ready) {
+      await ctx.retryDatabase(15_000);
+    }
     const databaseReady = !config.database.enabled || Boolean(ctx.database?.ready && await ctx.database.ping());
     if (!databaseReady) return reply.code(503).send({ ready: false, database: false });
     return { ready: true, database: ctx.database?.ready ?? false };
@@ -1032,6 +1038,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       enabled: config.database.enabled,
       online: Boolean(ctx.database?.ready && !ctx.database.error),
       error: ctx.database?.error ? 'unavailable' : null,
+      errorCode: ctx.database?.error ? classifyDatabaseError(ctx.database.error) : null,
       reason: !config.database.enabled
         ? (config.forcedOffline ? 'forced offline' : 'DATABASE_URL is not configured')
         : ctx.database?.ready
@@ -1045,13 +1052,29 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
 
   app.get('/api/catalog', async () => ({ services: SERVICES, actions: ACTIONS, signatures: SIGNATURES, versions: VERSIONS }));
 
+  /**
+   * Resolve an optional `?bank=` from a request to a bank the caller owns.
+   * Without it, the caller's own bank is used. A scoped bank must be the
+   * caller's base bank or one of its suffixed run banks, so no visitor can
+   * read another visitor's memory.
+   */
+  const scopedBank = (request: FastifyRequest): string | null => {
+    const raw = (request.query as { bank?: unknown } | undefined)?.bank;
+    if (raw === undefined || raw === '') return ctx.bank;
+    if (typeof raw !== 'string' || raw.length > 200 || !/^[A-Za-z0-9_-]+$/.test(raw)) return null;
+    if (raw !== ctx.bank && !raw.startsWith(`${ctx.bank}-`)) return null;
+    return raw;
+  };
+
   // ── Live proof: read-only probe of the connected memory backend. ─────────────
-  app.get('/api/proof', async (_req, reply) => {
+  app.get('/api/proof', async (request, reply) => {
+    const bank = scopedBank(request);
+    if (!bank) return reply.code(403).send({ error: 'bank is not available for this session' });
     try {
-      return await cheapProof(ctx.memory, ctx.bank);
+      return await cheapProof(ctx.memory, bank);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Hindsight probe failed';
-      return reply.code(502).send({ mode: memoryMode(), bank: ctx.bank, at: new Date().toISOString(), probe: null, error: message });
+      return reply.code(502).send({ mode: memoryMode(), bank, at: new Date().toISOString(), probe: null, error: message });
     }
   });
 
@@ -1342,10 +1365,12 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   // ── Reflect: what has on-call learned? ──────────────────────────────────────
-  app.get('/api/lessons', async (_req, reply) => {
+  app.get('/api/lessons', async (request, reply) => {
+    const bank = scopedBank(request);
+    if (!bank) return reply.code(403).send({ error: 'bank is not available for this session' });
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
-      const reflection = ctx.agent.lessons();
+      const reflection = ctx.agent.lessons(bank);
       const result = await Promise.race([
         reflection,
         new Promise<never>((_, reject) => {

@@ -633,6 +633,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     }
   });
   const requests = new Map<string, number[]>();
+  const rateLimited = new WeakSet<FastifyRequest>();
   const scenarioRequests = new Map<string, number[]>();
   const demoRequests = new Map<string, number[]>();
   const codingRequests = new Map<string, number[]>();
@@ -736,6 +737,56 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const message = expose ? (err.message || 'request failed') : 'internal server error';
     return reply.code(statusCode).send({ error: message, requestId: request.id });
   });
+  /**
+   * Per-client + global write rate limiter for mutating API requests. Returns
+   * false after sending 429 (with retry-after) when the caller is over budget.
+   * It is enforced for most POST routes by the global onRequest hook below and
+   * called directly at the top of the execution boundary handler
+   * (`POST /api/execute`), so the route that performs the authorization check
+   * also performs its own rate-limit check.
+   */
+  const rateLimit = (request: FastifyRequest, reply: FastifyReply): boolean => {
+    // Idempotent per request: the onRequest hook checks before auth, and
+    // POST /api/execute calls it again at the handler so the counted check and
+    // the authorization share one code path. A request is counted once.
+    if (rateLimited.has(request)) return true;
+    // Skipped under RELAPSE_BENCHMARK so a single-host load test can measure
+    // serving capacity: a real crowd arrives from many distinct IPs, so one IP
+    // is not a fair stand-in for the shedder.
+    if (request.method !== 'POST' || process.env.RELAPSE_BENCHMARK === '1') return true;
+    const path = request.url.split('?')[0] ?? '';
+    const now = Date.now();
+    const key = clientIdentity(request);
+    const routeKey = `${request.method} ${path}`;
+    const recent = (requests.get(key) ?? []).filter((timestamp) => now - timestamp < 60_000);
+    if (recent.length >= 30) {
+      reply.header('retry-after', '60');
+      reply.code(429).send({ error: 'rate limit exceeded; retry in one minute' });
+      return false;
+    }
+    // Secondary global endpoint limit, independent of any client-supplied
+    // identity header. It bounds total throughput even if per-client keys are
+    // shared or cannot be derived. Single Render instance: counters are
+    // process-local, like the per-client limits.
+    const globalRecent = (globalRequests.get(routeKey) ?? []).filter((timestamp) => now - timestamp < 60_000);
+    if (globalRecent.length >= 300) {
+      reply.header('retry-after', '60');
+      reply.code(429).send({ error: 'global rate limit exceeded; retry in one minute' });
+      return false;
+    }
+    recent.push(now);
+    globalRecent.push(now);
+    requests.set(key, recent);
+    globalRequests.set(routeKey, globalRecent);
+    if (requests.size > 5000) {
+      for (const [ip, timestamps] of requests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) requests.delete(ip);
+    }
+    if (globalRequests.size > 500) {
+      for (const [route, timestamps] of globalRequests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) globalRequests.delete(route);
+    }
+    rateLimited.add(request);
+    return true;
+  };
   app.addHook('onRequest', async (request, reply) => {
     const path = request.url.split('?')[0] ?? '';
     // Global kill-switch: when RELAPSE_READONLY=1 every mutating API route is
@@ -744,37 +795,10 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       return reply.code(503).send({ error: 'Relapse is in read-only mode.' });
     }
     if (!path.startsWith('/api/') && path !== '/mcp') return;
-    // The per-IP write rate limiter is skipped under RELAPSE_BENCHMARK so a
-    // single-host load test can measure serving capacity: a real crowd arrives
-    // from many distinct IPs, so one IP is not a fair stand-in for the shedder.
-    if (request.method === 'POST' && process.env.RELAPSE_BENCHMARK !== '1') {
-      const now = Date.now();
-      const key = clientIdentity(request);
-      const routeKey = `${request.method} ${path}`;
-      const recent = (requests.get(key) ?? []).filter((timestamp) => now - timestamp < 60_000);
-      if (recent.length >= 30) {
-        reply.header('retry-after', '60');
-        return reply.code(429).send({ error: 'rate limit exceeded; retry in one minute' });
-      }
-      // Secondary global endpoint limit, independent of any client-supplied
-      // identity header. It bounds total throughput even if per-client keys are
-      // shared or cannot be derived. Single Render instance: counters are
-      // process-local, like the per-client limits.
-      const globalRecent = (globalRequests.get(routeKey) ?? []).filter((timestamp) => now - timestamp < 60_000);
-      if (globalRecent.length >= 300) {
-        reply.header('retry-after', '60');
-        return reply.code(429).send({ error: 'global rate limit exceeded; retry in one minute' });
-      }
-      recent.push(now);
-      globalRecent.push(now);
-      requests.set(key, recent);
-      globalRequests.set(routeKey, globalRecent);
-      if (requests.size > 5000) {
-        for (const [ip, timestamps] of requests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) requests.delete(ip);
-      }
-      if (globalRequests.size > 500) {
-        for (const [route, timestamps] of globalRequests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) globalRequests.delete(route);
-      }
+    // Runs before the auth gate so an unauthenticated caller cannot bypass the
+    // limiter. POST /api/execute calls the same helper again in its handler.
+    if (request.method === 'POST') {
+      if (!rateLimit(request, reply)) return reply;
     }
 
     const protectedPaths = new Set([
@@ -1797,6 +1821,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   // ── Execution boundary. Relapse never runs real remediation; this route only
   //    authorizes a SIMULATED execution and consumes the approval exactly once.
   app.post('/api/execute', async (req, reply) => {
+    if (!rateLimit(req, reply)) return reply;
     const body = (req.body ?? {}) as { approvalId?: unknown; subject?: unknown; version?: unknown; signature?: unknown; action?: unknown; adapter?: unknown };
     const approvalId = typeof body.approvalId === 'string' ? body.approvalId.trim() : '';
     const subject = typeof body.subject === 'string' ? body.subject.trim() : '';

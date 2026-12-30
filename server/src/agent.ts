@@ -244,11 +244,9 @@ export class Relapse {
     let notes: string[] = [];
     let observations: RecalledMemory[] = [];
     try {
-      const outcomeHits = await this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] });
       // Notes, consolidated observations and the exact outcome list are
       // independent of the semantic outcome recall. Start them together so one
       // decision costs one round trip instead of four sequential waits.
-      const notesPromise = this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] });
       const observationsPromise = this.memory.observations(this.bank, [sigTag], 8).catch(() => [] as RecalledMemory[]);
       const durablePromise = (async (): Promise<{ durableOutcomes: RecalledMemory[]; durableCrossOutcomes: RecalledMemory[] }> => {
         if (this.database?.ready) {
@@ -280,20 +278,25 @@ export class Relapse {
         return { durableOutcomes, durableCrossOutcomes: [] };
       })();
       // If any of the parallel calls fails while there is no durable history to
-      // fall back to, the outer catch escalates rather than acting blind.
-      const notesResult = await Promise.allSettled([notesPromise, durablePromise]);
-      const notesOutcome = notesResult[0];
-      const durableOutcome = notesResult[1];
+      // fall back to, the outer catch escalates rather than acting blind. When
+      // PostgreSQL is ready, a Hindsight outage falls back to the exact history.
+      const [outcomeOutcome, notesOutcome, durableOutcome] = await Promise.allSettled([
+        this.memory.recall(this.bank, inc.symptom, { tags: [sigTag, 'kind:outcome'] }),
+        this.memory.recall(this.bank, inc.symptom, { tags: [serviceTag, 'kind:note'] }),
+        durablePromise,
+      ]);
+      if (outcomeOutcome.status === 'rejected') {
+        if (!this.database?.ready) throw outcomeOutcome.reason;
+        console.error('[hindsight] semantic recall unavailable; continuing with PostgreSQL exact history');
+      }
       if (notesOutcome.status === 'rejected') {
         if (!this.database?.ready) throw notesOutcome.reason;
-        console.error('[hindsight] semantic recall unavailable; continuing with PostgreSQL exact history');
+        console.error('[hindsight] semantic note recall unavailable; continuing with PostgreSQL exact history');
       } else {
         notes = notesOutcome.value.slice(0, 4).map((n) => n.text);
       }
-      if (durableOutcome.status === 'rejected') {
-        await observationsPromise;
-        throw durableOutcome.reason;
-      }
+      if (durableOutcome.status === 'rejected') throw durableOutcome.reason;
+      const outcomeHits = outcomeOutcome.status === 'fulfilled' ? outcomeOutcome.value : [];
       const { durableOutcomes, durableCrossOutcomes } = durableOutcome.value;
       const unique = new Map<string, RecalledMemory>();
       for (const row of [...outcomeHits, ...durableOutcomes, ...durableCrossOutcomes]) {

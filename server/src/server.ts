@@ -1902,19 +1902,22 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   // ── Serve the built SPA in production. ──────────────────────────────────────
-  if (existsSync(webDist)) {
+  const hasWebDist = existsSync(webDist);
+  if (hasWebDist) {
     await app.register(fastifyStatic, { root: webDist, wildcard: false });
-    app.setNotFoundHandler((req: { url: string }, reply: FastifyReply) => {
-      const path = req.url.split('?')[0] ?? '';
-      if (path.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
-      // A missing hashed asset or file must be a real 404, never the HTML
-      // shell: serving HTML as a module or stylesheet breaks the whole page.
-      if (path.startsWith('/assets/') || /\.[a-z0-9]+$/i.test(path)) {
-        return reply.code(404).type('text/plain').send('not found');
-      }
-      return reply.sendFile('index.html');
-    });
   }
+  // Unknown /api/ routes must always return the JSON error envelope, also when
+  // the SPA has not been built yet (for example during server unit tests).
+  app.setNotFoundHandler((req: { url: string }, reply: FastifyReply) => {
+    const path = req.url.split('?')[0] ?? '';
+    if (path.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
+    // A missing hashed asset or file must be a real 404, never the HTML
+    // shell: serving HTML as a module or stylesheet breaks the whole page.
+    if (!hasWebDist || path.startsWith('/assets/') || /\.[a-z0-9]+$/i.test(path)) {
+      return reply.code(404).type('text/plain').send('not found');
+    }
+    return reply.sendFile('index.html');
+  });
 
   return app;
 }

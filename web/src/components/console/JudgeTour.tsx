@@ -79,6 +79,8 @@ interface PersistedTour {
   index: number
   jobs: Record<string, string>
   mode: TourMode
+  /** Bank written by the last scenario step, so Reflect/Proof still query it after a reload. */
+  bank?: string
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -98,7 +100,8 @@ function loadPersisted(): PersistedTour | null {
     }
     const mode: TourMode = data.mode === 'recorded' ? 'recorded' : 'live'
     if (!data.started && Object.keys(jobs).length === 0) return null
-    return { started: Boolean(data.started), index: typeof data.index === 'number' ? data.index : 0, jobs, mode }
+    const bank = typeof data.bank === 'string' && data.bank.length > 0 && data.bank.length <= 200 ? data.bank : undefined
+    return { started: Boolean(data.started), index: typeof data.index === 'number' ? data.index : 0, jobs, mode, bank }
   } catch {
     return null
   }
@@ -155,7 +158,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   const cache = useRef<Map<number, StepRun>>(new Map())
   // Bank written by the most recent scenario step, so Reflect and Live proof
   // inspect the memory the story just produced rather than an empty bank.
-  const storyBank = useRef<string | null>(null)
+  const storyBank = useRef<string | null>(initial?.bank ?? null)
   const jobIds = useRef<Record<string, string>>(initial?.jobs ?? {})
   const jobStarts = useRef<Map<number, Promise<ScenarioJobSnapshot>>>(new Map())
   const indexRef = useRef(index)
@@ -185,7 +188,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   const modeRef = useRef(mode)
   modeRef.current = mode
   const persistJobs = useCallback((nextIndex = indexRef.current) => {
-    savePersisted({ started: startedRef.current, index: nextIndex, jobs: { ...jobIds.current }, mode: modeRef.current })
+    savePersisted({ started: startedRef.current, index: nextIndex, jobs: { ...jobIds.current }, mode: modeRef.current, bank: storyBank.current ?? undefined })
   }, [])
 
   const startScenarioJobFor = useCallback((stepIndex: number): Promise<ScenarioJobSnapshot> => {
@@ -422,7 +425,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   // Persist progress so a reload resumes the same step and job ids.
   useEffect(() => {
     if (!started && Object.keys(jobIds.current).length === 0) return
-    savePersisted({ started, index, jobs: { ...jobIds.current }, mode })
+    savePersisted({ started, index, jobs: { ...jobIds.current }, mode, bank: storyBank.current ?? undefined })
   }, [started, index, jobVersion, mode])
 
   // If a saved recorded mode has no recording on this deployment, go back to

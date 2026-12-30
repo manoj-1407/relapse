@@ -7,8 +7,10 @@ missing or limited. **BLOCKED** means external access is missing. **OUT OF
 SCOPE** means it was never part of the engineering-operations release.
 
 Status date: 2026-12-30. Live host: `https://relapse-k19v.onrender.com`, live
-commit `27160a3` (`memoryMode: hindsight`, `llmOnline: true`, Gemini
-`gemini-3.5-flash-lite`; PostgreSQL **offline**, `/api/ready` 503). Measured
+commit `737da6b` (`memoryMode: hindsight`, `llmOnline: true`, Gemini
+`gemini-3.5-flash-lite`; PostgreSQL **offline**, `/api/ready` 503). PR #43
+carries the PostgreSQL recovery and tour bank fixes; it is green in CI and
+waits for a maintainer merge (no GitHub write credential in this workspace). Measured
 latency, waterfall and browser-inspection evidence: [PERFORMANCE.md](PERFORMANCE.md).
 Screenshots: `docs/screenshots/`.
 
@@ -73,6 +75,19 @@ Screenshots: `docs/screenshots/`.
 | Full live scenario | 30 s illustrative | NOT MET — median 126.8 s (4 migration runs), dominated by sequential live Gemini calls; see PERFORMANCE.md |
 
 ## Follow-up findings (2026-12-30, live `737da6b`)
+
+- **Learning loop proven live** on `737da6b` with one fresh visitor cookie:
+  `POST /api/outcome` recorded a failed `kill_long_transactions` on
+  `checkout-api` v1 (Hindsight `mem_00002` + outcome), `POST /api/guard` then
+  returned `block` with verified evidence and the reason "verified to fail on
+  checkout-api v1 (1 recorded failure)", and the next equivalent
+  `POST /api/incident` returned `raise_pool_size`, listed `kill_long_transactions`
+  in `banned`, and traced the recall + model decision. Context was nonprod; the
+  production-approval variant of the same loop is covered by
+  `lifecycle-flow.test.ts` and `db-api.test.ts`.
+- **Tour bank survives reload** (PR #43, added after the first commit): the bank
+  the scenario wrote to is saved with the tour progress, so a reload on Reflect
+  or Live proof still queries the run bank instead of the empty base bank.
 
 - Live Watch Story browser run completed 5/5 steps with no error or skip; live migration job took 93.4 s with first decision at 5.6 s and 40 progress events.
 - Recorded walkthrough completed 3/3 browser runs with zero live step-endpoint calls.

@@ -78,6 +78,13 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
 
 ## Follow-up on 2026-12-30 (PR #43)
 
+Local verification on the PR branch: typecheck and production build pass;
+`npm test` 312 passed / 17 PostgreSQL-only skipped; embedded PostgreSQL 17/17;
+`npm run smoke` 26/26; `npm audit` 0 vulnerabilities. GitHub CI on `2504265`
+passed verify, postgres-schema, CodeQL, gitleaks, Lighthouse and docker (the
+verify job runs the Playwright e2e suite). The latest commit adds tour bank
+persistence across a reload.
+
 - [ ] **Merge and deploy PR #43** (`fix: recover PostgreSQL startup failures and scope tour reflect/proof to the run bank`). After deploy: check `/api/config` for `database.errorCode` (tells why the configured Render database fails) and whether `/api/ready` recovers when the database comes back.
 - [ ] **Re-capture the recorded walkthrough after PR #43 is live**: `RELAPSE_URL=https://relapse-k19v.onrender.com node scripts/capture-tour.mjs`, then commit the new `docs/experiments/tour-recording-<date>.json`. This replaces the zero-count Reflect/Proof values with the story's real retained memory.
 - [ ] **Run the Playwright e2e suite on a machine with browser libraries** (this workspace VM cannot launch Chromium: missing `libglib-2.0.so.0`, no root access).

@@ -551,7 +551,16 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
             censor: '[redacted]',
           },
         };
-  const app = Fastify({ logger, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
+  const app = Fastify({
+    logger,
+    bodyLimit: 64 * 1024,
+    trustProxy: process.env.TRUST_PROXY === '1',
+    // Bounded connection and request lifetimes. The longest legitimate request
+    // is a streamed incident decision, which the client aborts at 60 seconds.
+    requestTimeout: 120_000,
+    connectionTimeout: 30_000,
+    keepAliveTimeout: 65_000,
+  });
   // Keep the raw JSON body so an HMAC-signed alert ingest can be verified
   // against exactly the bytes that were sent, not a re-serialised object.
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, raw, done) => {
@@ -560,8 +569,9 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (body.trim() === '') return done(null, {});
     try {
       return done(null, JSON.parse(body) as unknown);
-    } catch (error) {
-      return done(error as Error, undefined);
+    } catch {
+      const invalid = Object.assign(new Error('invalid JSON body'), { statusCode: 400 });
+      return done(invalid, undefined);
     }
   });
   const requests = new Map<string, number[]>();
@@ -573,7 +583,13 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   const loginAttempts = new Map<string, number[]>();
   const httpCounters = new Map<string, number>();
   app.addHook('onSend', async (request, reply, payload) => {
-    reply.header('cache-control', 'no-store');
+    // API responses and health probes must never be cached. Hashed build assets
+    // can be cached for a year; the HTML shell must be revalidated so a deploy
+    // is visible on the next load.
+    const path = request.url.split('?')[0] ?? '';
+    if (path.startsWith('/api/') || path === '/mcp') reply.header('cache-control', 'no-store');
+    else if (path.startsWith('/assets/')) reply.header('cache-control', 'public, max-age=31536000, immutable');
+    else reply.header('cache-control', 'no-cache');
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'strict-origin-when-cross-origin');
     reply.header('x-frame-options', 'DENY');
@@ -590,8 +606,28 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const key = `${request.method}|${Math.floor(reply.statusCode / 100)}xx`;
     httpCounters.set(key, (httpCounters.get(key) ?? 0) + 1);
   });
+  // Drop sandbox contexts that have been idle past their TTL even when traffic
+  // stays below the LRU limit, so a long-lived process does not grow forever.
+  const sandboxSweep = setInterval(() => {
+    const cutoff = Date.now() - SANDBOX_TTL_MS * 2;
+    for (const [key, entry] of sandboxes) if (entry.seen < cutoff) sandboxes.delete(key);
+  }, 10 * 60_000);
+  sandboxSweep.unref();
   app.addHook('onClose', async () => {
+    clearInterval(sandboxSweep);
+    sandboxes.clear();
     await root.database?.close();
+  });
+  // Uniform error envelope: every error response is `{ error, requestId }`.
+  // Unexpected server errors are logged with the request id and their internal
+  // message is hidden in production.
+  app.setErrorHandler((error, request, reply) => {
+    const err = error as { statusCode?: number; message?: string };
+    const statusCode = typeof err.statusCode === 'number' && err.statusCode >= 400 ? err.statusCode : 500;
+    if (statusCode >= 500) request.log.error({ err: error }, 'request failed');
+    const expose = statusCode < 500 || process.env.NODE_ENV !== 'production';
+    const message = expose ? (err.message || 'request failed') : 'internal server error';
+    return reply.code(statusCode).send({ error: message, requestId: request.id });
   });
   app.addHook('onRequest', async (request, reply) => {
     const path = request.url.split('?')[0] ?? '';
@@ -1024,10 +1060,16 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       connection: 'keep-alive',
       'x-accel-buffering': 'no',
     });
-    const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    let clientClosed = false;
+    res.on('close', () => { clientClosed = true; });
+    const send = (event: string, data: unknown) => {
+      if (clientClosed || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
 
     try {
       await ctx.runExclusive(async () => {
+        if (clientClosed) return;
         send('stage', { stage: 'ingest', label: 'Reading the incident' });
 
         const queued = llmGateSnapshot().queued;
@@ -1701,7 +1743,13 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   if (existsSync(webDist)) {
     await app.register(fastifyStatic, { root: webDist, wildcard: false });
     app.setNotFoundHandler((req: { url: string }, reply: FastifyReply) => {
-      if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
+      const path = req.url.split('?')[0] ?? '';
+      if (path.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
+      // A missing hashed asset or file must be a real 404, never the HTML
+      // shell: serving HTML as a module or stylesheet breaks the whole page.
+      if (path.startsWith('/assets/') || /\.[a-z0-9]+$/i.test(path)) {
+        return reply.code(404).type('text/plain').send('not found');
+      }
       return reply.sendFile('index.html');
     });
   }

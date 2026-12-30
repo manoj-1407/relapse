@@ -65,6 +65,13 @@ function createClient(connectionString: string, max: number): Client {
     connect_timeout: 10,
     max_lifetime: 1800,
     prepare: false,
+    // Server-side caps so a slow query or lock wait cannot pin a pooled
+    // connection indefinitely and starve the rest of the requests.
+    connection: {
+      statement_timeout: 15_000,
+      lock_timeout: 5_000,
+      application_name: 'relapse',
+    },
   });
 }
 

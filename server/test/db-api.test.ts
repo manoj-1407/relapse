@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import postgres from 'postgres';
 import { Context } from '../src/context.js';
 import { Database } from '../src/database.js';
 import { buildServer } from '../src/server.js';
@@ -186,6 +188,57 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL-backed API persistence
     const invalid = await request({ method: 'GET', url: '/api/incidents/not-a-uuid' });
     expect(invalid.statusCode).toBe(404);
   });
+  it('reclaims a stale processing claim after the lease and keeps durable rows single', async () => {
+    const admin = postgres(migrationUrl ?? '', { max: 1, prepare: false, onnotice: () => {} });
+    const outcomeKey = `stale-outcome-${Date.now()}`;
+    const incidentKey = `stale-incident-${Date.now()}`;
+    const outcomeSubject = `pg-stale-${Date.now()}`;
+    const outcomePayload = { domain: 'sre', subject: outcomeSubject, context: { version: 'v1', signature: 'db-pool-exhaustion' }, action: 'raise_pool_size', outcome: 'failed' };
+    // A service/signature not used by database.test.ts: both files share this database.
+    const incidentPayload = { serviceId: 'search-indexer', signatureId: 'oom-kill', version: 'v1' };
+    const scope = 'operator';
+    try {
+      // Outcome: first write succeeds, then simulate a crash that left the claim
+      // unfinished and older than the 3-minute lease.
+      const firstOutcome = await request({ method: 'POST', url: '/api/outcome', payload: outcomePayload, headers: { 'idempotency-key': outcomeKey } });
+      expect(firstOutcome.statusCode).toBe(200);
+      await admin`
+        UPDATE idempotency_records
+        SET status = 'processing', response_status = NULL, response_body = NULL, completed_at = NULL, created_at = now() - interval '10 minutes'
+        WHERE operation = 'POST /api/outcome' AND idempotency_key = ${`${scope}:${outcomeKey}`}
+      `;
+      const secondOutcome = await request({ method: 'POST', url: '/api/outcome', payload: outcomePayload, headers: { 'idempotency-key': outcomeKey } });
+      expect(secondOutcome.statusCode).toBe(200);
+      expect(secondOutcome.headers['idempotent-replayed']).toBeUndefined();
+      const replayOutcome = await request({ method: 'POST', url: '/api/outcome', payload: outcomePayload, headers: { 'idempotency-key': outcomeKey } });
+      expect(replayOutcome.statusCode).toBe(200);
+      expect(replayOutcome.headers['idempotent-replayed']).toBe('true');
+      expect(replayOutcome.json()).toEqual(secondOutcome.json());
+      const [outcomeIncidents] = await admin`SELECT count(*)::int AS n FROM incidents WHERE source = 'guard' AND service_id = ${outcomeSubject}`;
+      expect(outcomeIncidents?.n).toBe(1);
+
+      // Incident: reset the completed claim in the same way. The re-run uses the
+      // same dedupe token, so the durable incident row stays single.
+      const firstIncident = await request({ method: 'POST', url: '/api/incident', payload: incidentPayload, headers: { 'idempotency-key': incidentKey } });
+      expect(firstIncident.statusCode).toBe(200);
+      await admin`
+        UPDATE idempotency_records
+        SET status = 'processing', response_status = NULL, response_body = NULL, completed_at = NULL, created_at = now() - interval '10 minutes'
+        WHERE operation = 'POST /api/incident' AND idempotency_key = ${`${scope}:${incidentKey}`}
+      `;
+      const secondIncident = await request({ method: 'POST', url: '/api/incident', payload: incidentPayload, headers: { 'idempotency-key': incidentKey } });
+      expect(secondIncident.statusCode).toBe(200);
+      const externalId = `idem:${createHash('sha256').update(`${scope}:POST /api/incident:${incidentKey}`).digest('hex')}`;
+      const [incidentRows] = await admin`SELECT count(*)::int AS n FROM incidents WHERE source = 'simulation' AND external_id = ${externalId}`;
+      expect(incidentRows?.n).toBe(1);
+      const replayIncident = await request({ method: 'POST', url: '/api/incident', payload: incidentPayload, headers: { 'idempotency-key': incidentKey } });
+      expect(replayIncident.headers['idempotent-replayed']).toBe('true');
+      expect(replayIncident.json()).toEqual(secondIncident.json());
+    } finally {
+      await admin.end({ timeout: 5 });
+    }
+  });
+
 });
 
 describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL visitor-session restart durability', () => {

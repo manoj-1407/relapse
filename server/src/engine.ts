@@ -15,7 +15,7 @@ export interface Runtime {
   index: number;
 }
 
-export async function runIncident(rt: Runtime, spec: IncidentSpec, useMemory: boolean): Promise<IncidentResult> {
+export async function runIncident(rt: Runtime, spec: IncidentSpec, useMemory: boolean, dedupeToken?: string): Promise<IncidentResult> {
   const signature = SIGNATURE_BY_ID.get(spec.signatureId);
   const incident: Incident = {
     serviceId: spec.serviceId,
@@ -63,7 +63,7 @@ export async function runIncident(rt: Runtime, spec: IncidentSpec, useMemory: bo
   const memoryDown = decision.trace.some((t) => t.kind === 'guard');
   if (useMemory && !memoryDown && verdict !== 'paged') {
     const outcome: Outcome = verdict === 'ok' ? 'worked' : 'failed';
-    await rt.agent.record(incident, decision, outcome);
+    await rt.agent.record(incident, decision, outcome, dedupeToken);
   }
 
   return {

@@ -240,8 +240,17 @@ const openApiSpec = {
         responses: { '200': { description: 'Both decisions and updated metrics' }, '409': { description: 'Idempotency-Key reused with a different body, or request still in progress' }, '422': { description: 'Unknown service, signature or version, or invalid Idempotency-Key' } },
       },
     },
-    '/api/incident/stream': { post: { tags: ['incident'], summary: 'Same as /api/incident, streamed as Server-Sent Events', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/IncidentSpec' } } } }, responses: { '200': { description: 'text/event-stream of stage/off/on/done frames' } } } },
-    '/api/scenario': { post: { tags: ['incident'], summary: 'Replay a full scripted scenario against a fresh bank', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } } }, responses: { '200': { description: 'Full scenario run' }, '429': { description: 'Public scenario limit reached' } } } },
+    '/api/incident/stream': {
+      post: {
+        tags: ['incident'],
+        summary: 'Same as /api/incident, streamed as Server-Sent Events',
+        description: 'Supports the same optional Idempotency-Key header. A completed replay returns status 200 text/event-stream with idempotent-replayed: true and replays the off/on/done frames; conflict and in-progress requests return JSON 409 before the stream starts.',
+        parameters: [{ name: 'Idempotency-Key', in: 'header', required: false, description: 'Retries with the same key and body replay the stored frames; a different body returns 409; no key allows intentional duplicates.', schema: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' } }],
+        requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/IncidentSpec' } } } },
+        responses: { '200': { description: 'text/event-stream of stage/off/on/done frames' }, '409': { description: 'Idempotency-Key conflict or request still processing' }, '422': { description: 'Unknown service, signature or version, or invalid Idempotency-Key' } },
+      },
+    },
+    '/api/scenario': { post: { tags: ['incident'], summary: 'Replay a full scripted scenario against a fresh bank', description: 'Runs the scripted incident timeline and returns simulated: true with the comparison.', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } } }, responses: { '200': { description: 'Full scenario run with simulated: true' }, '429': { description: 'Public scenario limit reached' } } } },
     '/api/demo/run': {
       post: {
         tags: ['system'],
@@ -590,7 +599,11 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   // still a second incident. Scoped by approval scope and stored in PostgreSQL
   // when online, with an in-process fallback for offline mode.
   const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
-  const idemMemory = new Map<string, { hash: string; status: 'processing' | 'completed'; code?: number; body?: unknown; expires: number }>();
+  // A 'processing' claim is a lease, longer than the 120 s request timeout. A
+  // crashed handler cannot lock its key past the lease, and a second retry
+  // cannot steal a live claim.
+  const IDEMPOTENCY_LEASE_MS = 3 * 60 * 1000;
+  const idemMemory = new Map<string, { hash: string; status: 'processing' | 'completed'; code?: number; body?: unknown; expires: number; startedAt: number }>();
   const hashRequest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
   const readIdempotencyKey = (headers: Record<string, unknown>): { key: string } | { error: string } | null => {
     const raw = headers['idempotency-key'];
@@ -610,9 +623,10 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (existing && existing.expires >= now) {
       if (existing.hash !== hash) return { state: 'conflict' as const };
       if (existing.status === 'completed') return { state: 'replay' as const, status: existing.code ?? 200, body: existing.body };
-      return { state: 'processing' as const };
+      if (now - existing.startedAt < IDEMPOTENCY_LEASE_MS) return { state: 'processing' as const };
+      // Lease expired: take the abandoned claim over.
     }
-    idemMemory.set(scoped, { hash, status: 'processing', expires: now + IDEMPOTENCY_TTL_MS });
+    idemMemory.set(scoped, { hash, status: 'processing', expires: now + IDEMPOTENCY_TTL_MS, startedAt: now });
     return { state: 'new' as const };
   };
   const completeIdem = async (scopeKey: string, operation: string, key: string, code: number, body: unknown) => {
@@ -1062,6 +1076,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (idem && 'error' in idem) return reply.code(422).send({ error: idem.error });
     const operation = 'POST /api/incident';
     const idemKey = idem?.key ?? null;
+    const dedupeToken = idemKey ? `${ctx.approvalScope}:${operation}:${idemKey}` : undefined;
     if (idemKey) {
       const claim = await claimIdem(ctx.approvalScope, operation, idemKey, hashRequest(spec));
       if (claim.state === 'replay') {
@@ -1075,6 +1090,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       }
     }
 
+    let businessDone = false;
     try {
       // Serialize per session so concurrent submissions get unique, ordered
       // indices and never overwrite each other's persisted snapshot.
@@ -1083,7 +1099,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         const off = await runIncident(offRuntime, spec, false);
 
         const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
-        const on = await runIncident(onRuntime, spec, true);
+        const on = await runIncident(onRuntime, spec, true, dedupeToken);
 
         ctx.session.index += 1;
         ctx.session.add(on);
@@ -1107,10 +1123,15 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         source: on.decision.source,
       },
       };
-      if (idemKey) await completeIdem(ctx.approvalScope, operation, idemKey, 200, response);
+      if (idemKey) {
+        // If completion fails, keep the claim in 'processing' (the lease will
+        // reclaim it). The dedupe token stops a retry from adding durable rows.
+        businessDone = true;
+        await completeIdem(ctx.approvalScope, operation, idemKey, 200, response);
+      }
       return response;
     } catch (err) {
-      if (idemKey) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
+      if (idemKey && !businessDone) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
       throw err;
     }
   });
@@ -1119,14 +1140,46 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.post('/api/incident/stream', async (req, reply) => {
     const spec = parseSpec(req.body as IncidentBody);
     if (!spec) return reply.code(422).send({ error: 'unknown service, signature, or version' });
+    const idem = readIdempotencyKey(req.headers as Record<string, unknown>);
+    if (idem && 'error' in idem) return reply.code(422).send({ error: idem.error });
+    const operation = 'POST /api/incident/stream';
+    const idemKey = idem?.key ?? null;
+    const dedupeToken = idemKey ? `${ctx.approvalScope}:${operation}:${idemKey}` : undefined;
 
-    const res = reply.raw;
-    res.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-    });
+    const openStream = (extraHeaders: Record<string, string> = {}) => {
+      const raw = reply.raw;
+      raw.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+        ...extraHeaders,
+      });
+      return raw;
+    };
+
+    if (idemKey) {
+      const claim = await claimIdem(ctx.approvalScope, operation, idemKey, hashRequest(spec));
+      if (claim.state === 'conflict') return reply.code(409).send({ error: 'Idempotency-Key was already used for a different request' });
+      if (claim.state === 'processing') {
+        reply.header('retry-after', '1');
+        return reply.code(409).send({ error: 'A request with this Idempotency-Key is still processing; retry shortly' });
+      }
+      if (claim.state === 'replay') {
+        // Replay the original frame sequence from the stored response so a
+        // streaming client can consume a retry without a special case.
+        const res = openStream({ 'idempotent-replayed': 'true' });
+        const body = (claim.body ?? {}) as { off?: unknown; on?: unknown; metrics?: unknown };
+        const write = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        if (body.off !== undefined) write('off', body.off);
+        if (body.on !== undefined) write('on', body.on);
+        write('done', { metrics: body.metrics ?? {} });
+        res.end();
+        return reply;
+      }
+    }
+
+    const res = openStream();
     let clientClosed = false;
     res.on('close', () => { clientClosed = true; });
     const send = (event: string, data: unknown) => {
@@ -1134,6 +1187,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
+    let businessDone = false;
     try {
       await ctx.runExclusive(async () => {
         if (clientClosed) return;
@@ -1149,15 +1203,30 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
 
         send('stage', { stage: 'recall', label: 'Recalling from Hindsight memory' });
         const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
-        const on = await runIncident(onRuntime, spec, true);
+        const on = await runIncident(onRuntime, spec, true, dedupeToken);
         send('on', on);
 
         ctx.session.index += 1;
         ctx.session.add(on);
         await ctx.persistSession();
+        businessDone = true;
+        if (idemKey) {
+          const response = { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode(),
+            memoryContext: {
+              recalledOutcomes: on.decision.recalled?.length ?? 0,
+              bannedActions: on.decision.banned?.length ?? 0,
+              provenActions: on.decision.proven?.length ?? 0,
+              memoryChanged: (on.decision.banned?.length ?? 0) > 0 || (on.decision.proven?.length ?? 0) > 0,
+              source: on.decision.source,
+            },
+          };
+          await completeIdem(ctx.approvalScope, operation, idemKey, 200, response);
+        }
         send('done', { metrics: ctx.session.metrics });
       });
+      if (idemKey && !businessDone) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
     } catch (err) {
+      if (idemKey && !businessDone) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
       send('error', { message: err instanceof Error ? err.message : String(err) });
     } finally {
       res.end();
@@ -1325,6 +1394,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (idem && 'error' in idem) return reply.code(422).send({ error: idem.error });
     const operation = 'POST /api/outcome';
     const idemKey = idem?.key ?? null;
+    const dedupeToken = idemKey ? `${ctx.approvalScope}:${operation}:${idemKey}` : undefined;
     if (idemKey) {
       const claim = await claimIdem(ctx.approvalScope, operation, idemKey, hashRequest(parsed.value));
       if (claim.state === 'replay') {
@@ -1337,15 +1407,20 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         return reply.code(409).send({ error: 'A request with this Idempotency-Key is still processing; retry shortly' });
       }
     }
+    let redacted: number;
     try {
-      const { redacted } = await ctx.agent.recordAction(parsed.value);
-      const response = { ok: true, redacted };
-      if (idemKey) await completeIdem(ctx.approvalScope, operation, idemKey, 200, response);
-      return response;
+      ({ redacted } = await ctx.agent.recordAction(parsed.value, dedupeToken));
     } catch (err) {
       if (idemKey) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
       return reply.code(503).send({ error: `The outcome could not be stored durably: ${err instanceof Error ? err.message : String(err)}` });
     }
+    const response = { ok: true, redacted };
+    if (idemKey) {
+      // Completion failure leaves the claim in 'processing'; the lease reclaims
+      // it later, and the dedupe token keeps the durable outcome single.
+      await completeIdem(ctx.approvalScope, operation, idemKey, 200, response);
+    }
+    return response;
   });
 
   // ── Alert ingestion: turn a real webhook payload (Alertmanager, PagerDuty or
@@ -1765,7 +1840,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         for (const [key, timestamps] of scenarioRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) scenarioRequests.delete(key);
       }
     }
-    return runScenario({ memory: ctx.memory, baseBank: ctx.bank }, scenario);
+    const run = await runScenario({ memory: ctx.memory, baseBank: ctx.bank }, scenario);
+    return { ...run, simulated: true };
   });
 
   // ── Public, sandboxed live demo (no sign-in). Each run gets an ephemeral,

@@ -248,25 +248,30 @@ export class Database {
     });
   }
 
-  async persistOutcome(incident: Incident, decision: Decision, outcome: Outcome): Promise<void> {
+  async persistOutcome(incident: Incident, decision: Decision, outcome: Outcome, dedupeToken?: string): Promise<void> {
     if (!this.ready) throw new Error('PostgreSQL is not ready');
     const severity = SIGNATURE_BY_ID.get(incident.signatureId)?.severity ?? 'sev3';
+    // A retry of an idempotent request can run after a crash left its claim
+    // unfinished. The token makes the durable incident unique, so that retry
+    // cannot add a second set of rows.
+    const externalId = dedupeToken ? `idem:${createHash('sha256').update(dedupeToken).digest('hex')}` : null;
     await this.withTenant(async (tx) => {
       const [created] = await tx`
         INSERT INTO incidents (
-          workspace_id, source, service_id, signature_id, service_version,
+          workspace_id, source, external_id, service_id, signature_id, service_version,
           severity, fingerprint, summary, raw_payload
         )
         VALUES (
-          ${DEMO_WORKSPACE_ID}, 'simulation', ${incident.serviceId}, ${incident.signatureId},
+          ${DEMO_WORKSPACE_ID}, 'simulation', ${externalId}, ${incident.serviceId}, ${incident.signatureId},
           ${incident.version}, ${severity},
           ${[incident.serviceId, incident.signatureId, incident.version].join(':')},
           ${incident.symptom},
           ${JSON.stringify({ simulated: true })}::jsonb
         )
+        ON CONFLICT (workspace_id, source, external_id) DO NOTHING
         RETURNING id
       `;
-      if (!created) throw new Error('Incident insert returned no row');
+      if (!created) return;
 
       const [storedDecision] = await tx`
         INSERT INTO agent_decisions (
@@ -594,11 +599,28 @@ export class Database {
       if (row.status === 'failed') {
         const retaken = await tx`
           UPDATE idempotency_records
-          SET status = 'processing', expires_at = now() + (${ttlMs} * interval '1 millisecond')
+          SET status = 'processing', expires_at = now() + (${ttlMs} * interval '1 millisecond'), created_at = now()
           WHERE workspace_id = ${DEMO_WORKSPACE_ID}
             AND operation = ${operation}
             AND idempotency_key = ${scopedKey}
             AND status = 'failed'
+          RETURNING id
+        `;
+        if (retaken.length) return { state: 'new' as const };
+      }
+      if (row.status === 'processing') {
+        // A crashed or abandoned request can leave a claim in 'processing'.
+        // The claim is a 3-minute lease (longer than the 120 s server request
+        // timeout), so a retry can take it over after the lease. Resetting
+        // created_at stops a second concurrent retry from taking it as well.
+        const retaken = await tx`
+          UPDATE idempotency_records
+          SET expires_at = now() + (${ttlMs} * interval '1 millisecond'), created_at = now()
+          WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+            AND operation = ${operation}
+            AND idempotency_key = ${scopedKey}
+            AND status = 'processing'
+            AND created_at < now() - interval '3 minutes'
           RETURNING id
         `;
         if (retaken.length) return { state: 'new' as const };
@@ -617,6 +639,7 @@ export class Database {
         WHERE workspace_id = ${DEMO_WORKSPACE_ID}
           AND operation = ${operation}
           AND idempotency_key = ${scopedKey}
+          AND status = 'processing'
       `;
     });
   }
@@ -988,12 +1011,14 @@ export class Database {
   }
 
   /** Persist a guarded outcome (any domain/subject) into the exact outcome store. */
-  async persistGuardOutcome(input: GuardOutcome, at = new Date()): Promise<void> {
+  async persistGuardOutcome(input: GuardOutcome, at = new Date(), dedupeToken?: string): Promise<void> {
     if (!this.ready) throw new Error('PostgreSQL is not ready');
     const severity = SIGNATURE_BY_ID.get(input.context.signature)?.severity ?? 'sev3';
-    const externalId = `guard:${createHash('sha256')
-      .update([input.domain, input.subject, input.context.version, input.context.signature, input.action, input.outcome, at.toISOString()].join('|'))
-      .digest('hex')}`;
+    const externalId = dedupeToken
+      ? `guard:idem:${createHash('sha256').update(dedupeToken).digest('hex')}`
+      : `guard:${createHash('sha256')
+        .update([input.domain, input.subject, input.context.version, input.context.signature, input.action, input.outcome, at.toISOString()].join('|'))
+        .digest('hex')}`;
     await this.withTenant(async (tx) => {
       const [incident] = await tx`
         INSERT INTO incidents (
@@ -1008,9 +1033,10 @@ export class Database {
           ${JSON.stringify({ simulated: true, domain: input.domain })}::jsonb,
           ${at}, ${at}, ${at}, ${at}
         )
+        ON CONFLICT (workspace_id, source, external_id) DO NOTHING
         RETURNING id
       `;
-      if (!incident) throw new Error('Guard outcome incident insert returned no row');
+      if (!incident) return;
       const [decision] = await tx`
         INSERT INTO agent_decisions (
           workspace_id, incident_id, agent_version, chosen_action, decision_source,

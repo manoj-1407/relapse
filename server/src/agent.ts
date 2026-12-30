@@ -537,11 +537,11 @@ export class Relapse {
   }
 
   /** Persist a verified outcome to Hindsight and the exact ledger. */
-  async record(inc: Incident, decision: Decision | string, outcome: Outcome): Promise<void> {
+  async record(inc: Incident, decision: Decision | string, outcome: Outcome, dedupeToken?: string): Promise<void> {
     const action = typeof decision === 'string' ? decision : decision.action;
     if (this.database?.ready) {
       if (typeof decision === 'string') throw new Error('A complete decision is required for PostgreSQL persistence');
-      await this.database.persistOutcome(inc, decision, outcome);
+      await this.database.persistOutcome(inc, decision, outcome, dedupeToken);
     }
     const now = new Date();
     const at = now.toISOString();
@@ -582,14 +582,14 @@ export class Relapse {
    * verified result, so the next `guard` call can block or promote it. The note
    * (if any) is redacted and stored as an assertion, never as evidence.
    */
-  async recordAction(input: GuardOutcome): Promise<{ redacted: number }> {
+  async recordAction(input: GuardOutcome, dedupeToken?: string): Promise<{ redacted: number }> {
     const { domain, subject, context, action, outcome, note } = input;
     const now = new Date();
     const at = now.toISOString();
     // Durable exact outcome first: a database failure must not be hidden behind a
     // successful memory retain, or the next restart would lose the evidence.
     if (this.database?.ready) {
-      await this.database.persistGuardOutcome(input, now);
+      await this.database.persistGuardOutcome(input, now, dedupeToken);
     }
     const { text, count } = redact(`On ${subject} ${context.version}, for '${context.signature}', the action ${action} ${outcome}.`);
     await this.memory.retain(this.bank, text, {

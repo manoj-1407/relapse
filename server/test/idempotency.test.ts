@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Context } from '../src/context.js';
 import { buildServer } from '../src/server.js';
 
@@ -88,6 +88,86 @@ describe('Idempotency-Key on incident and outcome writes', () => {
     const conflict = await post('/api/outcome', { ...outcome, outcome: 'worked' }, { 'idempotency-key': key });
     expect(conflict.statusCode).toBe(409);
     expect(root.ledger.size).toBe(before + 1);
+  });
+
+  it('replays an incident stream retry from stored frames without creating a second incident', async () => {
+    const before = root.session.metrics.incidents;
+    const key = 'stream-retry-key-0001';
+    const first = await post('/api/incident/stream', incident, { 'idempotency-key': key });
+    expect(first.statusCode).toBe(200);
+    expect(first.headers['content-type']).toContain('text/event-stream');
+    expect(first.headers['idempotent-replayed']).toBeUndefined();
+    expect(first.body).toContain('event: off');
+    expect(first.body).toContain('event: on');
+    expect(first.body).toContain('event: done');
+    expect(root.session.metrics.incidents).toBe(before + 1);
+
+    const retry = await post('/api/incident/stream', incident, { 'idempotency-key': key });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.headers['idempotent-replayed']).toBe('true');
+    expect(retry.headers['content-type']).toContain('text/event-stream');
+    expect(retry.body).toContain('event: off');
+    expect(retry.body).toContain('event: on');
+    expect(retry.body).toContain('event: done');
+    expect(root.session.metrics.incidents).toBe(before + 1);
+
+    const conflict = await post('/api/incident/stream', { ...incident, version: 'v2' }, { 'idempotency-key': key });
+    expect(conflict.statusCode).toBe(409);
+    const invalid = await post('/api/incident/stream', incident, { 'idempotency-key': 'short' });
+    expect(invalid.statusCode).toBe(422);
+
+    // Without a key, two streams are two intentional incidents.
+    const a = await post('/api/incident/stream', incident);
+    const b = await post('/api/incident/stream', incident);
+    expect(a.statusCode).toBe(200);
+    expect(b.statusCode).toBe(200);
+    expect(a.headers['idempotent-replayed']).toBeUndefined();
+    expect(root.session.metrics.incidents).toBe(before + 3);
+  });
+
+  it('serializes concurrent streaming retries with one key', async () => {
+    const before = root.session.metrics.incidents;
+    const key = 'stream-burst-key-0001';
+    const burst = await Promise.all(Array.from({ length: 4 }, () => post('/api/incident/stream', incident, { 'idempotency-key': key })));
+    const ok = burst.filter((res) => res.statusCode === 200);
+    expect(ok.length).toBeGreaterThanOrEqual(1);
+    expect(ok.filter((res) => res.headers['idempotent-replayed'] !== 'true')).toHaveLength(1);
+    for (const res of burst) expect([200, 409]).toContain(res.statusCode);
+    expect(root.session.metrics.incidents).toBe(before + 1);
+  });
+
+  it('releases the key when the outcome write fails so a retry can run', async () => {
+    const key = 'outcome-fail-key-0001';
+    const spy = vi.spyOn(root.agent, 'recordAction').mockRejectedValueOnce(new Error('disk full'));
+    const failed = await post('/api/outcome', outcome, { 'idempotency-key': key });
+    expect(failed.statusCode).toBe(503);
+    spy.mockRestore();
+
+    const before = root.ledger.size;
+    const retry = await post('/api/outcome', outcome, { 'idempotency-key': key });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.headers['idempotent-replayed']).toBeUndefined();
+    expect(root.ledger.size).toBe(before + 1);
+    const replay = await post('/api/outcome', outcome, { 'idempotency-key': key });
+    expect(replay.headers['idempotent-replayed']).toBe('true');
+    expect(replay.json()).toEqual(retry.json());
+  });
+
+  it('releases the key when an incident run fails so a retry can run', async () => {
+    const key = 'incident-fail-key-0001';
+    const before = root.session.metrics.incidents;
+    const spy = vi.spyOn(root.agent, 'decide').mockRejectedValueOnce(new Error('model crashed'));
+    const failed = await post('/api/incident', incident, { 'idempotency-key': key });
+    expect(failed.statusCode).toBe(500);
+    spy.mockRestore();
+
+    const retry = await post('/api/incident', incident, { 'idempotency-key': key });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.headers['idempotent-replayed']).toBeUndefined();
+    expect(root.session.metrics.incidents).toBe(before + 1);
+    const replay = await post('/api/incident', incident, { 'idempotency-key': key });
+    expect(replay.headers['idempotent-replayed']).toBe('true');
+    expect(replay.json()).toEqual(retry.json());
   });
 
   it('isolates keys per visitor in public demo mode', async () => {

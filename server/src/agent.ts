@@ -586,6 +586,11 @@ export class Relapse {
     const { domain, subject, context, action, outcome, note } = input;
     const now = new Date();
     const at = now.toISOString();
+    // Durable exact outcome first: a database failure must not be hidden behind a
+    // successful memory retain, or the next restart would lose the evidence.
+    if (this.database?.ready) {
+      await this.database.persistGuardOutcome(input, now);
+    }
     const { text, count } = redact(`On ${subject} ${context.version}, for '${context.signature}', the action ${action} ${outcome}.`);
     await this.memory.retain(this.bank, text, {
       context: `verified ${domain} outcome`,

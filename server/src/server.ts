@@ -12,6 +12,7 @@ import { ACTIONS, SERVICES, SIGNATURES, VERSIONS } from './catalog.js';
 import { loadRecording, loadRepos, runCodingDemo } from './coding.js';
 import { config } from './config.js';
 import { Context } from './context.js';
+import type { ApprovalEntry } from './approvals.js';
 import { buildDigest, renderDigestMarkdown, slackText } from './digest.js';
 import { runIncident, runScenario } from './engine.js';
 import { FIREWALL_SAMPLES, MAX_SCAN_LENGTH, scanFirewall } from './firewall.js';
@@ -324,6 +325,44 @@ const openApiSpec = {
         },
       },
     },
+    '/api/approvals/revoke': {
+      post: {
+        tags: ['guard'],
+        summary: 'Revoke a pending or approved, unconsumed escalation',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['id', 'approver', 'reason'], properties: { id: { type: 'string' }, approver: { type: 'string' }, reason: { type: 'string' } } } } } },
+        responses: { '200': { description: 'Approval revoked' }, '404': { description: 'No such approval' }, '409': { description: 'Already decided, consumed or revoked' } },
+      },
+    },
+    '/api/execute': {
+      post: {
+        tags: ['guard'],
+        summary: 'Authorize one simulated execution with an approved approval (single use)',
+        description: 'Consumes an approved approval exactly once when subject, version, signature and action all match. Relapse never runs real remediation: the returned plan is a simulation or a dry-run command.',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['approvalId', 'subject', 'version', 'signature', 'action'], properties: { approvalId: { type: 'string' }, subject: { type: 'string' }, version: { type: 'string' }, signature: { type: 'string' }, action: { type: 'string' }, adapter: { type: 'string', enum: ['simulated', 'dryRunKubectl'] } } } } } },
+        responses: { '200': { description: 'Simulated execution plan and consumed approval' }, '404': { description: 'No such approval' }, '409': { description: 'Not approved, expired, consumed or mismatched' } },
+      },
+    },
+    '/api/incidents': {
+      get: {
+        tags: ['incident'],
+        summary: 'Operator-only durable incident history from PostgreSQL',
+        responses: { '200': { description: 'Recent incidents with their latest decision and outcome' }, '403': { description: 'Operator only in public-demo mode' } },
+      },
+    },
+    '/api/incidents/{id}': {
+      get: {
+        tags: ['incident'],
+        summary: 'Operator-only incident timeline: decision, outcome, events, approvals and audit',
+        responses: { '200': { description: 'Incident timeline' }, '404': { description: 'No such incident' } },
+      },
+    },
+    '/api/audit': {
+      get: {
+        tags: ['system'],
+        summary: 'Operator-only append-only audit log',
+        responses: { '200': { description: 'Recent audit events' }, '403': { description: 'Operator only in public-demo mode' } },
+      },
+    },
     '/api/trust': { get: { tags: ['integrity'], summary: 'Invariants, directives, mental models and observations', responses: { '200': { description: 'Memory-integrity report' } } } },
     '/api/directives': {
       post: {
@@ -581,12 +620,12 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     }
 
     const protectedPaths = new Set([
-      '/api/incident', '/api/incident/stream', '/api/postmortem', '/api/reset',
-      '/api/memory', '/api/graph', '/api/session', '/api/lessons',
+      '/api/incident', '/api/incident/stream', '/api/postmortem',       '/api/reset', '/api/memory', '/api/graph', '/api/session', '/api/lessons',
       '/api/lifecycle', '/api/lifecycle/reverify',
       '/api/trust', '/api/directives', '/api/mental-models', '/api/redteam',
       '/api/guard', '/api/outcome',
-      '/api/approvals', '/api/approvals/decide',
+      '/api/approvals', '/api/approvals/decide', '/api/approvals/revoke',
+      '/api/execute', '/api/incidents', '/api/audit',
       '/api/digest', '/api/digest/slack',
     ]);
     if (protectedPaths.has(path)) {
@@ -1113,9 +1152,11 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       });
     }
     // An escalation is a request for a human, so it lands in the queue instead
-    // of being forgotten. The queue is de-duplicated by the queue itself.
+    // of being forgotten. With PostgreSQL online the escalation is durable and
+    // scoped per operator/visitor; if that write fails the caller is told the
+    // escalation was NOT recorded rather than pretending it was queued.
     if (result.verdict === 'escalate') {
-      ctx.approvals.enqueue({
+      const entryInput = {
         requestId: result.requestId,
         domain: parsed.value.domain,
         subject: result.subject,
@@ -1125,7 +1166,37 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         env: parsed.value.context.env ?? 'nonprod',
         rule: result.policy?.rule ?? 'memory',
         reason: result.reason,
-      });
+      } as const;
+      try {
+        if (ctx.database?.ready) await ctx.database.enqueueApproval(entryInput, ctx.approvalScope);
+        else ctx.approvals.enqueue(entryInput);
+      } catch (err) {
+        return reply.code(503).send({
+          ...result,
+          error: `The approval queue is unavailable, so this escalation was not recorded: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+    if (ctx.database?.ready) {
+      try {
+        await ctx.database.recordAudit({
+          actorType: 'agent',
+          action: 'guard.evaluated',
+          resourceType: 'guard',
+          requestId: result.requestId,
+          event: {
+            domain: parsed.value.domain,
+            subject: result.subject,
+            version: result.version,
+            signature: parsed.value.context.signature,
+            action: result.action,
+            verdict: result.verdict,
+            policy: result.policy ?? null,
+          },
+        });
+      } catch (err) {
+        console.error('[postgres] guard audit write failed', err instanceof Error ? err.message : String(err));
+      }
     }
     // Add a clear evidence summary so callers understand what "allow with no
     // evidence" means: absence of a verified failure ≠ verified safe. Use
@@ -1141,8 +1212,12 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.post('/api/outcome', async (req, reply) => {
     const parsed = parseGuardOutcome(req.body);
     if ('error' in parsed) return reply.code(422).send({ error: parsed.error });
-    const { redacted } = await ctx.agent.recordAction(parsed.value);
-    return { ok: true, redacted };
+    try {
+      const { redacted } = await ctx.agent.recordAction(parsed.value);
+      return { ok: true, redacted };
+    } catch (err) {
+      return reply.code(503).send({ error: `The outcome could not be stored durably: ${err instanceof Error ? err.message : String(err)}` });
+    }
   });
 
   // ── Alert ingestion: turn a real webhook payload (Alertmanager, PagerDuty or
@@ -1358,8 +1433,17 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.get('/api/policy', async () => ctx.policy);
 
   // ── The human approval queue: escalations that need a person. Approving or
-  //    denying retains the decision and approver as a human attestation. ───────
-  app.get('/api/approvals', async () => ({ pending: ctx.approvals.pending(), entries: ctx.approvals.list() }));
+  //    denying retains the decision and approver as a human attestation. With
+  //    PostgreSQL online the queue is durable and isolated per approval scope. ─
+  app.get('/api/approvals', async (_req, reply) => {
+    if (!ctx.database?.ready) return { pending: ctx.approvals.pending(), entries: ctx.approvals.list(), durable: false };
+    try {
+      const entries = await ctx.database.listApprovals(ctx.approvalScope);
+      return { pending: entries.filter((entry) => entry.status === 'pending'), entries, durable: true };
+    } catch (err) {
+      return reply.code(503).send({ error: `The approval store is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
 
   app.post('/api/approvals/decide', async (req, reply) => {
     const body = (req.body ?? {}) as { id?: unknown; decision?: unknown; approver?: unknown; reason?: unknown };
@@ -1372,17 +1456,149 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (!approver || approver.length > 200) return reply.code(422).send({ error: 'provide the approver identity (1-200 characters)' });
     if (!reason || reason.length > 2000) return reply.code(422).send({ error: 'a reason of 1-2000 characters is required' });
 
-    const result = ctx.approvals.decide(id, { decision, approver, reason });
+    let result: { ok: true; entry: ApprovalEntry } | { ok: false; error: string };
+    try {
+      result = ctx.database?.ready
+        ? await ctx.database.decideApproval(id, { decision, approver, reason }, ctx.approvalScope)
+        : ctx.approvals.decide(id, { decision, approver, reason });
+    } catch (err) {
+      return reply.code(503).send({ error: `The approval store is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
     if (!result.ok) {
-      const message = result.error === 'not-found' ? `no approval ${id}` : `approval ${id} was already decided`;
+      const message = result.error === 'not-found' ? `no approval ${id}` : `approval ${id} was already decided or expired`;
       return reply.code(result.error === 'not-found' ? 404 : 409).send({ error: message });
     }
     const entry = result.entry;
+    if (ctx.database?.ready) {
+      try {
+        await ctx.database.recordAudit({
+          actorType: 'user',
+          action: `approval.${entry.status}`,
+          resourceType: 'approval',
+          resourceId: entry.id,
+          event: { subject: entry.subject, version: entry.version, signature: entry.signature, action: entry.action, rule: entry.rule, decidedBy: approver, reason },
+        });
+      } catch (err) {
+        console.error('[postgres] approval audit write failed', err instanceof Error ? err.message : String(err));
+      }
+    }
     // The decision is retained as a human attestation (an assertion), never a
     // fabricated verified outcome: it records that a person looked, not that the
     // action worked. The trust order still refuses to let it move a verdict alone.
     await ctx.agent.teach(entry.subject, `Operator ${approver} ${entry.status} "${entry.action}" on ${entry.subject} ${entry.version} (${entry.rule}): ${reason}`);
     return { ok: true, entry };
+  });
+
+  app.post('/api/approvals/revoke', async (req, reply) => {
+    const body = (req.body ?? {}) as { id?: unknown; approver?: unknown; reason?: unknown };
+    const id = typeof body.id === 'string' ? body.id.trim() : '';
+    const approver = typeof body.approver === 'string' ? body.approver.trim() : '';
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (!id) return reply.code(422).send({ error: 'provide the approval id to revoke' });
+    if (!approver || approver.length > 200) return reply.code(422).send({ error: 'provide the approver identity (1-200 characters)' });
+    if (!reason || reason.length > 2000) return reply.code(422).send({ error: 'a reason of 1-2000 characters is required' });
+    let result: { ok: true; entry: ApprovalEntry } | { ok: false; error: string };
+    try {
+      result = ctx.database?.ready
+        ? await ctx.database.revokeApproval(id, { approver, reason }, ctx.approvalScope)
+        : ctx.approvals.revoke(id, { approver, reason });
+    } catch (err) {
+      return reply.code(503).send({ error: `The approval store is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    if (!result.ok) {
+      const message = result.error === 'not-found' ? `no approval ${id}` : `approval ${id} is already decided, consumed or revoked`;
+      return reply.code(result.error === 'not-found' ? 404 : 409).send({ error: message });
+    }
+    if (ctx.database?.ready) {
+      await ctx.database.recordAudit({
+        actorType: 'user', action: 'approval.revoked', resourceType: 'approval', resourceId: result.entry.id,
+        event: { subject: result.entry.subject, action: result.entry.action, revokedBy: approver, reason },
+      }).catch((err: unknown) => console.error('[postgres] approval audit write failed', err instanceof Error ? err.message : String(err)));
+    }
+    return { ok: true, entry: result.entry };
+  });
+
+  // ── Execution boundary. Relapse never runs real remediation; this route only
+  //    authorizes a SIMULATED execution and consumes the approval exactly once.
+  app.post('/api/execute', async (req, reply) => {
+    const body = (req.body ?? {}) as { approvalId?: unknown; subject?: unknown; version?: unknown; signature?: unknown; action?: unknown; adapter?: unknown };
+    const approvalId = typeof body.approvalId === 'string' ? body.approvalId.trim() : '';
+    const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+    const version = typeof body.version === 'string' ? body.version.trim() : '';
+    const signature = typeof body.signature === 'string' ? body.signature.trim() : '';
+    const action = typeof body.action === 'string' ? body.action.trim() : '';
+    if (!approvalId) return reply.code(422).send({ error: 'provide the approvalId that authorizes this execution' });
+    if (!subject || !version || !signature || !action) return reply.code(422).send({ error: 'subject, version, signature and action are required to match the approval' });
+    const query = (req.query ?? {}) as { adapter?: string };
+    const adapter = typeof body.adapter === 'string' ? body.adapter : typeof query.adapter === 'string' ? query.adapter : 'simulated';
+    if (!isActionAdapter(adapter)) return reply.code(422).send({ error: 'unknown action adapter' });
+    const executionId = `exec_${randomBytes(8).toString('hex')}`;
+    let result: { ok: true; entry: ApprovalEntry } | { ok: false; error: string };
+    try {
+      result = ctx.database?.ready
+        ? await ctx.database.authorizeExecution(approvalId, { subject, version, signature, action }, executionId, ctx.approvalScope)
+        : ctx.approvals.authorizeExecution(approvalId, { subject, version, signature, action }, executionId);
+    } catch (err) {
+      return reply.code(503).send({ error: `The approval store is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    if (!result.ok) {
+      const messages: Record<string, string> = {
+        'not-found': `no approval ${approvalId}`,
+        expired: `approval ${approvalId} has expired`,
+        'not-approved': `approval ${approvalId} is not approved`,
+        'already-consumed': `approval ${approvalId} was already used for one execution`,
+        mismatch: 'the execution request does not match the approved subject, version, signature and action',
+      };
+      return reply.code(result.error === 'not-found' ? 404 : 409).send({ error: messages[result.error] ?? `approval ${approvalId} cannot authorize this execution` });
+    }
+    const plan = planAction(adapter, action, { serviceId: subject, signatureId: signature, version, symptom: signature });
+    if (ctx.database?.ready) {
+      await ctx.database.recordAudit({
+        actorType: 'agent', action: 'execution.simulated', resourceType: 'approval', resourceId: approvalId,
+        requestId: executionId, event: { subject, version, signature, action, adapter, simulated: true },
+      }).catch((err: unknown) => console.error('[postgres] execution audit write failed', err instanceof Error ? err.message : String(err)));
+    }
+    return { ok: true, simulated: true, executionId, approval: result.entry, plan };
+  });
+
+  // ── Operator-only durable history: incidents, timelines and audit events. ────
+  const operatorOnly = (request: { headers: { cookie?: string } }): boolean => !publicDemo || isAuthenticated(request);
+
+  app.get('/api/incidents', async (request, reply) => {
+    if (!operatorOnly(request)) return reply.code(403).send({ error: 'incident history is available to the operator only' });
+    const query = (request.query ?? {}) as { limit?: string };
+    const limit = Number.parseInt(query.limit ?? '50', 10) || 50;
+    if (!ctx.database?.ready) return { incidents: [], durable: false, note: 'PostgreSQL is not online; incident history is not persisted.' };
+    try {
+      return { incidents: await ctx.database.listIncidents(limit), durable: true };
+    } catch (err) {
+      return reply.code(503).send({ error: `Incident history is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
+
+  app.get('/api/incidents/:id', async (request, reply) => {
+    if (!operatorOnly(request)) return reply.code(403).send({ error: 'incident history is available to the operator only' });
+    if (!ctx.database?.ready) return reply.code(503).send({ error: 'PostgreSQL is not online; incident history is not persisted.' });
+    const id = (request.params as { id?: string }).id ?? '';
+    try {
+      const timeline = await ctx.database.getIncidentTimeline(id);
+      if (!timeline) return reply.code(404).send({ error: `no incident ${id}` });
+      return timeline;
+    } catch (err) {
+      return reply.code(503).send({ error: `Incident timeline is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
+
+  app.get('/api/audit', async (request, reply) => {
+    if (!operatorOnly(request)) return reply.code(403).send({ error: 'the audit log is available to the operator only' });
+    const query = (request.query ?? {}) as { limit?: string };
+    const limit = Number.parseInt(query.limit ?? '100', 10) || 100;
+    if (!ctx.database?.ready) return { events: [], durable: false, note: 'PostgreSQL is not online; audit events are not persisted.' };
+    try {
+      return { events: await ctx.database.listAudit(limit), durable: true };
+    } catch (err) {
+      return reply.code(503).send({ error: `The audit log is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
   });
 
   app.get('/api/session', async () => ({

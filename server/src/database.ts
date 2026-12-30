@@ -3,11 +3,56 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Decision, Incident, IncidentResult, Metrics, Outcome, RecalledMemory } from './types.js';
+import type { Decision, GuardOutcome, Incident, IncidentResult, Metrics, Outcome, RecalledMemory } from './types.js';
 import { SIGNATURE_BY_ID, SERVICE_BY_ID, VERSIONS, allowedActions } from './catalog.js';
+import { APPROVAL_TTL_MS } from './approvals.js';
+import type { ApprovalDecision, ApprovalEntry, DecideResult } from './approvals.js';
 
 export const DEMO_WORKSPACE_ID = '10000000-0000-4000-8000-000000000001';
 export const DEMO_USER_ID = '00000000-0000-4000-8000-000000000001';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isoTimestamp(value: unknown): string {
+  return value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
+}
+
+function optionalIso(value: unknown): string | undefined {
+  if (value === null || value === undefined || value === '') return undefined;
+  return isoTimestamp(value);
+}
+
+/** postgres.js may return jsonb as a raw string depending on the column type; normalise it. */
+function parseJson(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value) as unknown; } catch { return value; }
+}
+
+/** Map an `approvals` row (migration 005 shape) to the API ApprovalEntry. */
+function mapApproval(row: Record<string, unknown>): ApprovalEntry {
+  return {
+    id: String(row.id),
+    requestId: String(row.request_id ?? ''),
+    domain: row.domain as ApprovalEntry['domain'],
+    subject: String(row.subject ?? ''),
+    version: String(row.service_version ?? ''),
+    signature: String(row.signature ?? ''),
+    action: String(row.action ?? ''),
+    env: (row.env ?? 'nonprod') as ApprovalEntry['env'],
+    rule: (row.rule ?? 'memory') as ApprovalEntry['rule'],
+    reason: String(row.reason ?? ''),
+    at: isoTimestamp(row.created_at),
+    status: row.status as ApprovalEntry['status'],
+    ...(row.expires_at ? { expiresAt: isoTimestamp(row.expires_at) } : {}),
+    ...(row.decided_by ? { decidedBy: String(row.decided_by) } : {}),
+    ...(row.decided_at ? { decidedAt: isoTimestamp(row.decided_at) } : {}),
+    ...(row.decision_reason ? { decisionReason: String(row.decision_reason) } : {}),
+    ...(row.consumed_at ? { consumedAt: isoTimestamp(row.consumed_at) } : {}),
+    ...(row.execution_id ? { executionId: String(row.execution_id) } : {}),
+    ...(row.revoked_by ? { revokedBy: String(row.revoked_by) } : {}),
+    ...(row.revoked_at ? { revokedAt: isoTimestamp(row.revoked_at) } : {}),
+  };
+}
 
 type Client = ReturnType<typeof postgres>;
 
@@ -493,6 +538,420 @@ export class Database {
         DELETE FROM interactive_sessions
         WHERE workspace_id = ${DEMO_WORKSPACE_ID}
           AND session_key = ${sessionKey}
+      `;
+    });
+  }
+
+  // ── Durable Agent Guard approvals ────────────────────────────────────────────
+
+  private async expireApprovals(tx: TransactionSql, scopeKey: string): Promise<void> {
+    await tx`
+      UPDATE approvals
+      SET status = 'expired', updated_at = now()
+      WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+        AND scope_key = ${scopeKey}
+        AND status = 'pending'
+        AND expires_at IS NOT NULL
+        AND expires_at < now()
+    `;
+  }
+
+  /** Insert an escalation, or return the identical pending one already queued. */
+  async enqueueApproval(
+    input: Omit<ApprovalEntry, 'id' | 'at' | 'status' | 'expiresAt'>,
+    scopeKey = 'operator',
+  ): Promise<ApprovalEntry> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    return this.withTenant(async (tx) => {
+      await this.expireApprovals(tx, scopeKey);
+      const existing = await tx`
+        SELECT * FROM approvals
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND scope_key = ${scopeKey}
+          AND status = 'pending'
+          AND domain = ${input.domain}
+          AND subject = ${input.subject}
+          AND service_version = ${input.version}
+          AND signature = ${input.signature}
+          AND action = ${input.action}
+          AND rule = ${input.rule}
+        LIMIT 1
+      `;
+      if (existing[0]) return mapApproval(existing[0]);
+      const expiresAt = new Date(Date.now() + APPROVAL_TTL_MS);
+      const inserted = await tx`
+        INSERT INTO approvals (
+          workspace_id, scope_key, request_id, domain, subject, service_version,
+          signature, action, env, rule, reason, status, expires_at
+        )
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, ${scopeKey}, ${input.requestId}, ${input.domain}, ${input.subject}, ${input.version},
+          ${input.signature}, ${input.action}, ${input.env}, ${input.rule}, ${input.reason}, 'pending', ${expiresAt}
+        )
+        ON CONFLICT (workspace_id, scope_key, domain, subject, service_version, signature, action, rule)
+          WHERE status = 'pending'
+          DO NOTHING
+        RETURNING *
+      `;
+      if (inserted[0]) return mapApproval(inserted[0]);
+      const raced = await tx`
+        SELECT * FROM approvals
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND scope_key = ${scopeKey}
+          AND status = 'pending'
+          AND domain = ${input.domain}
+          AND subject = ${input.subject}
+          AND service_version = ${input.version}
+          AND signature = ${input.signature}
+          AND action = ${input.action}
+          AND rule = ${input.rule}
+        LIMIT 1
+      `;
+      if (!raced[0]) throw new Error('Approval enqueue did not return a row');
+      return mapApproval(raced[0]);
+    });
+  }
+
+  async listApprovals(scopeKey = 'operator'): Promise<ApprovalEntry[]> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    return this.withTenant(async (tx) => {
+      await this.expireApprovals(tx, scopeKey);
+      const rows = await tx`
+        SELECT * FROM approvals
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND scope_key = ${scopeKey}
+        ORDER BY created_at ASC, id ASC
+      `;
+      return rows.map((row) => mapApproval(row));
+    });
+  }
+
+  async decideApproval(
+    id: string,
+    input: { decision: ApprovalDecision; approver: string; reason: string },
+    scopeKey = 'operator',
+  ): Promise<DecideResult> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    if (!UUID_RE.test(id)) return { ok: false, error: 'not-found' };
+    return this.withTenant(async (tx) => {
+      await this.expireApprovals(tx, scopeKey);
+      const rows = await tx`
+        SELECT * FROM approvals
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND scope_key = ${scopeKey}
+          AND id = ${id}::uuid
+        FOR UPDATE
+      `;
+      const row = rows[0];
+      if (!row) return { ok: false, error: 'not-found' };
+      if (row.status !== 'pending') return { ok: false, error: 'already-decided' };
+      const status = input.decision === 'approve' ? 'approved' : 'denied';
+      const updated = await tx`
+        UPDATE approvals
+        SET status = ${status}, decided_by = ${input.approver}, decided_at = now(),
+            decision_reason = ${input.reason}, updated_at = now()
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND scope_key = ${scopeKey}
+          AND id = ${id}::uuid
+        RETURNING *
+      `;
+      if (!updated[0]) throw new Error('Approval update returned no row');
+      return { ok: true, entry: mapApproval(updated[0]) };
+    });
+  }
+
+  /** Revoke a pending or approved, unconsumed approval. */
+  async revokeApproval(id: string, input: { approver: string; reason: string }, scopeKey = 'operator'): Promise<DecideResult> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    if (!UUID_RE.test(id)) return { ok: false, error: 'not-found' };
+    return this.withTenant(async (tx) => {
+      await this.expireApprovals(tx, scopeKey);
+      const rows = await tx`
+        SELECT * FROM approvals
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND scope_key = ${scopeKey}
+          AND id = ${id}::uuid
+        FOR UPDATE
+      `;
+      const row = rows[0];
+      if (!row) return { ok: false, error: 'not-found' };
+      if (row.consumed_at) return { ok: false, error: 'already-consumed' };
+      if (row.status !== 'pending' && row.status !== 'approved') return { ok: false, error: 'already-decided' };
+      const updated = await tx`
+        UPDATE approvals
+        SET status = 'revoked', revoked_by = ${input.approver}, revoked_at = now(),
+            decision_reason = ${input.reason}, updated_at = now()
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND scope_key = ${scopeKey}
+          AND id = ${id}::uuid
+        RETURNING *
+      `;
+      if (!updated[0]) throw new Error('Approval revoke returned no row');
+      return { ok: true, entry: mapApproval(updated[0]) };
+    });
+  }
+
+  /**
+   * Single-use execution authorization. Locks the row, checks status, expiry and
+   * that subject/version/signature/action all match, then marks it consumed.
+   * A second call can never consume the same approval.
+   */
+  async authorizeExecution(
+    id: string,
+    request: { subject: string; version: string; signature: string; action: string },
+    executionId: string,
+    scopeKey = 'operator',
+  ): Promise<DecideResult> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    if (!UUID_RE.test(id)) return { ok: false, error: 'not-found' };
+    return this.withTenant(async (tx) => {
+      await this.expireApprovals(tx, scopeKey);
+      const rows = await tx`
+        SELECT * FROM approvals
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND scope_key = ${scopeKey}
+          AND id = ${id}::uuid
+        FOR UPDATE
+      `;
+      const row = rows[0];
+      if (!row) return { ok: false, error: 'not-found' };
+      if (row.consumed_at) return { ok: false, error: 'already-consumed' };
+      if (row.status === 'expired') return { ok: false, error: 'expired' };
+      if (row.status !== 'approved') return { ok: false, error: 'not-approved' };
+      if (
+        row.subject !== request.subject ||
+        row.service_version !== request.version ||
+        row.signature !== request.signature ||
+        row.action !== request.action
+      ) {
+        return { ok: false, error: 'mismatch' };
+      }
+      const updated = await tx`
+        UPDATE approvals
+        SET consumed_at = now(), execution_id = ${executionId}, updated_at = now()
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND scope_key = ${scopeKey}
+          AND id = ${id}::uuid
+        RETURNING *
+      `;
+      if (!updated[0]) throw new Error('Approval consume returned no row');
+      return { ok: true, entry: mapApproval(updated[0]) };
+    });
+  }
+
+  // ── Append-only audit events ────────────────────────────────────────────────
+
+  async recordAudit(input: {
+    actorType: 'user' | 'agent' | 'integration' | 'system';
+    action: string;
+    resourceType: string;
+    resourceId?: string | null;
+    requestId?: string | null;
+    event?: Record<string, unknown>;
+  }): Promise<void> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    const resourceId = input.resourceId && UUID_RE.test(input.resourceId) ? input.resourceId : null;
+    await this.withTenant(async (tx) => {
+      await tx`
+        INSERT INTO audit_events (workspace_id, actor_type, action, resource_type, resource_id, request_id, event)
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, ${input.actorType}, ${input.action}, ${input.resourceType},
+          ${resourceId}, ${input.requestId ?? null}, ${JSON.stringify(input.event ?? {})}::jsonb
+        )
+      `;
+    });
+  }
+
+  async listAudit(limit = 100): Promise<Record<string, unknown>[]> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    const bounded = Math.min(Math.max(Math.trunc(limit), 1), 500);
+    return this.withTenant(async (tx) => {
+      const rows = await tx`
+        SELECT id, actor_type, action, resource_type, resource_id, request_id, event, created_at
+        FROM audit_events
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${bounded}
+      `;
+      return rows.map((row) => ({
+        id: String(row.id),
+        actorType: String(row.actor_type),
+        action: String(row.action),
+        resourceType: String(row.resource_type),
+        resourceId: row.resource_id ? String(row.resource_id) : null,
+        requestId: row.request_id ? String(row.request_id) : null,
+        event: parseJson(row.event),
+        at: isoTimestamp(row.created_at),
+      }));
+    });
+  }
+
+  // ── Durable incident history and timelines ────────────────────────────────
+
+  async listIncidents(limit = 50): Promise<Record<string, unknown>[]> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    const bounded = Math.min(Math.max(Math.trunc(limit), 1), 200);
+    return this.withTenant(async (tx) => {
+      const rows = await tx`
+        SELECT i.id, i.source, i.service_id, i.signature_id, i.service_version,
+               i.severity, i.status, i.summary, i.opened_at, i.resolved_at, i.created_at,
+               d.chosen_action, d.decision_source, d.confidence, d.rationale, d.created_at AS decided_at,
+               o.action_id AS outcome_action, o.outcome, o.verified_at
+        FROM incidents i
+        LEFT JOIN LATERAL (
+          SELECT chosen_action, decision_source, confidence, rationale, created_at
+          FROM agent_decisions
+          WHERE workspace_id = i.workspace_id AND incident_id = i.id
+          ORDER BY created_at DESC LIMIT 1
+        ) d ON true
+        LEFT JOIN LATERAL (
+          SELECT action_id, outcome, verified_at
+          FROM remediation_outcomes
+          WHERE workspace_id = i.workspace_id AND incident_id = i.id
+          ORDER BY created_at DESC LIMIT 1
+        ) o ON true
+        WHERE i.workspace_id = ${DEMO_WORKSPACE_ID}
+        ORDER BY i.created_at DESC, i.id DESC
+        LIMIT ${bounded}
+      `;
+      return rows.map((row) => ({
+        id: String(row.id),
+        source: String(row.source),
+        serviceId: String(row.service_id),
+        signatureId: String(row.signature_id),
+        version: String(row.service_version),
+        severity: String(row.severity),
+        status: String(row.status),
+        summary: String(row.summary ?? ''),
+        openedAt: isoTimestamp(row.opened_at),
+        resolvedAt: optionalIso(row.resolved_at) ?? null,
+        createdAt: isoTimestamp(row.created_at),
+        decision: row.chosen_action
+          ? {
+              action: String(row.chosen_action),
+              source: String(row.decision_source),
+              confidence: Number(row.confidence),
+              rationale: String(row.rationale ?? ''),
+              at: isoTimestamp(row.decided_at),
+            }
+          : null,
+        outcome: row.outcome
+          ? { action: String(row.outcome_action), outcome: String(row.outcome), verifiedAt: isoTimestamp(row.verified_at) }
+          : null,
+      }));
+    });
+  }
+
+  async getIncidentTimeline(id: string): Promise<Record<string, unknown> | null> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    if (!UUID_RE.test(id)) return null;
+    return this.withTenant(async (tx) => {
+      const incidentRows = await tx`
+        SELECT * FROM incidents
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID} AND id = ${id}::uuid
+        LIMIT 1
+      `;
+      const incident = incidentRows[0];
+      if (!incident) return null;
+      const [decisions, outcomes, events, approvals, audit] = await Promise.all([
+        tx`SELECT * FROM agent_decisions WHERE workspace_id = ${DEMO_WORKSPACE_ID} AND incident_id = ${id}::uuid ORDER BY created_at ASC`,
+        tx`SELECT * FROM remediation_outcomes WHERE workspace_id = ${DEMO_WORKSPACE_ID} AND incident_id = ${id}::uuid ORDER BY created_at ASC`,
+        tx`SELECT * FROM incident_events WHERE workspace_id = ${DEMO_WORKSPACE_ID} AND incident_id = ${id}::uuid ORDER BY created_at ASC`,
+        tx`SELECT * FROM approvals WHERE workspace_id = ${DEMO_WORKSPACE_ID} AND incident_id = ${id}::uuid ORDER BY created_at ASC`,
+        tx`SELECT * FROM audit_events WHERE workspace_id = ${DEMO_WORKSPACE_ID} AND resource_type = 'incident' AND resource_id = ${id}::uuid ORDER BY created_at ASC`,
+      ]);
+      return {
+        incident: {
+          id: String(incident.id),
+          source: String(incident.source),
+          serviceId: String(incident.service_id),
+          signatureId: String(incident.signature_id),
+          version: String(incident.service_version),
+          severity: String(incident.severity),
+          status: String(incident.status),
+          summary: String(incident.summary ?? ''),
+          openedAt: isoTimestamp(incident.opened_at),
+          resolvedAt: optionalIso(incident.resolved_at) ?? null,
+          createdAt: isoTimestamp(incident.created_at),
+        },
+        decisions: decisions.map((row) => ({
+          id: String(row.id), action: String(row.chosen_action), source: String(row.decision_source),
+          confidence: Number(row.confidence), rationale: String(row.rationale ?? ''), at: isoTimestamp(row.created_at),
+        })),
+        outcomes: outcomes.map((row) => ({
+          id: String(row.id), action: String(row.action_id), outcome: String(row.outcome),
+          verificationMethod: String(row.verification_method), verifiedAt: isoTimestamp(row.verified_at),
+        })),
+        events: events.map((row) => ({
+          id: String(row.id), type: String(row.event_type), payload: parseJson(row.payload), at: isoTimestamp(row.created_at),
+        })),
+        approvals: approvals.map((row) => mapApproval(row)),
+        audit: audit.map((row) => ({
+          id: String(row.id), action: String(row.action), actorType: String(row.actor_type), event: parseJson(row.event), at: isoTimestamp(row.created_at),
+        })),
+      };
+    });
+  }
+
+  /** Persist a guarded outcome (any domain/subject) into the exact outcome store. */
+  async persistGuardOutcome(input: GuardOutcome, at = new Date()): Promise<void> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    const severity = SIGNATURE_BY_ID.get(input.context.signature)?.severity ?? 'sev3';
+    const externalId = `guard:${createHash('sha256')
+      .update([input.domain, input.subject, input.context.version, input.context.signature, input.action, input.outcome, at.toISOString()].join('|'))
+      .digest('hex')}`;
+    await this.withTenant(async (tx) => {
+      const [incident] = await tx`
+        INSERT INTO incidents (
+          workspace_id, source, external_id, service_id, signature_id, service_version,
+          severity, status, fingerprint, summary, raw_payload, opened_at, resolved_at, created_at, updated_at
+        )
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, 'guard', ${externalId}, ${input.subject}, ${input.context.signature},
+          ${input.context.version}, ${severity}, 'resolved',
+          ${[input.subject, input.context.signature, input.context.version].join(':')},
+          ${`Guarded ${input.domain} action ${input.action} on ${input.subject} ${input.context.version}: ${input.outcome}.`},
+          ${JSON.stringify({ simulated: true, domain: input.domain })}::jsonb,
+          ${at}, ${at}, ${at}, ${at}
+        )
+        RETURNING id
+      `;
+      if (!incident) throw new Error('Guard outcome incident insert returned no row');
+      const [decision] = await tx`
+        INSERT INTO agent_decisions (
+          workspace_id, incident_id, agent_version, chosen_action, decision_source,
+          rationale, confidence, evidence, created_at
+        )
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, ${incident.id}, 'guard-outcome-v1', ${input.action}, 'memory',
+          'Recorded guarded outcome.', 0.9,
+          ${JSON.stringify({ source: 'guard', domain: input.domain, simulated: true })}::jsonb, ${at}
+        )
+        RETURNING id
+      `;
+      if (!decision) throw new Error('Guard outcome decision insert returned no row');
+      await tx`
+        INSERT INTO remediation_outcomes (
+          workspace_id, incident_id, decision_id, action_id, outcome,
+          verification_method, evidence, verified_at, created_at
+        )
+        VALUES (
+          ${DEMO_WORKSPACE_ID}, ${incident.id}, ${decision.id}, ${input.action}, ${input.outcome},
+          'automated', ${JSON.stringify({ source: 'guard', domain: input.domain, simulated: true })}::jsonb,
+          ${at}, ${at}
+        )
+      `;
+      await tx`
+        INSERT INTO incident_events (workspace_id, incident_id, event_type, payload, created_at)
+        VALUES (${DEMO_WORKSPACE_ID}, ${incident.id}, 'outcome_recorded', ${JSON.stringify({ action: input.action, outcome: input.outcome, domain: input.domain })}::jsonb, ${at})
+      `;
+      await tx`
+        INSERT INTO audit_events (workspace_id, actor_type, action, resource_type, resource_id, event)
+        VALUES (${DEMO_WORKSPACE_ID}, 'agent', 'guard.outcome_recorded', 'incident', ${incident.id}, ${JSON.stringify({ domain: input.domain, subject: input.subject, version: input.context.version, signature: input.context.signature, action: input.action, outcome: input.outcome })}::jsonb)
+      `;
+      await tx`
+        INSERT INTO outbox_events (workspace_id, aggregate_type, aggregate_id, event_type, payload)
+        VALUES (${DEMO_WORKSPACE_ID}, 'incident', ${incident.id}, 'guard.outcome_recorded', ${JSON.stringify({ action: input.action, outcome: input.outcome })}::jsonb)
       `;
     });
   }

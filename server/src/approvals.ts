@@ -22,7 +22,7 @@ import type { GuardDomain, GuardEnv, PolicyRule } from './types.js';
  */
 
 export type ApprovalDecision = 'approve' | 'deny';
-export type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired';
+export type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired' | 'revoked';
 
 /** Why the escalation happened: a policy rule, or memory alone. */
 export type ApprovalRule = PolicyRule | 'memory';
@@ -44,14 +44,21 @@ export interface ApprovalEntry {
   reason: string;
   at: string;
   status: ApprovalStatus;
+  /** When a still-pending approval will expire (24 hours after creation). */
+  expiresAt?: string;
   decidedBy?: string;
   decidedAt?: string;
   decisionReason?: string;
+  /** Set once the approval authorized one simulated execution (single use). */
+  consumedAt?: string;
+  executionId?: string;
+  revokedBy?: string;
+  revokedAt?: string;
 }
 
 export type DecideResult =
   | { ok: true; entry: ApprovalEntry }
-  | { ok: false; error: 'not-found' | 'already-decided' };
+  | { ok: false; error: 'not-found' | 'already-decided' | 'mismatch' | 'expired' | 'not-approved' | 'already-consumed' };
 
 export interface DecideInput {
   decision: ApprovalDecision;
@@ -86,7 +93,14 @@ export class ApprovalQueue {
     if (existing) return existing;
 
     const id = `apr_${(++this.seq).toString().padStart(5, '0')}`;
-    const entry: ApprovalEntry = { id, at: input.at ?? new Date().toISOString(), status: 'pending', ...input };
+    const at = input.at ?? new Date().toISOString();
+    const entry: ApprovalEntry = {
+      id,
+      at,
+      status: 'pending',
+      expiresAt: new Date(Date.parse(at) + APPROVAL_TTL_MS).toISOString(),
+      ...input,
+    };
     this.entries.push(entry);
     return entry;
   }
@@ -119,6 +133,43 @@ export class ApprovalQueue {
     entry.decidedBy = input.approver;
     entry.decidedAt = input.at ?? new Date().toISOString();
     entry.decisionReason = input.reason;
+    return { ok: true, entry };
+  }
+
+  /** Revoke a pending or approved approval. Approved, unconsumed approvals only. */
+  revoke(id: string, input: { approver: string; reason: string; at?: string }): DecideResult {
+    this.expireStale();
+    const entry = this.entries.find((item) => item.id === id);
+    if (!entry) return { ok: false, error: 'not-found' };
+    if ((entry.status !== 'pending' && entry.status !== 'approved') || entry.consumedAt) {
+      return { ok: false, error: 'already-decided' };
+    }
+    entry.status = 'revoked';
+    entry.revokedBy = input.approver;
+    entry.revokedAt = input.at ?? new Date().toISOString();
+    entry.decisionReason = input.reason;
+    return { ok: true, entry };
+  }
+
+  /**
+   * Single-use authorization: an approved, unconsumed approval can authorize
+   * exactly one execution whose subject/version/signature/action all match.
+   */
+  authorizeExecution(
+    id: string,
+    request: { subject: string; version: string; signature: string; action: string },
+    executionId: string,
+    now = Date.now(),
+  ): DecideResult {
+    this.expireStale(now);
+    const entry = this.entries.find((item) => item.id === id);
+    if (!entry) return { ok: false, error: 'not-found' };
+    if (entry.status !== 'approved' || entry.consumedAt) return { ok: false, error: 'already-decided' };
+    if (entry.subject !== request.subject || entry.version !== request.version || entry.signature !== request.signature || entry.action !== request.action) {
+      return { ok: false, error: 'mismatch' };
+    }
+    entry.consumedAt = new Date(now).toISOString();
+    entry.executionId = executionId;
     return { ok: true, entry };
   }
 

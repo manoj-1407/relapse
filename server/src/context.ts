@@ -25,6 +25,8 @@ export class Context {
    * visitors never read each other's incident history from PostgreSQL.
    */
   readonly sessionKey: string;
+  /** Scope that isolates approval rows between the operator and visitors. */
+  readonly approvalScope: string;
   private readonly sandboxBase: string | null;
   private generation = 0;
   private queue: Promise<unknown> = Promise.resolve();
@@ -36,9 +38,11 @@ export class Context {
     /** Shared pool supplied by the root context; sandboxes never own a pool. */
     database?: Database | null;
     sessionKey?: string;
+    approvalScope?: string;
   } = {}) {
     this.memory = opts.sandbox?.memory ?? getMemory();
     this.sessionKey = opts.sessionKey ?? (opts.sandbox ? `visitor:${opts.sandbox.visitor}` : 'public-demo');
+    this.approvalScope = opts.approvalScope ?? (opts.sandbox ? `visitor:${opts.sandbox.visitor}` : 'operator');
     const injected = opts.database !== undefined;
     this.database = injected
       ? opts.database ?? null

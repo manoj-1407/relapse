@@ -630,7 +630,7 @@ export interface Policy {
 }
 
 export type ApprovalDecision = 'approve' | 'deny'
-export type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired'
+export type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired' | 'revoked'
 export type ApprovalRule = PolicyRule | 'memory'
 
 export interface ApprovalEntry {
@@ -646,9 +646,15 @@ export interface ApprovalEntry {
   reason: string
   at: string
   status: ApprovalStatus
+  expiresAt?: string
   decidedBy?: string
   decidedAt?: string
   decisionReason?: string
+  /** Set once this approval authorized one simulated execution (single use). */
+  consumedAt?: string
+  executionId?: string
+  revokedBy?: string
+  revokedAt?: string
 }
 
 /* ── Agent Guard: guard one action, then record what happened ─────────────── */

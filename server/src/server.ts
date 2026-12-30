@@ -562,10 +562,15 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
             censor: '[redacted]',
           },
         };
+  // TRUST_PROXY=1 means one reverse proxy (Render) sits in front of the app.
+  // Trust only that directly connected hop, so req.ip is the address the proxy
+  // appended to X-Forwarded-For. A client-supplied X-Forwarded-For value cannot
+  // change req.ip, which keeps the per-IP rate limits effective.
+  const trustProxyHop = process.env.TRUST_PROXY === '1' ? (_address: string, hop: number): boolean => hop === 0 : false;
   const app = Fastify({
     logger,
     bodyLimit: 64 * 1024,
-    trustProxy: process.env.TRUST_PROXY === '1',
+    trustProxy: trustProxyHop,
     // Bounded connection and request lifetimes. The longest legitimate request
     // is a streamed incident decision, which the client aborts at 60 seconds.
     requestTimeout: 120_000,

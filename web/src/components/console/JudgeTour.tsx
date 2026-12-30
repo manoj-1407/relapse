@@ -153,6 +153,9 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDivElement | null>(null)
   const runToken = useRef(0)
   const cache = useRef<Map<number, StepRun>>(new Map())
+  // Bank written by the most recent scenario step, so Reflect and Live proof
+  // inspect the memory the story just produced rather than an empty bank.
+  const storyBank = useRef<string | null>(null)
   const jobIds = useRef<Record<string, string>>(initial?.jobs ?? {})
   const jobStarts = useRef<Map<number, Promise<ScenarioJobSnapshot>>>(new Map())
   const indexRef = useRef(index)
@@ -337,11 +340,11 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
       return { kind: 'redteam', data }
     }
     if (stepDef.kind === 'lessons') {
-      const data = await api.lessons()
+      const data = await api.lessons(storyBank.current ?? undefined)
       if (signal.aborted) throw new Error('Cancelled.')
       return { kind: 'lessons', data }
     }
-    const data = await api.proof()
+    const data = await api.proof(storyBank.current ?? undefined)
     if (signal.aborted) throw new Error('Cancelled.')
     return { kind: 'proof', data }
   }, [followJob, mode, persistJobs, recording, startScenarioJobFor])
@@ -353,6 +356,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
     abortRef.current?.abort()
     const cached = cache.current.get(stepIndex)
     if (cached) {
+      if (cached.kind === 'scenario' && cached.data.bank) storyBank.current = cached.data.bank
       setRun(cached)
       setError(null)
       setLoading(false)
@@ -379,6 +383,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
             if (token === runToken.current) setProgress(snapshot)
           })
           if (token !== runToken.current) return
+          if (result.kind === 'scenario' && result.data.bank) storyBank.current = result.data.bank
           cache.current.set(stepIndex, result)
           setRun(result)
           return
@@ -460,6 +465,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   const startFresh = useCallback((nextMode: TourMode) => {
     abortRef.current?.abort()
     cache.current.clear()
+    storyBank.current = null
     setRun(null)
     setError(null)
     setProgress(null)

@@ -165,7 +165,7 @@ export const api = {
   login: (email: string, password: string) => post<{ authenticated: boolean; email: string }>('/api/auth/login', { email, password }),
   logout: () => post<{ authenticated: boolean }>('/api/auth/logout', {}),
   config: () => get<RuntimeConfig>('/api/config'),
-  proof: () => get<ProofReport>('/api/proof'),
+  proof: (bank?: string) => get<ProofReport>(`/api/proof${bank ? `?bank=${encodeURIComponent(bank)}` : ''}`),
   catalog: () => get<Catalog>('/api/catalog'),
   scenarios: () => get<ScenarioMeta[]>('/api/scenarios'),
   repeatbench: () => get<RepeatBenchLeaderboard>('/api/repeatbench'),
@@ -186,7 +186,7 @@ export const api = {
   decideApproval: (body: { id: string; decision: 'approve' | 'deny'; approver: string; reason: string }) =>
     post<{ ok: boolean; entry: ApprovalEntry }>('/api/approvals/decide', body),
   session: () => get<Session>('/api/session'),
-  lessons: () => get<Lessons>('/api/lessons'),
+  lessons: (bank?: string) => get<Lessons>(`/api/lessons${bank ? `?bank=${encodeURIComponent(bank)}` : ''}`),
   incident: (spec: IncidentSpec) => post<IncidentResponse>('/api/incident', spec),
   postmortem: (body: { serviceId: string; text: string }) =>
     post<{ ok: boolean; serviceId: string; redacted: number }>('/api/postmortem', body),

@@ -27,13 +27,39 @@ describe('live proof (unit)', () => {
 
 describe('GET /api/proof', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
+  let ctx: Context;
 
   beforeAll(async () => {
-    app = await buildServer(new Context());
+    ctx = new Context();
+    app = await buildServer(ctx);
   });
 
   afterAll(async () => {
     await app.close();
+  });
+
+  it('accepts a bank from its own scenario run and rejects any other bank', async () => {
+    const own = await app.inject({ method: 'GET', url: `/api/proof?bank=${ctx.bank}-on-123` });
+    expect(own.statusCode).toBe(200);
+    expect(own.json().bank).toBe(`${ctx.bank}-on-123`);
+
+    const foreign = await app.inject({ method: 'GET', url: '/api/proof?bank=visitor-other-bank' });
+    expect(foreign.statusCode).toBe(403);
+    const traversal = await app.inject({ method: 'GET', url: '/api/proof?bank=../other' });
+    expect(traversal.statusCode).toBe(403);
+    // /api/lessons is auth-gated first, so an unauthenticated caller gets 401.
+    const lessonsForeign = await app.inject({ method: 'GET', url: '/api/lessons?bank=visitor-other-bank' });
+    expect([401, 403]).toContain(lessonsForeign.statusCode);
+  });
+
+  it('a scenario run reports the bank it wrote to', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/scenario', payload: { id: 'migration' } });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { bank?: string };
+    expect(body.bank).toBeTruthy();
+    expect(body.bank?.startsWith(`${ctx.bank}-`)).toBe(true);
+    const proof = await app.inject({ method: 'GET', url: `/api/proof?bank=${encodeURIComponent(body.bank ?? '')}` });
+    expect(proof.statusCode).toBe(200);
   });
 
   it('is public and reports the configured backend honestly', async () => {

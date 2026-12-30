@@ -632,9 +632,9 @@ export class Relapse {
   }
 
   /** Ask Hindsight to reflect on everything on-call has learned so far. */
-  async lessons(): Promise<{ text: string; basedOn: string[] }> {
+  async lessons(bank?: string): Promise<{ text: string; basedOn: string[] }> {
     return this.memory.reflect(
-      this.bank,
+      bank ?? this.bank,
       'What has on-call learned about which fixes work or fail, and on which service versions? Summarise the patterns. Respond in English.',
       'English-language SRE operator console. Respond in English regardless of memory content language.',
     );

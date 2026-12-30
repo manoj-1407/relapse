@@ -229,6 +229,8 @@ export interface ScenarioRun {
   story: string
   off: RunBundle
   on: RunBundle
+  /** Bank the memory-backed timeline wrote to (used to reflect on this run). */
+  bank?: string
   generatedAt: string
 }
 

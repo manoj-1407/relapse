@@ -111,8 +111,11 @@ const redteam = await runSingle('/api/redteam', {
   method: 'POST',
   body: JSON.stringify({ serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v1' }),
 });
-const lessons = await runSingle('/api/lessons');
-const proof = await runSingle('/api/proof');
+// Reflect and prove against the bank the onboarding run actually wrote to.
+const storyBank = onboarding.result?.bank;
+const bankQuery = storyBank ? `?bank=${encodeURIComponent(storyBank)}` : '';
+const lessons = await runSingle(`/api/lessons${bankQuery}`);
+const proof = await runSingle(`/api/proof${bankQuery}`);
 
 const capturedAt = new Date().toISOString();
 const date = capturedAt.slice(0, 10);

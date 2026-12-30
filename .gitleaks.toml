@@ -7,7 +7,7 @@
 [extend]
 useDefault = true
 
-[[allowlists]]
+[allowlist]
 description = "Synthetic test material and documentation samples"
 paths = [
   '''server/test/''',

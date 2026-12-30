@@ -8,6 +8,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Late GET responses cannot repopulate the cache after logout.** The web API
+  cache now bumps an epoch on every clear, so a request started before sign-out
+  cannot write its response into the next session's cache. A Node regression
+  test covers the race.
+- **Streaming incident submissions are idempotent.** `/api/incident/stream`
+  accepts the same optional `Idempotency-Key` as `/api/incident`. A completed
+  retry replays status 200 `text/event-stream` with the stored `off`, `on` and
+  `done` frames and `idempotent-replayed: true`; conflict and in-progress
+  retries return JSON 409 before the stream starts. Streams without a key keep
+  creating one incident per call.
+- **Crash-interrupted idempotency claims recover.** A `processing` claim is a
+  3-minute lease; a retry takes over an aged claim in one atomic update. Failed
+  business steps release the key. Durable incident and outcome rows use the
+  idempotency token as a dedupe key, so a retry after a completion failure
+  keeps one durable record. Completion failures no longer release the claim.
+- **`POST /api/scenario` marks its output.** The response now includes
+  `simulated: true` alongside the scripted run.
 - **Browser suite no longer trips the production write limiter.** The e2e
   servers run with `RELAPSE_BENCHMARK=1` (which only skips the per-IP
   shedder and public demo limits), and the expired-session test dispatches its
@@ -32,6 +49,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Production-equivalent rate limiter tests.** A separate integration suite
+  runs with the limiter enabled and checks legitimate traffic, the per-IP 429
+  with `retry-after`, rejected writes not being stored, and the public scenario
+  and demo limits.
 - **Idempotent incident and outcome writes.** `POST /api/incident` and
   `POST /api/outcome` accept an optional `Idempotency-Key` header. Same key and
   body replays the first response (`idempotent-replayed: true`); a different

@@ -133,8 +133,13 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
 
 ## Final verification pass (before release)
 
-- [x] Idempotency keys on `POST /api/incident` and `POST /api/outcome`: offline tests (6) and real PostgreSQL replay/concurrency/new-pool test
-- [x] Embedded PostgreSQL suite: 16/16 (schema/RLS, approvals, timelines, visitor-session restart, idempotency, query plans)
+- [x] Idempotency keys on `POST /api/incident`, `POST /api/incident/stream` and `POST /api/outcome`: offline tests (10) and real PostgreSQL replay/concurrency/new-pool/stale-lease/dedupe tests
+- [x] Idempotency integrity: atomic claim, concurrent retries execute once, failed writes release the key, stale processing claims are reclaimed after a 3-minute lease, durable rows stay single on retry, replays keep the stored status and body
+- [x] Production-equivalent rate-limiter tests (`server/test/rate-limit.test.ts`): legitimate traffic, per-IP 429 + `retry-after: 60`, rejected write not stored, public scenario (5/10 min) and demo (6/10 min) limits, with the limiter enabled
+- [x] `POST /api/scenario` returns `simulated: true`
+- [x] Auth cache epoch: a GET started before `clearApiCache()` cannot repopulate the cache after logout (`server/test/web-cache.test.ts`)
+- [x] Embedded PostgreSQL suite: 17/17 (schema/RLS, approvals, timelines, visitor-session restart, idempotency integrity, query plans)
+- [x] Unit/API suite: 280 passed, 17 skipped (PostgreSQL-only)
 - [x] Query plans use `incidents_workspace_recent_idx`, `audit_events_timeline_idx` and `remediation_outcomes_incident_idx` with 1,200 seeded rows and `ANALYZE` (`server/test/pg-performance.test.ts`)
 - [x] Core Web Vitals measured on the production build: all measured pages LCP < 2.5 s, CLS < 0.1 (lab, local; INP not measured) — numbers in `docs/ui-refinement.md`
 - [x] Route audit: 43 routes × 2 widths (86 visits), no page errors, no horizontal scroll, every route has content; unknown path shows 404

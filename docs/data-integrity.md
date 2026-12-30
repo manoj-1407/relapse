@@ -59,7 +59,7 @@ When PostgreSQL is not online, the following state is process-local:
 - The API rate-limit counters
 - The human approval queue (pending approvals expire after 24 hours)
 
-Without PostgreSQL, a restart or a second service instance resets session history, approvals and audit records, and a visitor cookie that lands on another instance sees an empty sandbox. With PostgreSQL online, session history, decisions, outcomes, approvals, audit events and incident timelines share the same database while Hindsight stays the semantic memory layer. Rate-limit counters always remain in-process. The durable approval, audit and history paths have been verified against a real ephemeral PostgreSQL server (`npm run test:postgres:embedded`), not yet against the production database.
+Without PostgreSQL, a restart or a second service instance resets session history, approvals and audit records, and a visitor cookie that lands on another instance sees an empty sandbox. With PostgreSQL online, session history, decisions, outcomes, approvals, audit events and incident timelines share the same database while Hindsight stays the semantic memory layer. Rate-limit counters always remain in-process; the production deployment runs one instance, so no shared store is needed. With `TRUST_PROXY=1`, the per-client limits use only the right-most `X-Forwarded-For` entry, which the reverse proxy appends, and ignore client-supplied entries. A global per-endpoint limit (300 writes per minute, 60 login attempts per 15 minutes) does not depend on the client identity at all. The durable approval, audit and history paths have been verified against a real ephemeral PostgreSQL server (`npm run test:postgres:embedded`), not yet against the production database.
 
 ## Production data foundation
 

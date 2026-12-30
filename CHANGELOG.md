@@ -10,8 +10,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Watch Story no longer times out or skips steps.** A live scenario run
   returned HTTP 502 at the ~30 s Render proxy limit, and the tour's 15 s timer
-  then offered to skip the step. Scenario runs now execute as resumable
-  server-side jobs (`POST /api/scenario/jobs`, `POST /api/demo/jobs`,
+  then offered to skip the step. Verified live on `60df956`: job start 261 ms,
+  40 streamed progress events (first at 1.07 s), completion at 135.7 s with no
+  timeout, repeats 1 → 0; red-team call 12.6 s → 7.4 s. Scenario runs now
+  execute as resumable server-side jobs (`POST /api/scenario/jobs`, `POST /api/demo/jobs`,
   `GET /api/scenario/jobs/:id`, `GET /api/scenario/jobs/:id/events`). Clients
   stream per-incident progress, reconnect or poll if the stream drops, and a
   reload resumes the current step because the step index and job ids are saved.

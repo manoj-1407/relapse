@@ -28,7 +28,7 @@ Status date: 2026-12-30. Live host: `https://relapse-k19v.onrender.com`
 | Multi-user workspaces | PARTIAL | Per-visitor sandbox isolation (own bank, session, approval scope, jobs) is implemented and tested. Shared team/organisation workspaces with roles are not part of this release. |
 | Monitoring integrations | PARTIAL | `POST /api/ingest/:source` maps generic, Alertmanager and PagerDuty payloads to incidents; mapping is verified in `ingest.test.ts`; no live PagerDuty/Alertmanager connection is configured. |
 | Benchmarking against a stateless agent | VERIFIED | RepeatBench harness and committed leaderboard (`/api/repeatbench`), coding-agent comparison, scenario comparison. |
-| Watch Story reliable from start to finish | FIXED IN THIS BRANCH — NOT YET VERIFIED LIVE | Root cause: live scenario run takes longer than the 30 s Render proxy timeout (one live call returned 502 at 30.1 s) and `/api/redteam` took 12.6 s against a 15 s client timeout. Fix: scenario steps run as resumable server jobs with streamed progress (`POST /api/scenario/jobs`, `GET /api/scenario/jobs/:id`, `.../events`), the tour has no auto-skip and no short timeout, transient failures retry with bounded backoff, and the current step resumes after reload. Server tests pass; live check is pending deployment. |
+| Watch Story reliable from start to finish | VERIFIED (live, commit `60df956`, 2026-12-30) | Root cause: live scenario run took longer than the 30 s Render proxy timeout (one live call returned 502 at 30.1 s) and `/api/redteam` took 12.6 s against a 15 s client timeout. Fix: scenario steps run as resumable server jobs with streamed progress (`POST /api/scenario/jobs`, `GET /api/scenario/jobs/:id`, `.../events`), the tour has no auto-skip and no short timeout, transient failures retry with bounded backoff, and the current step resumes after reload. Live check: job started in 261 ms (HTTP 202), SSE streamed 40 progress events (first at 1.07 s) and finished in 135.7 s with no timeout, both timelines reported, `simulated: true`, repeats 1 → 0, resolved 17 → 19; polling the job returned the same result; `/api/redteam` now 7.4 s. Browser e2e passed in CI (`verify`); the local VM could not launch Chromium (missing `libglib-2.0.so.0`). |
 
 ## Watch Story / workflow reliability work in this branch
 
@@ -57,7 +57,7 @@ benchmark.
 | Memory retrieval | < 2 s | Live `/api/proof` 1.1 s; `/api/lessons` 3.7 s (single probes, 2026-12-30). |
 | Initial streaming feedback | < 1 s | SSE `/api/incident/stream` sends a stage frame before the first model call; scenario job streaming starts with an immediate state + progress replay. |
 | Complete AI reasoning | < 15 s normally | Live red-team call 12.6 s before parallelisation; live scenario exceeded 30 s and was the defect fixed by background jobs. |
-| Watch Story | No unrecoverable timeout or lost progress | Fixed in code; live verification pending deploy. |
+| Watch Story | No unrecoverable timeout or lost progress | Live on `60df956`: start 261 ms, first progress 1.07 s, complete run 135.7 s, 40 progress events, no timeout, no skipped step. Still long because live model and Hindsight calls dominate; progress is visible and resumable. |
 
 ## Remaining blockers
 

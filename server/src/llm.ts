@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import { config } from './config.js';
 import { GateOpenError, llmGate } from './gate.js';
 import { redact } from './redact.js';
+import { timed } from './timing.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -104,7 +105,7 @@ export async function chatJson(prompt: string, temperature = 0.2): Promise<{ raw
       for (const model of models) {
         for (let attempt = 0; attempt < 2; attempt += 1) {
           try {
-            const response = await openai().chat.completions.create({
+            const response = await timed(`llm.provider.${model}`, () => openai().chat.completions.create({
               model,
               temperature,
               response_format: { type: 'json_object' },
@@ -112,7 +113,7 @@ export async function chatJson(prompt: string, temperature = 0.2): Promise<{ raw
                 { role: 'system', content: 'You are a JSON-only assistant. Respond only in English. Do not add commentary outside of the JSON.' },
                 { role: 'user', content: prompt },
               ],
-            });
+            }));
             return { raw: response.choices[0]?.message?.content ?? '{}', tokens: response.usage?.total_tokens ?? 0, model };
           } catch {
             if (attempt === 0) await sleep(backoff(300, attempt));
@@ -137,11 +138,11 @@ export async function chooseAction(ctx: LlmContext): Promise<LlmChoice> {
   try {
     // Queue behind the gate so a burst of judges cannot stampede the provider,
     // and short-circuit to the deterministic policy when the breaker is open.
-    const choice = await llmGate.run(async () => {
+    const choice = await timed('llm.chooseAction', () => llmGate.run(async () => {
       for (const model of models) {
         for (let attempt = 0; attempt < 2; attempt += 1) {
           try {
-            const response = await openai().chat.completions.create({
+            const response = await timed(`llm.provider.${model}`, () => openai().chat.completions.create({
               model,
               temperature: 0.2,
               response_format: { type: 'json_object' },
@@ -149,7 +150,7 @@ export async function chooseAction(ctx: LlmContext): Promise<LlmChoice> {
                 { role: 'system', content: 'You are an on-call SRE decision engine. Respond only in English. Return only valid JSON.' },
                 { role: 'user', content: prompt },
               ],
-            });
+            }));
             const raw = response.choices[0]?.message?.content ?? '{}';
             const data = JSON.parse(raw) as { action?: string; reason?: string };
             const action = data.action ?? '';
@@ -172,7 +173,7 @@ export async function chooseAction(ctx: LlmContext): Promise<LlmChoice> {
         }
       }
       throw new Error('decision model unavailable');
-    });
+    }));
 
     if (!choice) return { ...offlineChoose(ctx, 'fallback'), redactions };
     llmGate.recordSuccess();

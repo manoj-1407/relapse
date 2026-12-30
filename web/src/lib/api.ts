@@ -128,6 +128,12 @@ const get = <T,>(path: string) => request<T>(path)
 const post = <T,>(path: string, body: unknown, timeoutMs = 30_000) =>
   request<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}) }, timeoutMs)
 
+export interface ScenarioJobTiming {
+  totalMs: number
+  operations: Record<string, { count: number; totalMs: number; maxMs: number; errors: number }>
+  slowest: Array<{ name: string; startMs: number; ms: number; ok: boolean }>
+}
+
 export interface ScenarioJobSnapshot {
   id: string
   scenarioId: string
@@ -142,7 +148,10 @@ export interface ScenarioJobSnapshot {
     serviceId?: string
     signatureId?: string
     version?: string
+    decision?: { action: string; source: string; verdict: string; ok: boolean; repeatedMistake: boolean }
   } | null
+  firstDecisionMs?: number | null
+  timing?: ScenarioJobTiming
   createdAt: number
   finishedAt: number | null
   error: string | null
@@ -193,6 +202,7 @@ export const api = {
   startDemoJob: (scenarioId: string) =>
     request<ScenarioJobSnapshot>('/api/demo/jobs', { method: 'POST', body: JSON.stringify({ scenarioId }) }, 30_000),
   scenarioJob: (jobId: string) => get<ScenarioJobSnapshot>(`/api/scenario/jobs/${encodeURIComponent(jobId)}`),
+  tourRecording: () => get<TourRecording>('/api/tour/recording'),
   defineDirective: (body: { name: string; content: string; priority?: number }) =>
     post<Directive>('/api/directives', body),
   publishRunbook: (body: { serviceId: string; signatureId?: string }) =>
@@ -204,6 +214,23 @@ export interface CodingRecording {
   recorded: true
   file: string
   demo: CodingDemo
+}
+
+export interface TourRecording {
+  recorded: true
+  file: string
+  capturedAt: string
+  commit: string
+  model: string
+  memoryMode: string
+  note: string
+  steps: {
+    'scenario-migration'?: ScenarioRun
+    'scenario-onboarding'?: ScenarioRun
+    redteam?: RedTeamReport
+    lessons?: Lessons
+    proof?: ProofReport
+  }
 }
 
 export interface StreamHandlers {

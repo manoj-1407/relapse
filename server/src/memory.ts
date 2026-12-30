@@ -1,5 +1,6 @@
 import { HindsightClient } from '@vectorize-io/hindsight-client';
 import { config } from './config.js';
+import { timed } from './timing.js';
 import type { Directive, MentalModel, Outcome, RecalledMemory } from './types.js';
 
 export interface RetainOptions {
@@ -178,7 +179,7 @@ class HindsightMemory implements MemoryBackend {
   async ensureBank(bankId: string): Promise<void> {
     if (this.banks.has(bankId)) return;
     try {
-      await this.client.createBank(bankId, {
+      await timed('hindsight.createBank', () => this.client.createBank(bankId, {
         reflectMission:
           'You are the long-term memory of an on-call SRE agent. Track which remediation actions were verified to work ' +
           'or fail, for which failure signature, on which service version, and why. ' +
@@ -194,7 +195,7 @@ class HindsightMemory implements MemoryBackend {
         enableGraphRetrieval: true,
         enableTemporalRetrieval: true,
         enableReranking: true,
-      });
+      }));
     } catch (error) {
       const value = error as { status?: number; statusCode?: number; response?: { status?: number }; message?: string };
       const status = value.status ?? value.statusCode ?? value.response?.status;
@@ -206,13 +207,13 @@ class HindsightMemory implements MemoryBackend {
 
   async probe(bankId: string): Promise<MemoryProbe | null> {
     await this.ensureBank(bankId);
-    const [version, memories, observations, directives, models] = await Promise.all([
+    const [version, memories, observations, directives, models] = await timed('hindsight.probe', () => Promise.all([
       this.client.getVersion(),
       this.client.listMemories(bankId, { limit: 1 }),
       this.client.listMemories(bankId, { limit: 1, type: 'observation' }),
       this.client.listDirectives(bankId, { limit: 1 }),
       this.client.listMentalModels(bankId, { limit: 1, excludePages: true }),
-    ]);
+    ]));
     const features = Object.entries(asRecord(version.features))
       .filter(([, enabled]) => enabled === true)
       .map(([name]) => name)
@@ -229,45 +230,45 @@ class HindsightMemory implements MemoryBackend {
 
   async retain(bankId: string, text: string, opts: RetainOptions = {}): Promise<void> {
     await this.ensureBank(bankId);
-    await this.client.retain(bankId, text, {
+    await timed('hindsight.retain', () => this.client.retain(bankId, text, {
       context: opts.context,
       tags: opts.tags,
       metadata: opts.metadata as Record<string, string> | undefined,
       timestamp: opts.timestamp,
       observationScopes: opts.observationScopes,
       async: false,
-    });
+    }));
   }
 
   async recall(bankId: string, query: string, opts: RecallOptions = {}): Promise<RecalledMemory[]> {
     await this.ensureBank(bankId);
     const limit = opts.limit ?? 12;
-    const res = await this.client.recall(bankId, query, {
+    const res = await timed('hindsight.recall', () => this.client.recall(bankId, query, {
       tags: opts.tags,
       tagsMatch: 'any',
       maxTokens: limit * 96,
       budget: opts.budget ?? 'mid',
-    });
+    }));
     const rows = res.results.map((row) => toRecalled(row));
     return rows.filter((r) => matchesTags(r, opts.tags ?? [])).slice(0, limit);
   }
 
   async observations(bankId: string, tags: string[] = [], limit = 25): Promise<RecalledMemory[]> {
     await this.ensureBank(bankId);
-    const res = await this.client.recall(bankId, tags.join(' ') || 'what remediation actions work or fail', {
+    const res = await timed('hindsight.observations', () => this.client.recall(bankId, tags.join(' ') || 'what remediation actions work or fail', {
       types: ['observation'],
       includeSourceFacts: true,
       tags,
       tagsMatch: 'any',
       maxTokens: limit * 160,
       budget: 'mid',
-    });
+    }));
     return res.results.map((row) => toRecalled(row)).filter((r) => matchesTags(r, tags)).slice(0, limit);
   }
 
   async reflect(bankId: string, query: string, context?: string): Promise<{ text: string; basedOn: string[] }> {
     await this.ensureBank(bankId);
-    const res = await this.client.reflect(bankId, query, { budget: 'low', context, includeFacts: true });
+    const res = await timed('hindsight.reflect', () => this.client.reflect(bankId, query, { budget: 'low', context, includeFacts: true }));
     const source = res.based_on;
     const items = Array.isArray(source) ? source : source && typeof source === 'object' ? Object.values(asRecord(source)) : [];
     const basedOn = items.map((item) => typeof item === 'string' ? item : item && typeof item === 'object' ? String(asRecord(item).text ?? asRecord(item).id ?? JSON.stringify(item)) : String(item));
@@ -276,12 +277,12 @@ class HindsightMemory implements MemoryBackend {
 
   async list(bankId: string, limit = 200, opts: ListOptions = {}): Promise<RecalledMemory[]> {
     await this.ensureBank(bankId);
-    const res = await this.client.listMemories(bankId, {
+    const res = await timed('hindsight.list', () => this.client.listMemories(bankId, {
       limit,
       offset: opts.offset ?? 0,
       tags: opts.tags,
       tagsMatch: opts.tags?.length ? 'all_strict' : undefined,
-    });
+    }));
     return (res.items ?? []).map((row) => toRecalled(row));
   }
 

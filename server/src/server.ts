@@ -31,6 +31,8 @@ import { loadLeaderboard } from './repeatbench.js';
 import { loadSampleExport, parseIncidentExport, replayIncidents } from './replay.js';
 import type { ReplayAssumptions } from './replay.js';
 import { allScenarios, scenarioById } from './scenarios.js';
+import { loadTourRecording, tourRecordingFile } from './tour-recording.js';
+import { newTiming, runWithTiming, type Timing } from './timing.js';
 import { datasetSummary, loadDataset } from './dataset.js';
 import type { IncidentSpec, ScenarioDef } from './scenarios.js';
 import type { GuardDomain, GuardOutcome, GuardRequest, ScenarioRun } from './types.js';
@@ -560,7 +562,12 @@ interface ScenarioJob {
     serviceId?: string;
     signatureId?: string;
     version?: string;
+    decision?: { action: string; source: string; verdict: string; ok: boolean; repeatedMistake: boolean };
   } | null;
+  /** Milliseconds from job start until the first incident decision was ready. */
+  firstDecisionMs?: number;
+  /** Per-operation timing for this run (no prompts, memories or secrets). */
+  timing: Timing;
   result?: ScenarioRun & { simulated: true; demo?: boolean };
   error?: string;
   createdAt: number;
@@ -626,6 +633,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     }
   });
   const requests = new Map<string, number[]>();
+  const rateLimited = new WeakSet<FastifyRequest>();
   const scenarioRequests = new Map<string, number[]>();
   const demoRequests = new Map<string, number[]>();
   const codingRequests = new Map<string, number[]>();
@@ -729,6 +737,56 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const message = expose ? (err.message || 'request failed') : 'internal server error';
     return reply.code(statusCode).send({ error: message, requestId: request.id });
   });
+  /**
+   * Per-client + global write rate limiter for mutating API requests. Returns
+   * false after sending 429 (with retry-after) when the caller is over budget.
+   * It is enforced for most POST routes by the global onRequest hook below and
+   * called directly at the top of the execution boundary handler
+   * (`POST /api/execute`), so the route that performs the authorization check
+   * also performs its own rate-limit check.
+   */
+  const rateLimit = (request: FastifyRequest, reply: FastifyReply): boolean => {
+    // Idempotent per request: the onRequest hook checks before auth, and
+    // POST /api/execute calls it again at the handler so the counted check and
+    // the authorization share one code path. A request is counted once.
+    if (rateLimited.has(request)) return true;
+    // Skipped under RELAPSE_BENCHMARK so a single-host load test can measure
+    // serving capacity: a real crowd arrives from many distinct IPs, so one IP
+    // is not a fair stand-in for the shedder.
+    if (request.method !== 'POST' || process.env.RELAPSE_BENCHMARK === '1') return true;
+    const path = request.url.split('?')[0] ?? '';
+    const now = Date.now();
+    const key = clientIdentity(request);
+    const routeKey = `${request.method} ${path}`;
+    const recent = (requests.get(key) ?? []).filter((timestamp) => now - timestamp < 60_000);
+    if (recent.length >= 30) {
+      reply.header('retry-after', '60');
+      reply.code(429).send({ error: 'rate limit exceeded; retry in one minute' });
+      return false;
+    }
+    // Secondary global endpoint limit, independent of any client-supplied
+    // identity header. It bounds total throughput even if per-client keys are
+    // shared or cannot be derived. Single Render instance: counters are
+    // process-local, like the per-client limits.
+    const globalRecent = (globalRequests.get(routeKey) ?? []).filter((timestamp) => now - timestamp < 60_000);
+    if (globalRecent.length >= 300) {
+      reply.header('retry-after', '60');
+      reply.code(429).send({ error: 'global rate limit exceeded; retry in one minute' });
+      return false;
+    }
+    recent.push(now);
+    globalRecent.push(now);
+    requests.set(key, recent);
+    globalRequests.set(routeKey, globalRecent);
+    if (requests.size > 5000) {
+      for (const [ip, timestamps] of requests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) requests.delete(ip);
+    }
+    if (globalRequests.size > 500) {
+      for (const [route, timestamps] of globalRequests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) globalRequests.delete(route);
+    }
+    rateLimited.add(request);
+    return true;
+  };
   app.addHook('onRequest', async (request, reply) => {
     const path = request.url.split('?')[0] ?? '';
     // Global kill-switch: when RELAPSE_READONLY=1 every mutating API route is
@@ -737,37 +795,10 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       return reply.code(503).send({ error: 'Relapse is in read-only mode.' });
     }
     if (!path.startsWith('/api/') && path !== '/mcp') return;
-    // The per-IP write rate limiter is skipped under RELAPSE_BENCHMARK so a
-    // single-host load test can measure serving capacity: a real crowd arrives
-    // from many distinct IPs, so one IP is not a fair stand-in for the shedder.
-    if (request.method === 'POST' && process.env.RELAPSE_BENCHMARK !== '1') {
-      const now = Date.now();
-      const key = clientIdentity(request);
-      const routeKey = `${request.method} ${path}`;
-      const recent = (requests.get(key) ?? []).filter((timestamp) => now - timestamp < 60_000);
-      if (recent.length >= 30) {
-        reply.header('retry-after', '60');
-        return reply.code(429).send({ error: 'rate limit exceeded; retry in one minute' });
-      }
-      // Secondary global endpoint limit, independent of any client-supplied
-      // identity header. It bounds total throughput even if per-client keys are
-      // shared or cannot be derived. Single Render instance: counters are
-      // process-local, like the per-client limits.
-      const globalRecent = (globalRequests.get(routeKey) ?? []).filter((timestamp) => now - timestamp < 60_000);
-      if (globalRecent.length >= 300) {
-        reply.header('retry-after', '60');
-        return reply.code(429).send({ error: 'global rate limit exceeded; retry in one minute' });
-      }
-      recent.push(now);
-      globalRecent.push(now);
-      requests.set(key, recent);
-      globalRequests.set(routeKey, globalRecent);
-      if (requests.size > 5000) {
-        for (const [ip, timestamps] of requests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) requests.delete(ip);
-      }
-      if (globalRequests.size > 500) {
-        for (const [route, timestamps] of globalRequests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) globalRequests.delete(route);
-      }
+    // Runs before the auth gate so an unauthenticated caller cannot bypass the
+    // limiter. POST /api/execute calls the same helper again in its handler.
+    if (request.method === 'POST') {
+      if (!rateLimit(request, reply)) return reply;
     }
 
     const protectedPaths = new Set([
@@ -1154,10 +1185,11 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     }
 
     let businessDone = false;
+    const timing = newTiming();
     try {
       // Serialize per session so concurrent submissions get unique, ordered
       // indices and never overwrite each other's persisted snapshot.
-      const { off, on } = await ctx.runExclusive(async () => {
+      const { off, on } = await runWithTiming(timing, () => ctx.runExclusive(async () => {
         const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
         const off = await runIncident(offRuntime, spec, false);
 
@@ -1168,9 +1200,9 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         ctx.session.add(on);
         await ctx.persistSession();
         return { off, on };
-      });
+      }));
 
-      const response = { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode(),
+      const response = { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode(), timing: timing.report(),
       /**
        * Memory context for this run: explains what the memory-backed agent found.
        * On a fresh bank recalled will be 0 — run the same incident after a
@@ -1251,8 +1283,9 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     };
 
     let businessDone = false;
+    const timing = newTiming();
     try {
-      await ctx.runExclusive(async () => {
+      await runWithTiming(timing, () => ctx.runExclusive(async () => {
         if (clientClosed) return;
         send('stage', { stage: 'ingest', label: 'Reading the incident' });
 
@@ -1285,8 +1318,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
           };
           await completeIdem(ctx.approvalScope, operation, idemKey, 200, response);
         }
-        send('done', { metrics: ctx.session.metrics });
-      });
+        send('done', { metrics: ctx.session.metrics, timing: timing.report() });
+      }));
       if (idemKey && !businessDone) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
     } catch (err) {
       if (idemKey && !businessDone) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
@@ -1788,6 +1821,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   // ── Execution boundary. Relapse never runs real remediation; this route only
   //    authorizes a SIMULATED execution and consumes the approval exactly once.
   app.post('/api/execute', async (req, reply) => {
+    if (!rateLimit(req, reply)) return reply;
     const body = (req.body ?? {}) as { approvalId?: unknown; subject?: unknown; version?: unknown; signature?: unknown; action?: unknown; adapter?: unknown };
     const approvalId = typeof body.approvalId === 'string' ? body.approvalId.trim() : '';
     const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
@@ -1944,6 +1978,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     state: job.state,
     total: job.total,
     progress: job.progress,
+    firstDecisionMs: job.firstDecisionMs ?? null,
+    timing: job.timing.report((job.finishedAt ?? Date.now()) - job.createdAt),
     createdAt: job.createdAt,
     finishedAt: job.finishedAt ?? null,
     error: job.error ?? null,
@@ -1967,6 +2003,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       total: scenario.timeline.length,
       state: 'running',
       progress: { phase: 'without-memory', completed: 0, total: scenario.timeline.length },
+      timing: newTiming(),
       createdAt: Date.now(),
       progressLog: [],
       listeners: new Set(),
@@ -1975,7 +2012,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const emit = (event: string, data: unknown) => {
       for (const listener of job.listeners) listener(event, data);
     };
-    void runScenario(deps, scenario, (progress: ScenarioProgress) => {
+    void runWithTiming(job.timing, () => runScenario(deps, scenario, (progress: ScenarioProgress) => {
+      if (job.firstDecisionMs === undefined) job.firstDecisionMs = Date.now() - job.createdAt;
       job.progress = {
         phase: progress.phase,
         completed: progress.completed,
@@ -1983,12 +2021,13 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         serviceId: progress.serviceId,
         signatureId: progress.signatureId,
         version: progress.version,
+        decision: progress.decision,
       };
       const snapshot = jobSnapshot(job);
       job.progressLog.push(snapshot);
       if (job.progressLog.length > 200) job.progressLog.shift();
       emit('progress', snapshot);
-    })
+    }))
       .then((result) => {
         job.result = { ...result, simulated: true, ...(demo ? { demo: true } : {}) };
         job.state = 'done';
@@ -2026,6 +2065,14 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const job = startScenarioJob(scenario, { memory: ctx.memory, baseBank: ctx.bank }, false);
     reply.code(202);
     return jobSnapshot(job);
+  });
+
+  // ── Recorded Watch Story walkthrough (real responses captured once from a
+  //    live deployment; replay makes no API calls and is labelled recorded). ─────
+  app.get('/api/tour/recording', async (_req, reply) => {
+    const found = loadTourRecording();
+    if (!found) return reply.code(404).send({ error: 'no tour walkthrough has been recorded on this deployment yet' });
+    return { ...found.recording, file: tourRecordingFile(found.path) };
   });
 
   app.get('/api/scenario/jobs/:id', async (req, reply) => {

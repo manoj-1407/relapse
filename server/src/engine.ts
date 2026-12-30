@@ -5,9 +5,13 @@ import { Ledger as LedgerClass } from './ledger.js';
 import type { MemoryBackend } from './memory.js';
 import { accumulate, emptyMetrics, finalize, series } from './metrics.js';
 import type { IncidentSpec, ScenarioDef } from './scenarios.js';
-import type { Incident, IncidentResult, Outcome, ScenarioRun, Verdict } from './types.js';
+import { timed } from './timing.js';
+import type { Decision, Incident, IncidentResult, Outcome, ScenarioRun, Verdict } from './types.js';
 
 const mttrOf = (action: string): number => ACTION_BY_ID.get(action)?.mttrMin ?? 5;
+
+/** Upper bound on concurrent stateless decisions inside one scenario run. */
+const STATELESS_CONCURRENCY = 4;
 
 export interface Runtime {
   agent: Relapse;
@@ -15,7 +19,13 @@ export interface Runtime {
   index: number;
 }
 
-export async function runIncident(rt: Runtime, spec: IncidentSpec, useMemory: boolean, dedupeToken?: string): Promise<IncidentResult> {
+export async function runIncident(
+  rt: Runtime,
+  spec: IncidentSpec,
+  useMemory: boolean,
+  dedupeToken?: string,
+  precomputed?: Decision,
+): Promise<IncidentResult> {
   const signature = SIGNATURE_BY_ID.get(spec.signatureId);
   const incident: Incident = {
     serviceId: spec.serviceId,
@@ -24,7 +34,7 @@ export async function runIncident(rt: Runtime, spec: IncidentSpec, useMemory: bo
     symptom: signature?.symptom ?? '',
   };
 
-  const decision = await rt.agent.decide(incident, { useMemory });
+  const decision = precomputed ?? (await timed(useMemory ? 'decide.with-memory' : 'decide.stateless', () => rt.agent.decide(incident, { useMemory })));
   const truth = truthFor(spec.signatureId, spec.version);
 
   const failKey = `${spec.serviceId}:${spec.signatureId}:${spec.version}:${decision.action}`;
@@ -63,7 +73,7 @@ export async function runIncident(rt: Runtime, spec: IncidentSpec, useMemory: bo
   const memoryDown = decision.trace.some((t) => t.kind === 'guard');
   if (useMemory && !memoryDown && verdict !== 'paged') {
     const outcome: Outcome = verdict === 'ok' ? 'worked' : 'failed';
-    await rt.agent.record(incident, decision, outcome, dedupeToken);
+    await timed('agent.record', () => rt.agent.record(incident, decision, outcome, dedupeToken));
   }
 
   return {
@@ -97,7 +107,38 @@ export interface ScenarioProgress {
   serviceId: string;
   signatureId: string;
   version: string;
+  /** The useful result of the incident that just finished. */
+  decision: {
+    action: string;
+    source: string;
+    verdict: Verdict;
+    ok: boolean;
+    repeatedMistake: boolean;
+  };
 }
+
+const progressFor = (
+  phase: ScenarioProgress['phase'],
+  completed: number,
+  total: number,
+  spec: IncidentSpec,
+  result: IncidentResult,
+): ScenarioProgress => ({
+  phase,
+  completed,
+  total,
+  incidentIndex: result.index,
+  serviceId: spec.serviceId,
+  signatureId: spec.signatureId,
+  version: spec.version,
+  decision: {
+    action: result.decision.action,
+    source: result.decision.source,
+    verdict: result.verdict,
+    ok: result.ok,
+    repeatedMistake: result.repeatedMistake,
+  },
+});
 
 async function runTimeline(
   deps: ScenarioDeps,
@@ -107,7 +148,7 @@ async function runTimeline(
   onProgress?: (progress: ScenarioProgress) => void,
 ): Promise<ScenarioRun['off']> {
   const ledger: Ledger = new LedgerClass();
-  const bank = useMemory ? `${deps.baseBank}-${bankSuffix}` : `${deps.baseBank}-unused`;
+  const bank = `${deps.baseBank}-${bankSuffix}`;
   const agent = new Relapse({ bank, memory: deps.memory, ledger });
   const results: IncidentResult[] = [];
   const m = emptyMetrics();
@@ -118,15 +159,62 @@ async function runTimeline(
     const result = await runIncident(rt, spec, useMemory);
     results.push(result);
     accumulate(m, result);
-    onProgress?.({
-      phase: useMemory ? 'with-memory' : 'without-memory',
-      completed: results.length,
-      total: scenario.timeline.length,
-      incidentIndex: rt.index,
-      serviceId: spec.serviceId,
-      signatureId: spec.signatureId,
-      version: spec.version,
-    });
+    onProgress?.(progressFor(useMemory ? 'with-memory' : 'without-memory', results.length, scenario.timeline.length, spec, result));
+  }
+  return { results, metrics: finalize(m), series: series(results) };
+}
+
+/**
+ * The stateless baseline never consults memory, so its decision for an incident
+ * depends only on that incident. Identical (service, signature, version) rows
+ * therefore share one decision, and independent rows are computed concurrently
+ * (the model gate caps the provider concurrency). Folding into the timeline
+ * order afterwards keeps repeat counts and metrics identical to a serial run.
+ */
+async function runStatelessTimeline(
+  deps: ScenarioDeps,
+  scenario: ScenarioDef,
+  bankSuffix: string,
+  onProgress?: (progress: ScenarioProgress) => void,
+): Promise<ScenarioRun['off']> {
+  const ledger: Ledger = new LedgerClass();
+  const agent = new Relapse({ bank: `${deps.baseBank}-${bankSuffix}`, memory: deps.memory, ledger });
+
+  const unique = new Map<string, IncidentSpec>();
+  for (const spec of scenario.timeline) {
+    const key = `${spec.serviceId}|${spec.signatureId}|${spec.version}`;
+    if (!unique.has(key)) unique.set(key, spec);
+  }
+  const decisions = new Map<string, Decision>();
+  const queue = [...unique.entries()];
+  const workers = Array.from({ length: Math.min(STATELESS_CONCURRENCY, queue.length) }, async () => {
+    for (;;) {
+      const next = queue.shift();
+      if (!next) return;
+      const [key, spec] = next;
+      const signature = SIGNATURE_BY_ID.get(spec.signatureId);
+      const incident: Incident = {
+        serviceId: spec.serviceId,
+        signatureId: spec.signatureId,
+        version: spec.version,
+        symptom: signature?.symptom ?? '',
+      };
+      const decision = await timed('decide.stateless', () => agent.decide(incident, { useMemory: false }));
+      decisions.set(key, decision);
+    }
+  });
+  await Promise.all(workers);
+
+  const results: IncidentResult[] = [];
+  const m = emptyMetrics();
+  const rt: Runtime = { agent, failed: new Set<string>(), index: 0 };
+  for (const spec of scenario.timeline) {
+    rt.index += 1;
+    const key = `${spec.serviceId}|${spec.signatureId}|${spec.version}`;
+    const result = await runIncident(rt, spec, false, undefined, decisions.get(key));
+    results.push(result);
+    accumulate(m, result);
+    onProgress?.(progressFor('without-memory', results.length, scenario.timeline.length, spec, result));
   }
   return { results, metrics: finalize(m), series: series(results) };
 }
@@ -135,7 +223,7 @@ async function runTimeline(
  * Run a scenario twice — once with no memory, once with Hindsight — and compare.
  * The two timelines use separate banks and do not read each other's state, so
  * they run concurrently. An optional progress callback reports each finished
- * incident so a caller can stream real progress instead of timing out.
+ * incident (with its decision) so a caller can stream real progress.
  */
 export async function runScenario(
   deps: ScenarioDeps,
@@ -144,7 +232,7 @@ export async function runScenario(
 ): Promise<ScenarioRun> {
   const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const [off, on] = await Promise.all([
-    runTimeline(deps, scenario, false, `off-${stamp}`, onProgress),
+    runStatelessTimeline(deps, scenario, `off-${stamp}`, onProgress),
     runTimeline(deps, scenario, true, `on-${stamp}`, onProgress),
   ]);
   return {

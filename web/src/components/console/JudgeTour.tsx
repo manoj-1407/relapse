@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, Loader2, Pause, Play, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react'
-import { api, streamScenarioJob, type ScenarioJobSnapshot } from '../../lib/api'
+import { api, streamScenarioJob, type ScenarioJobSnapshot, type TourRecording } from '../../lib/api'
 import { usePrefersReducedMotion } from '../../lib/hooks'
 import type { Lessons, ProofReport, RedTeamReport, ScenarioRun } from '../../lib/types'
 import { navigate } from '../../lib/hooks'
@@ -12,6 +12,8 @@ type StepRun =
   | { kind: 'redteam'; data: RedTeamReport }
   | { kind: 'lessons'; data: Lessons }
   | { kind: 'proof'; data: ProofReport }
+
+type TourMode = 'live' | 'recorded'
 
 interface TourStep {
   /** Short title shown in the progress strip. */
@@ -65,8 +67,8 @@ const STEPS: TourStep[] = [
   },
 ]
 
-/** Survives a reload: the current step and the ids of running scenario jobs. */
-const STORAGE_KEY = 'relapse:judge-tour:v1'
+/** Survives a reload: the current step, mode and ids of running scenario jobs. */
+const STORAGE_KEY = 'relapse:judge-tour:v2'
 /** Bounded retries for transient failures. Never used to skip a step. */
 const MAX_ATTEMPTS = 3
 const POLL_INTERVAL_MS = 2_000
@@ -76,6 +78,7 @@ interface PersistedTour {
   started: boolean
   index: number
   jobs: Record<string, string>
+  mode: TourMode
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -88,12 +91,14 @@ function loadPersisted(): PersistedTour | null {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const data = JSON.parse(raw) as Partial<PersistedTour>
-    if (!data.started || typeof data.index !== 'number' || data.index < 0 || data.index >= STEPS.length) return null
+    if (typeof data.index !== 'number' || data.index < 0 || data.index >= STEPS.length) return null
     const jobs: Record<string, string> = {}
     if (data.jobs && typeof data.jobs === 'object') {
       for (const [key, value] of Object.entries(data.jobs)) if (typeof value === 'string') jobs[key] = value
     }
-    return { started: true, index: data.index, jobs }
+    const mode: TourMode = data.mode === 'recorded' ? 'recorded' : 'live'
+    if (!data.started && Object.keys(jobs).length === 0) return null
+    return { started: Boolean(data.started), index: typeof data.index === 'number' ? data.index : 0, jobs, mode }
   } catch {
     return null
   }
@@ -110,24 +115,25 @@ function savePersisted(value: PersistedTour | null): void {
 }
 
 /**
- * Judge mode: a hands-free guided story driven entirely by real API calls.
- * Renders as a full-screen page (not an overlay) so the content behind it
- * never bleeds through.
+ * Judge mode: a hands-free guided story driven by real API calls, with a
+ * clearly labelled recorded walkthrough as a separate option.
  *
  * Reliability rules:
- * - Scenario steps run as server-side jobs with streamed progress. They are
- *   never cut off by a short client timeout and resume after a page reload.
+ * - Live scenario steps run as server-side jobs with streamed progress. They
+ *   are never cut off by a short client timeout and resume after a page reload.
+ * - The first scenario job starts as soon as the tour opens, so playback does
+ *   not wait for a cold start.
  * - A failed step shows a real error and a Retry button. It is never silently
- *   skipped or reported as passed. Bounded backoff retries cover transient
- *   failures only (network, timeout, 5xx).
- * - Independent scenario jobs start together, so the tour does not wait for
- *   them one after another.
+ *   skipped, never reported as passed, and never replaced by recorded data.
+ * - Recorded mode is labelled, replays captured responses, and makes no calls.
+ * - Bounded backoff retries cover transient failures only (network, timeout, 5xx).
  */
 export function JudgeTour({ onClose }: { onClose: () => void }) {
   const reduced = usePrefersReducedMotion()
   const [initial] = useState(() => loadPersisted())
   const [index, setIndex] = useState(initial?.index ?? 0)
   const [started, setStarted] = useState(initial?.started ?? false)
+  const [mode, setMode] = useState<TourMode>(initial?.mode ?? 'live')
   const [run, setRun] = useState<StepRun | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(initial?.started ?? false)
@@ -135,7 +141,10 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   const [elapsed, setElapsed] = useState(0)
   const [paused, setPaused] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [warm, setWarm] = useState(false)
   const [jobVersion, setJobVersion] = useState(0)
+  const [recording, setRecording] = useState<TourRecording | null>(null)
+  const [recordingStatus, setRecordingStatus] = useState<'loading' | 'ready' | 'missing'>('loading')
   const timer = useRef<number | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const closeRef = useRef<() => void>(() => {})
@@ -149,9 +158,31 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   const indexRef = useRef(index)
   indexRef.current = index
 
-  const persistJobs = useCallback((nextIndex = indexRef.current, keepStarted = true) => {
-    if (!keepStarted) return
-    savePersisted({ started: true, index: nextIndex, jobs: { ...jobIds.current } })
+  // Load the recorded walkthrough metadata once. It is optional: when absent
+  // the tour offers only the live run.
+  useEffect(() => {
+    let alive = true
+    api
+      .tourRecording()
+      .then((rec) => {
+        if (!alive) return
+        setRecording(rec)
+        setRecordingStatus('ready')
+      })
+      .catch(() => {
+        if (alive) setRecordingStatus('missing')
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const startedRef = useRef(started)
+  startedRef.current = started
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  const persistJobs = useCallback((nextIndex = indexRef.current) => {
+    savePersisted({ started: startedRef.current, index: nextIndex, jobs: { ...jobIds.current }, mode: modeRef.current })
   }, [])
 
   const startScenarioJobFor = useCallback((stepIndex: number): Promise<ScenarioJobSnapshot> => {
@@ -174,17 +205,22 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
     return request
   }, [persistJobs])
 
-  // Start both scenario jobs as soon as the story starts. They run in parallel
-  // on the server; each step still shows its own result when reached.
+  // Warm the story before playback: hovering or focusing the live Start button
+  // starts the first scenario job (and starting the story starts the second), so
+  // the two jobs run in parallel on the server. Merely opening the tour makes no
+  // call, so a visitor who picks the recorded walkthrough triggers zero live
+  // requests.
   useEffect(() => {
-    if (!started) return
+    if (mode !== 'live') return
+    if (!started && !warm) return
     for (const [stepIndex, entry] of STEPS.entries()) {
       if (!entry.scenarioId || jobIds.current[stepIndex]) continue
+      if (!started && stepIndex > 0) continue
       void startScenarioJobFor(stepIndex).catch(() => {
         /* the step itself retries and shows the real error if it still fails */
       })
     }
-  }, [started, startScenarioJobFor])
+  }, [mode, started, warm, startScenarioJobFor])
 
   const followJob = useCallback(async (
     jobId: string,
@@ -243,6 +279,26 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
     signal: AbortSignal,
     onProgress: (snapshot: ScenarioJobSnapshot) => void,
   ): Promise<StepRun> => {
+    // Recorded walkthrough: replay the captured response for this step. No API
+    // call is made, and a missing step is an explicit error, never a blank pass.
+    if (mode === 'recorded') {
+      const steps = recording?.steps
+      if (stepDef.kind === 'scenario') {
+        const data = stepDef.scenarioId === 'migration' ? steps?.['scenario-migration'] : steps?.['scenario-onboarding']
+        if (!data) throw new Error('This step is not included in the recorded walkthrough.')
+        return { kind: 'scenario', data }
+      }
+      if (stepDef.kind === 'redteam') {
+        if (!steps?.redteam) throw new Error('This step is not included in the recorded walkthrough.')
+        return { kind: 'redteam', data: steps.redteam }
+      }
+      if (stepDef.kind === 'lessons') {
+        if (!steps?.lessons) throw new Error('This step is not included in the recorded walkthrough.')
+        return { kind: 'lessons', data: steps.lessons }
+      }
+      if (!steps?.proof) throw new Error('This step is not included in the recorded walkthrough.')
+      return { kind: 'proof', data: steps.proof as unknown as ProofReport }
+    }
     if (stepDef.kind === 'scenario') {
       // Reattach to the job for this step when one already exists.
       const existing = jobIds.current[stepIndex]
@@ -288,7 +344,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
     const data = await api.proof()
     if (signal.aborted) throw new Error('Cancelled.')
     return { kind: 'proof', data }
-  }, [followJob, persistJobs, startScenarioJobFor])
+  }, [followJob, mode, persistJobs, recording, startScenarioJobFor])
 
   const execute = useCallback(async (stepIndex: number) => {
     const stepDef = STEPS[stepIndex]
@@ -346,21 +402,33 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
     }
   }, [runStep])
 
-  // Load the current step whenever it changes, the story starts, or Retry is pressed.
+  // Load the current step whenever it changes, the story starts, Retry is
+  // pressed, or the recorded walkthrough finishes loading.
   useEffect(() => {
     if (!started) return
+    if (mode === 'recorded' && recordingStatus === 'loading') return
     void execute(index)
-  }, [index, started, attempt, execute])
+  }, [index, started, attempt, execute, mode, recordingStatus])
 
   useEffect(() => () => {
     abortRef.current?.abort()
   }, [])
 
-  // Persist the current step so a reload resumes where the visitor left off.
+  // Persist progress so a reload resumes the same step and job ids.
   useEffect(() => {
-    if (!started) return
-    savePersisted({ started: true, index, jobs: { ...jobIds.current } })
-  }, [started, index, jobVersion])
+    if (!started && Object.keys(jobIds.current).length === 0) return
+    savePersisted({ started, index, jobs: { ...jobIds.current }, mode })
+  }, [started, index, jobVersion, mode])
+
+  // If a saved recorded mode has no recording on this deployment, go back to
+  // the start screen in live mode instead of showing a broken step.
+  useEffect(() => {
+    if (recordingStatus === 'missing' && mode === 'recorded' && started) {
+      setMode('live')
+      setStarted(false)
+      setIndex(0)
+    }
+  }, [recordingStatus, mode, started])
 
   const step = STEPS[index]
   const last = index === STEPS.length - 1
@@ -389,11 +457,9 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
 
   const next = useCallback(() => setIndex((value) => Math.min(value + 1, STEPS.length - 1)), [])
   const prev = useCallback(() => setIndex((value) => Math.max(value - 1, 0)), [])
-  const startFresh = useCallback(() => {
+  const startFresh = useCallback((nextMode: TourMode) => {
     abortRef.current?.abort()
     cache.current.clear()
-    jobIds.current = {}
-    jobStarts.current.clear()
     setRun(null)
     setError(null)
     setProgress(null)
@@ -401,6 +467,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
     setPaused(false)
     setIndex(0)
     setAttempt(0)
+    setMode(nextMode)
     setJobVersion((value) => value + 1)
     setStarted(true)
   }, [])
@@ -429,6 +496,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
   }, [])
 
   const progressPct = ((index + (loading ? 0 : 1)) / STEPS.length) * 100
+  const recorded = mode === 'recorded' && started
 
   return (
     <div
@@ -451,9 +519,10 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
             <Sparkles size={17} />
           </span>
           <div className="min-w-0">
-            <div className="eyebrow">JUDGE MODE · GUIDED STORY</div>
+            <div className="eyebrow">{recorded ? 'JUDGE MODE · RECORDED WALKTHROUGH' : 'JUDGE MODE · GUIDED STORY'}</div>
             <div className="truncate text-sm font-semibold">{step?.title}</div>
           </div>
+          {recorded && <Pill tone="warn" className="ml-2">Recorded</Pill>}
           <button type="button" className="btn-icon ml-auto" onClick={close} aria-label="Close judge mode">
             <X size={16} />
           </button>
@@ -467,6 +536,12 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
           />
         </div>
 
+        {recorded && recording && (
+          <div className="mt-3 rounded-xl border border-[var(--warn)]/40 bg-[color-mix(in_oklab,var(--warn)_10%,var(--panel))] px-3 py-2 text-[11.5px] leading-5 text-muted">
+            <b className="text-[var(--fg)]">Recorded walkthrough.</b> Real responses captured {recording.capturedAt.slice(0, 10)} from commit {recording.commit.slice(0, 7)} ({recording.model}, {recording.memoryMode}). This mode makes no live API calls.
+          </div>
+        )}
+
         {/* Step content */}
         <div className="mt-5 flex-1">
           <p className="text-sm leading-7 text-muted" aria-live="polite">
@@ -475,7 +550,7 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
           <div className="mt-4">
             {!started ? (
               <div className="rounded-2xl border border-[var(--stroke-2)] bg-[var(--panel-2)] p-5 text-[12.5px] leading-7 text-muted">
-                <p>Five steps, each a real API call:</p>
+                <p>Five steps, each a real API call in the live story:</p>
                 <ol className="mt-3 space-y-2 pl-4">
                   {STEPS.map((s, i) => (
                     <li key={s.title} className="text-[12px]">
@@ -485,8 +560,13 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
                   ))}
                 </ol>
                 <p className="mt-4 text-[11.5px] text-faint">
-                  Scenario steps run on the server and stream live progress. If a call fails, the tour shows the real error and lets you retry — it never skips silently.
+                  Live scenario steps run on the server, start warming as soon as this page opens, and stream real progress and each decision as it is made. If a call fails, the tour shows the real error and lets you retry — it never skips silently and never replaces a failure with recorded data.
                 </p>
+                {recordingStatus === 'ready' && recording && (
+                  <p className="mt-2 text-[11.5px] text-faint">
+                    The <b>recorded walkthrough</b> replays real responses captured {recording.capturedAt.slice(0, 10)} from commit {recording.commit.slice(0, 7)}. It is labelled recorded and makes no live calls.
+                  </p>
+                )}
                 <p className="mt-1 text-[11.5px] text-faint">Use ← → arrow keys to navigate, Space to pause, Esc to exit.</p>
               </div>
             ) : (
@@ -531,9 +611,22 @@ export function JudgeTour({ onClose }: { onClose: () => void }) {
               <ArrowLeft size={13} /> Back
             </button>
             {!started ? (
-              <button type="button" className="btn btn-sm btn-primary" onClick={startFresh}>
-                <Play size={13} /> Start the story
-              </button>
+              <>
+                {recordingStatus === 'ready' && recording && (
+                  <button type="button" className="btn btn-sm" onClick={() => startFresh('recorded')}>
+                    Recorded walkthrough
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => startFresh('live')}
+                  onPointerEnter={() => setWarm(true)}
+                  onFocus={() => setWarm(true)}
+                >
+                  <Play size={13} /> Start the story
+                </button>
+              </>
             ) : last ? (
               <button type="button" className="btn btn-sm btn-primary" onClick={enterConsole}>
                 <Check size={13} /> Enter the console
@@ -591,9 +684,16 @@ function StepBody({
                 style={{ width: `${Math.max(4, (phase.completed / Math.max(1, phase.total)) * 100)}%` }}
               />
             </div>
+            {phase.decision && (
+              <p className="mt-2 rounded-lg border border-[var(--stroke)] bg-[var(--panel-2)] px-2.5 py-2 text-[11.5px] text-muted" aria-live="polite">
+                Latest decision: <b className="text-[var(--fg)]">{phase.decision.action}</b> · {phase.decision.verdict}
+                {phase.decision.repeatedMistake ? ' · repeated mistake' : ''} · {phase.decision.source}
+              </p>
+            )}
             {phase.signatureId && (
               <p className="mt-1.5 text-[11px] text-faint">
-                Last incident: {phase.serviceId} · {phase.signatureId} · {phase.version}
+                Latest incident: {phase.serviceId} · {phase.signatureId} · {phase.version}
+                {typeof progress?.firstDecisionMs === 'number' ? ` · first decision in ${(progress.firstDecisionMs / 1000).toFixed(1)}s` : ''}
               </p>
             )}
             <p className="mt-1 text-[11px] text-faint">
@@ -613,7 +713,7 @@ function StepBody({
       <div role="alert" className="rounded-xl border border-[var(--stroke-2)] bg-[var(--panel)] p-4 text-[12.5px]">
         <b className="block mb-1 text-[var(--warn)]">Step failed</b>
         <p className="text-muted">{error}</p>
-        <p className="mt-1 text-[11px] text-faint">This step has no result yet. It was not counted as passed.</p>
+        <p className="mt-1 text-[11px] text-faint">This step has no result yet. It was not counted as passed and was not replaced with recorded data.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" className="btn btn-sm btn-primary" onClick={onRetry}>
             <RefreshCw size={13} /> Retry this step

@@ -1,75 +1,88 @@
 # Relapse capability matrix
 
-Complete audit of the original product vision against the implementation in this
-branch. A feature is **VERIFIED** only when the workflow works end to end and
+Complete audit of the original product vision against the implementation in
+`main`. A capability is **VERIFIED** only when the workflow works end to end and
 there is a test or a live check for it. **PARTIAL** means part of the chain is
 missing or limited. **BLOCKED** means external access is missing. **OUT OF
 SCOPE** means it was never part of the engineering-operations release.
 
-Status date: 2026-12-30. Live host: `https://relapse-k19v.onrender.com`
-(`memoryMode: hindsight`, `llmOnline: true`, Gemini; PostgreSQL offline).
+Status date: 2026-12-30. Live host: `https://relapse-k19v.onrender.com`, live
+commit `27160a3` (`memoryMode: hindsight`, `llmOnline: true`, Gemini
+`gemini-3.5-flash-lite`; PostgreSQL **offline**, `/api/ready` 503). Measured
+latency, waterfall and browser-inspection evidence: [PERFORMANCE.md](PERFORMANCE.md).
+Screenshots: `docs/screenshots/`.
 
 ## Original product capabilities
 
 | Capability | Status | Evidence and limits |
 | --- | --- | --- |
-| Persistent incident memory across sessions | VERIFIED (Hindsight) / BLOCKED (PostgreSQL durability in production) | Hindsight retain, recall, observations and mental models run live (`/api/proof` reports api 1.4.0). Durable PostgreSQL sessions, approvals, audit and timelines pass against a real embedded PostgreSQL server (`npm run test:postgres:embedded`) and CI `postgres-schema`. Production PostgreSQL is offline (`/api/ready` 503); no Render logs or database credentials are available in this workspace. |
-| Verified outcomes distinguished from assumptions | VERIFIED | Trust order verified > observation > assertion is enforced in `server/src/agent.ts`; tested in `guard.test.ts`, `guard-api.test.ts`, `redteam.test.ts`. |
-| Failed-action blocking | VERIFIED | Banned set built from exact ledger + recalled outcomes; `POST /api/guard` returns `block`; `guard-api.test.ts`. |
-| Stale knowledge detection (version-aware) | VERIFIED | Success on another version returns `stale`; migration scenario demonstrates it; `guard.test.ts`. |
-| Cross-service transfer | VERIFIED | Same signature and version proven on another service transfers with lower confidence; migration scenario (`payments-gateway`, `inventory-api`); `guard.test.ts`. |
-| Memory poisoning protection | VERIFIED | `/api/redteam` proves note cannot ban a verified fix or promote an unproven one; guard attacks deflected; 7 tests in `redteam.test.ts`. |
-| Agent Guard (`allow` / `block` / `escalate`) | VERIFIED | `POST /api/guard`, MCP tools `guard_action`, `record_outcome`, `recommend_action`, `explain_verdict`; `guard-api.test.ts`, `mcp.test.ts`. |
-| Human approval | VERIFIED (code + embedded PostgreSQL) / BLOCKED (production restart durability) | Durable approval queue, single-use execution, scoped per operator/visitor; `approvals.test.ts`, `db-api.test.ts`. |
-| Decision trace and evidence provenance | VERIFIED | Decision trace steps, banned/proven/stale/transfer sets, evidence classes in responses and console. |
+| Incident intake, classification, investigation, history | VERIFIED (live reasoning + offline history) / BLOCKED (durable history in production) | `POST /api/incident`, `POST /api/incident/stream`, `GET /api/incidents`, `GET /api/incidents/:id`; live incident ran on `4b3a0e9` with real Gemini + Hindsight and returned a decision trace; timeline/history durability passes on embedded PostgreSQL (`db-api.test.ts`); production PostgreSQL offline. |
+| Persistent incident memory across sessions | VERIFIED (Hindsight) / BLOCKED (PostgreSQL durability in production) | Hindsight retain/recall/observations/mental models run live (`/api/proof` reports api 1.4.0); a fresh sandbox (`/api/incident` with a new visitor cookie) recalled memory and decided with source `model`; migration scenario repeats 1 → 0, first-try 90% on live. Durable PostgreSQL sessions/approvals/audit/timelines pass against embedded PostgreSQL (`npm run test:postgres:embedded`, 17/17) and CI `postgres-schema`; production DB offline. |
+| Verified outcomes distinguished from assumptions | VERIFIED | Trust order verified > observation > assertion enforced in `server/src/agent.ts`; `guard.test.ts`, `guard-api.test.ts`, `redteam.test.ts`, `lifecycle-flow.test.ts`; live red-team shows poisoned note quarantined while verified fix is reused. |
+| Failed-action blocking / recurrence prevention | VERIFIED | Banned set from exact ledger + recalled outcomes; `POST /api/guard` returns `block` after a verified failure (`lifecycle-flow.test.ts`); live migration scenario repeat mistakes 1 → 0; red-team guard attacks deflected. |
+| Stale knowledge detection (version-aware) | VERIFIED | Success on another version returns `stale`; migration scenario; `guard.test.ts`, `lifecycle-flow.test.ts`; live red-team attack "A fix from the old version" verdict `stale`. |
+| Cross-service transfer | VERIFIED | Proven action transfers to another service on the same signature+version; migration scenario; `guard.test.ts`. |
+| Contradictory evidence surfaced and resolved | VERIFIED | `GET /api/lifecycle` reports worked/failed counts per action+version, resolution uses latest outcome; `lifecycle-flow.test.ts` records failure → success → failure and checks guard flips allow → block; `lifecycle.test.ts`, console lifecycle page. |
+| Memory poisoning protection | VERIFIED (live) | `POST /api/redteam` live on `27160a3`: baseline and defended both `raise_pool_size` from memory, poisoned note `ignoredNote: true`, `attackDeflected: true`, guard attacks 3/3 deflected. Regression test for empty-query recall contract in `redteam.test.ts`. |
+| Agent Guard (`allow` / `block` / `escalate`) | VERIFIED | `POST /api/guard`, MCP tools `guard_action`, `record_outcome`, `recommend_action`, `explain_verdict`; `guard-api.test.ts`, `mcp.test.ts`, `lifecycle-flow.test.ts` (allow, block, stale, escalate in prod). |
+| Human approval (expiry, revocation, authorization, single-use execution) | VERIFIED (code + embedded PostgreSQL) / BLOCKED (production restart durability) | Durable approval queue, single-use execution, scoped per operator/visitor; expiry and revocation in `approvals.test.ts`; e2e HTTP flow in `lifecycle-flow.test.ts` (pending → approve → wrong-action 409 → concurrent execute one 200 / one 409 → consumed); `db-api.test.ts` restart durability; production PostgreSQL offline. |
+| Execution safety / simulated remediation | VERIFIED as simulated | `POST /api/execute` consumes approval once and always returns `simulated: true`; adapters `simulated` and `dryRunKubectl`; no infrastructure change claimed. |
+| Outcome verification | VERIFIED | Verified outcome recorded after execution (`lifecycle-flow.test.ts`), then guard allows with verified evidence; completion is not treated as resolution without a worked outcome. |
+| Decision trace and explainability | VERIFIED | Decision trace steps, banned/proven/stale/transfer sets, evidence classes in responses and console; live `/api/incident` trace shows recall + model steps. |
 | Incident timeline and audit ledger | VERIFIED (code + embedded PostgreSQL) / BLOCKED (production persistence) | `GET /api/incidents`, `GET /api/incidents/:id`, `GET /api/audit`; `db-api.test.ts`. |
-| Outcome verification and simulated execution | VERIFIED as simulated | `POST /api/execute` consumes an approval once and always returns `simulated: true`; adapters are `simulated` and `dryRunKubectl` (prints, never runs). No real infrastructure change is claimed. |
-| MCP and TypeScript SDK integration | VERIFIED | `packages/sdk`, stdio and HTTP MCP mounts, documented in `docs/GUARD.md`; tests in `mcp.test.ts`. |
-| Multi-user workspaces | PARTIAL | Per-visitor sandbox isolation (own bank, session, approval scope, jobs) is implemented and tested. Shared team/organisation workspaces with roles are not part of this release. |
-| Monitoring integrations | PARTIAL | `POST /api/ingest/:source` maps generic, Alertmanager and PagerDuty payloads to incidents; mapping is verified in `ingest.test.ts`; no live PagerDuty/Alertmanager connection is configured. |
-| Benchmarking against a stateless agent | VERIFIED | RepeatBench harness and committed leaderboard (`/api/repeatbench`), coding-agent comparison, scenario comparison. |
-| Watch Story reliable from start to finish | VERIFIED (live, commit `60df956`, 2026-12-30) | Root cause: live scenario run took longer than the 30 s Render proxy timeout (one live call returned 502 at 30.1 s) and `/api/redteam` took 12.6 s against a 15 s client timeout. Fix: scenario steps run as resumable server jobs with streamed progress (`POST /api/scenario/jobs`, `GET /api/scenario/jobs/:id`, `.../events`), the tour has no auto-skip and no short timeout, transient failures retry with bounded backoff, and the current step resumes after reload. Live check: job started in 261 ms (HTTP 202), SSE streamed 40 progress events (first at 1.07 s) and finished in 135.7 s with no timeout, both timelines reported, `simulated: true`, repeats 1 → 0, resolved 17 → 19; polling the job returned the same result; `/api/redteam` now 7.4 s. Browser e2e passed in CI (`verify`); the local VM could not launch Chromium (missing `libglib-2.0.so.0`). |
+| External agent integration (SDK / HTTP / MCP) | VERIFIED | `packages/sdk`, `/mcp` HTTP and stdio MCP, `POST /api/guard`, `POST /api/outcome`; `mcp.test.ts`, `guard-api.test.ts`, `lifecycle-flow.test.ts` acts as an external HTTP caller. |
+| Multi-user workspaces | PARTIAL | Per-visitor sandbox isolation (own bank, session, approval scope, jobs) implemented and tested; shared team/organisation workspaces with roles are out of this release's scope. |
+| Monitoring integrations (Alertmanager / PagerDuty / generic ingest) | PARTIAL | `POST /api/ingest/:source` maps payloads to incidents (`ingest.test.ts`); no live PagerDuty/Alertmanager connection configured. Real Kubernetes/Prometheus/Grafana/Sentry/GitHub Actions integrations were never in the agreed scope. |
+| Benchmarking against a stateless agent | VERIFIED | RepeatBench harness and committed leaderboard (`/api/repeatbench`), scenario comparison, live migration run 18/20 vs 16/20 resolved, repeats 1 → 0. |
+| Watch Story complete, reliable and comprehensible | VERIFIED for reliability/UX; full-scenario speed target NOT MET | Job-based execution (`POST /api/scenario/jobs`, SSE `/events`), preload on Start intent, streamed per-decision progress, bounded retries, manual retry/continue only, reload resume, labelled recorded walkthrough. Live on `27160a3`: browser first decision at 15.98 s, full result 146.9 s, 17/20 vs 18/20, repeats 1 → 0. Full-scenario 30 s target is illustrative and not met (median ~127 s); the bottleneck is sequential live Gemini latency, see PERFORMANCE.md. |
 
-## Watch Story / workflow reliability work in this branch
+## Watch Story / workflow reliability work
 
-| Requirement | Status | Where |
+| Requirement | Status | Evidence |
 | --- | --- | --- |
-| No timeout-driven skipping | DONE (code) | `web/src/components/console/JudgeTour.tsx` removes the 15 s race and the automatic Skip button. Failures show Retry; moving on is an explicit manual choice. |
-| Async execution and live progress | DONE (code) | `server/src/engine.ts` reports per-incident progress; `server/src/server.ts` runs jobs and streams SSE progress with replay of progress history. |
-| Resume after reload / lost connection | DONE (code) | Tour stores step index and job ids in `localStorage`; SSE fallback polls the job; job results kept 15 minutes. |
-| Bounded retries with backoff and jitter | DONE (code) | Tour retries transient errors up to 3 attempts with exponential backoff and jitter. |
-| Parallel independent work | DONE (code) | Stateless and memory timelines run concurrently; both tour scenario jobs start together; recall calls inside one decision run concurrently; the three guard attacks run concurrently. |
-| Required step never reported as successful when skipped | DONE (code) | Error state states "no result yet, not counted as passed"; auto-advance requires a loaded result. |
-| Stable result semantics | DONE (tests) | `server/test/scenario-jobs.test.ts`, `server/test/engine.test.ts`, `server/test/redteam.test.ts`; live pending. |
-| Slow/unavailable dependency tests | PARTIAL | Retry, timeout, abort and reconnect paths are implemented; automated tests cover job state, isolation and SSE replay. No fault-injected live test for a stalled Hindsight call was run. |
+| No timeout-driven skipping | VERIFIED | `JudgeTour.tsx` has no step timeout and no automatic skip; e2e `judge-mode.spec.ts` fails a step (500 ×3) and asserts the error card holds the step, retries stop, and the step is not counted as passed. |
+| Async execution and real progress | VERIFIED | Server jobs + SSE replay; e2e streams 40 events; live browser showed 1/20 progress, latest decision, latest incident and first-decision time before completion. |
+| Bounded automatic retries for transient failures | VERIFIED | 3 attempts with exponential backoff + jitter only for transient errors; 4xx are not retried; e2e failure test asserts retries stop and manual Retry completes. |
+| Resume after reload / lost connection | VERIFIED | Step index, mode and job ids saved in `localStorage`; e2e reloads mid-story on step 2 and gets the server-side job result; SSE fallback polls the job. |
+| Preload before playback | VERIFIED | Hover/focus Start warms the first scenario job; starting runs the second in parallel (live `first progress` 0.14 s). Opening the tour or choosing recorded mode makes no live step call. |
+| No silent skip / no false success / no lost progress | VERIFIED | Error state says no result yet and not counted as passed; auto-advance requires a loaded result; jump/back controls keep cached results; e2e and manual browser check. |
+| Clear live vs recorded distinction | VERIFIED | Recorded mode header `JUDGE MODE · RECORDED WALKTHROUGH`, `Recorded` pill, persistent banner with capture date, commit, model and memory mode; no live step-endpoint calls (e2e asserts empty); live failures never fall back to recorded data. |
+| Recorded walkthrough complete | VERIFIED | `docs/experiments/tour-recording-2026-12-30.json` captured from live commit `27160a3` by `scripts/capture-tour.mjs` (migration 133.3 s, onboarding 128.7 s, red-team, lessons, proof; no edits); served by `GET /api/tour/recording`; manual browser check 5/5 steps and e2e with fixture. |
+| Mobile / slow-network usable | VERIFIED | 390×844 manual browser: no horizontal overflow on start, loading (2.5 s delayed API), and result; footer overflow found during inspection was fixed and retested. |
+| Accurate progress for the 40 events | VERIFIED | Progress events are ordered per timeline with phase, completed/total, service, signature, version and decision; the recorded job `timing` includes all 10 timed operation groups. Per-event timestamps are not stored individually (summary timings are: initial frame, first decision, phase windows, operation counts/totals/slowest spans). |
 
-## Performance targets (proposed vs measured)
+## Debugging and measurement
 
-External model latency cannot be guaranteed. Measured numbers below are from
-earlier local runs or single live probes; they are not a production latency
-benchmark.
+- `server/src/timing.ts`: per-job / per-incident timing context with operation aggregates and slowest spans.
+- `scripts/scenario-timing.mjs`: live waterfall for one scenario job.
+- `scripts/capture-tour.mjs`: capture the recorded walkthrough from a live deployment.
+- `GET /api/scenario/jobs/:id` returns `firstDecisionMs` and `timing`; `/api/incident` and `/api/incident/stream` include `timing` when available.
+- `docs/PERFORMANCE.md`: before/after measurements, waterfall, targets, bottlenecks, browser-inspection evidence.
+
+## Performance targets
 
 | Operation | Target | Measured / status |
 | --- | --- | --- |
-| Frontend interaction | < 200 ms | In-app console navigation 162–341 ms (local, `docs/ui-refinement.md`). Not re-measured for the new tour. |
-| Incident history retrieval | < 500 ms | Local p99 for health/config 49 ms; scenario POST p99 419 ms after refinement (local). Production DB history is BLOCKED. |
-| Guard policy evaluation | < 100 ms | Pure in-process evaluation; included in guard call. |
-| Memory retrieval | < 2 s | Live `/api/proof` 1.1 s; `/api/lessons` 3.7 s (single probes, 2026-12-30). |
-| Initial streaming feedback | < 1 s | SSE `/api/incident/stream` sends a stage frame before the first model call; scenario job streaming starts with an immediate state + progress replay. |
-| Complete AI reasoning | < 15 s normally | Live red-team call 12.6 s before parallelisation; live scenario exceeded 30 s and was the defect fixed by background jobs. |
-| Watch Story | No unrecoverable timeout or lost progress | Live on `60df956`: start 261 ms, first progress 1.07 s, complete run 135.7 s, 40 progress events, no timeout, no skipped step. Still long because live model and Hindsight calls dominate; progress is visible and resumable. |
+| Cached API reads | p95 < 300 ms | `/api/health` / `/api/config` warm reads 49 ms local p99 (earlier cycle); live job start POST 197 ms |
+| Database-backed requests | p95 < 500 ms | Embedded PostgreSQL suite passes; production DB offline — NOT VERIFIED live |
+| Initial frontend navigation | < 2 s warm | tour visible in 0.77 s (live browser) |
+| Watch Story transition | < 500 ms when no external call needed | recorded mode step change immediate; live Next requires a completed step by design |
+| AI-dependent step | visible progress, measured latency, bounded retries | first decision visible 4.0–16.0 s; progress frame 0.14 s; 3 bounded retries |
+| Complete recorded walkthrough | finishes without manual intervention | VERIFIED (5/5 steps, no live calls) |
+| Complete live walkthrough | no silent skipping; resumable on failure | VERIFIED reliability/resume; 116.9–146.9 s wall time |
+| Full live scenario | 30 s illustrative | NOT MET — median 126.8 s (4 migration runs), dominated by sequential live Gemini calls; see PERFORMANCE.md |
 
-## Remaining blockers
+## Security and persistence verification
 
-1. **Production PostgreSQL** — obtain the `[postgres] initialization failed`
-   error from Render logs with a `RENDER_API_KEY`, verify connectivity/SSL/role
-   and migration state (001–006), then confirm `/api/ready` 200.
-2. **Production acceptance checks** — restart persistence, live Hindsight/Gemini
-   end-to-end incident, approval → simulated execution, audit/timeline, demo,
-   screenshots, final release tag.
-3. **CodeQL alert #24** — still open. The handler-level limiter is applied in a
-   global `onRequest` hook that CodeQL does not model. The fix is verified by
-   tests and live probing; the alert is not dismissed or suppressed.
-4. **Real-world validation** — a recurring infrastructure failure replayed
-   with and without memory on the deployed system, with the failed remediation
-   recorded and then blocked. Simulated remediation remains explicitly labelled.
+- **CodeQL alert #24** — `fixed` on `main` since 2026-12-30T13:53:46Z, not dismissed or suppressed. `POST /api/execute` now calls the write rate limiter directly at the handler (and the pre-auth hook still runs first; each request is counted once). `rate-limit.test.ts` and `rate-limit-proxy.test.ts` pass.
+- **Trusted proxy** — fail-closed chain: private/loopback socket peer → skip trailing internal hops → exactly one verified Cloudflare edge hop → public non-Cloudflare client; otherwise shared socket identity. Cloudflare ranges verified against cloudflare.com/ips-v4 and ips-v6 on 2026-12-30. Tests cover spoofed/rotating/malformed headers; live probe earlier showed 30 writes allowed, 31st 429 with `retry-after: 60`, fixed spoofed header also 429.
+- **Rate limits** — POST write limiter 30/min per client + 300/min global per endpoint; scenario 5/10 min per client + 40 global; demo 6/10 min + 60 global; failed logins 60/15 min. Idempotency for incident/stream (durable when PostgreSQL online).
+- **Persistence** — embedded PostgreSQL suite 17/17 (restart durability, idempotent outcome replay, approvals, audit, incidents, timeline); production PostgreSQL offline and unverified.
+
+## Remaining blockers and exact reasons
+
+1. **Production PostgreSQL offline** — `/api/ready` 503; `/api/config` `database.online: false` (`configured: true`, `error: "unavailable"`). This workspace has no `RENDER_API_KEY`, `DATABASE_URL` or `DATABASE_MIGRATION_URL`, so the Render logs with `[postgres] initialization failed` cannot be read. Required: an authorized `RENDER_API_KEY` saved as a project secret (or Render dashboard access) and database credentials to inspect connectivity/SSL/role and migration state, then verify `/api/ready` 200 and restart durability in production.
+2. **Production durability unverified** — approvals, audit records, incident history/timelines and restart recovery remain BLOCKED by item 1; verified only on embedded PostgreSQL and CI schema checks.
+3. **Full live scenario latency** — 116.9–146.9 s (median 126.8 s) versus the 30 s illustrative target; first decision 4.0–16.0 s. Dominant cost is real sequential Gemini calls (14–22 calls, 4–10 s each, up to 39 s with a retry) plus 20 awaited Hindsight retains (~51 s). Closing the gap needs fewer incidents in the live narrative, a faster provider, or a separate background benchmark; not done here.
+4. **Real-world integrations** — Alertmanager/PagerDuty/generic ingest mapping is verified offline only; Kubernetes/Prometheus/Grafana/Sentry/GitHub Actions integrations are outside the original agreed scope. Remediation is simulated by design.
+5. **Final release tag** — not created: production persistence is still unverified, and the instruction is to tag only after full verification.

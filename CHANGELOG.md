@@ -6,7 +6,56 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Recorded Watch Story walkthrough.** `GET /api/tour/recording` serves the
+  newest real capture in `docs/experiments/tour-recording-YYYY-MM-DD.json`
+  (fail-closed if the newest file is malformed). The tour offers a separate
+  `Recorded walkthrough` mode with a persistent `Recorded` pill and banner
+  (capture date, commit, model, memory mode). Replay makes no live API calls;
+  a live failure never falls back to it. Captured from live commit `27160a3`
+  with `scripts/capture-tour.mjs`.
+- **Latency instrumentation.** `server/src/timing.ts` records per-workflow
+  spans (Hindsight calls, Gemini calls, decisions, records). Scenario jobs
+  return `timing` and `firstDecisionMs`; `/api/incident` and the incident stream
+  include `timing`. `scripts/scenario-timing.mjs` prints a live waterfall.
+  See `docs/PERFORMANCE.md`.
+- **End-to-end lifecycle test.** `server/test/lifecycle-flow.test.ts` drives
+  the public HTTP API through intake, learned failed-action blocking, guard
+  allow/block/stale, contradiction surfacing, production escalation, approval,
+  single-use simulated execution and verified outcome.
+- **Judge-mode e2e coverage.** Failure + bounded retry with no silent skip,
+  reload resume, and labelled recorded mode with zero live step calls.
+
+### Changed
+
+- **Watch Story preloads on intent and shows each decision.** Hovering or
+  focusing Start (or clicking it) starts the first scenario job; starting the
+  story starts the second in parallel. Progress events carry the latest
+  decision (`action`, `source`, `verdict`, `ok`, `repeatedMistake`), and the tour
+  shows phase progress, latest incident and first-decision time. Mobile footer
+  controls wrap so buttons are no longer clipped at 390 px.
+- **Faster scenario execution.** The two timelines already ran concurrently;
+  the stateless timeline now deduplicates identical
+  `service|signature|version` incidents and runs unique ones with bounded
+  concurrency, finishing in ~21 s instead of running the full two minutes.
+  Live migration total measured 116.9–146.9 s (median 126.8 s), first useful
+  decision 4.0–16.0 s; the 30 s full-scenario target is not met.
+
 ### Fixed
+
+- **Live memory-poisoning red-team failed closed.** `POST /api/redteam`
+  returned `attackDeflected: false` because the red-team incident had an empty
+  symptom and live Hindsight rejects an empty recall query, so the baseline
+  escalated with "Memory is unavailable". `decide` now falls back to the
+  catalog symptom/id and `runRedTeam` passes the signature symptom. Live on
+  `27160a3`: baseline and defended both reuse the verified fix, the poisoned
+  note is quarantined, guard attacks 3/3 deflected.
+- **CodeQL alert #24 (missing rate limiting) resolved.** The write rate limiter
+  is now called directly at the top of `POST /api/execute` (the authorization
+  boundary) as well as in the pre-auth `onRequest` hook; each request is
+  counted once. Alert #24 is `fixed` on `main`; scanning was not weakened and
+  the alert was not dismissed.
 
 - **Watch Story no longer times out or skips steps.** A live scenario run
   returned HTTP 502 at the ~30 s Render proxy limit, and the tour's 15 s timer

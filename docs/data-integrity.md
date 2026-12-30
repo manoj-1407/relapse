@@ -35,6 +35,21 @@ When PostgreSQL is online (`database.ready`), every context persists its interac
 
 This state survives a backend restart, a new application process and a redeploy in the same database, provided the same `relapse_visitor` cookie is sent and the new instance can reach the same database.
 
+## Durable approvals, audit and incident history (PostgreSQL)
+
+When PostgreSQL is online, Agent Guard escalations are no longer process-local:
+
+- Migration `005_durable_approvals.sql` extends `approvals` (scope key, expiry, decision, revocation and single-use consumption columns, plus a partial unique index that keeps at most one pending approval per subject/version/signature/action/scope).
+- Guard escalations are enqueued idempotently: a concurrent or repeated escalation returns the existing pending approval instead of creating a duplicate.
+- Decide (approve/deny) is a conditional transition, so concurrent operators cannot both decide differently; a decision on an expired approval marks it `expired` and returns 409.
+- `POST /api/approvals/revoke` revokes a pending or approved, unconsumed approval. Revoked, expired and already consumed approvals cannot be executed.
+- `POST /api/execute` consumes an approved approval exactly once and only when subject, version, signature and action match. Relapse never runs real remediation; the response is a simulated plan or a dry-run command. If consuming or recording the execution fails, the request fails closed and no execution is reported.
+- `GET /api/incidents` and `GET /api/incidents/:id` return durable incidents, decisions, outcomes, event timelines, approvals and audit records. `GET /api/audit` returns the append-only audit log. These routes are operator-only; public-demo visitors receive 403.
+- Guard evaluations from `/api/guard`, approval decisions, revocations and simulated executions append audit events in the same transaction as the state change.
+- `/api/outcome` writes the guard outcome to PostgreSQL before touching memory; if that durable write fails, the endpoint returns 503 instead of reporting a false success.
+
+Approvals, audit and incident history are scoped by `scope_key` (`operator` or `visitor:<cookie id>`), so one visitor cannot list, decide, revoke or consume another visitor's approvals.
+
 ## Known durability gaps
 
 When PostgreSQL is not online, the following state is process-local:
@@ -44,7 +59,7 @@ When PostgreSQL is not online, the following state is process-local:
 - The API rate-limit counters
 - The human approval queue (pending approvals expire after 24 hours)
 
-Without PostgreSQL, a restart or a second service instance resets session history, and a visitor cookie that lands on another instance sees an empty sandbox. With PostgreSQL online, session history, decisions and verified outcomes share the same database while Hindsight stays the semantic memory layer. Approvals and rate-limit counters remain in-process even when PostgreSQL is online.
+Without PostgreSQL, a restart or a second service instance resets session history, approvals and audit records, and a visitor cookie that lands on another instance sees an empty sandbox. With PostgreSQL online, session history, decisions, outcomes, approvals, audit events and incident timelines share the same database while Hindsight stays the semantic memory layer. Rate-limit counters always remain in-process. The durable approval, audit and history paths have been verified against a real ephemeral PostgreSQL server (`npm run test:postgres:embedded`), not yet against the production database.
 
 ## Production data foundation
 

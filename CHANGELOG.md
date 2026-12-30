@@ -8,6 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Settings policy table is keyboard accessible.** Scrollable tables on the
+  Settings, memory and lifecycle surfaces are focusable regions with labels, so
+  axe's `scrollable-region-focusable` rule passes.
 - **Visitor incident sessions now persist across restarts.** Public-demo
   sandboxes previously had no database (`database = null`), so incident history
   and metrics were process-local and disappeared on restart, redeploy, another
@@ -30,6 +33,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Durable Agent Guard approvals (migration 005).** Escalations, decisions,
+  expiry, revocation and single-use execution authorization now persist in
+  PostgreSQL when it is online. Migration `005_durable_approvals.sql` extends
+  `approvals` with scope keys, expiry, revocation and consumption fields, and a
+  partial unique index prevents duplicate pending approvals under concurrency.
+  A matching rollback script is verified by a PostgreSQL test that rolls back,
+  checks the old shape and re-applies migrations.
+- **Simulated execution boundary (`POST /api/execute`).** An approved approval
+  authorizes exactly one simulated execution when subject, version, signature
+  and action all match. Consumed, revoked, expired and mismatched approvals are
+  rejected with 409. No real remediation is ever executed.
+- **Approval revocation (`POST /api/approvals/revoke`).** Operators and the
+  owning visitor can revoke a pending or approved, unconsumed approval; the
+  revocation is recorded in the audit log.
+- **Durable incident history, timelines and audit log.** Operator-only
+  `GET /api/incidents`, `GET /api/incidents/:id` and `GET /api/audit` return the
+  incident timeline (decision, outcome, events, approvals and audit records).
+  Public-demo visitors receive 403. Guard evaluations, approval decisions and
+  simulated executions append audit events in the same transaction.
+- **Fail-loud outcome durability.** `/api/outcome` writes the guard outcome to
+  PostgreSQL before touching memory and returns 503 if the durable write fails.
+- **Real PostgreSQL test harness without external credentials.**
+  `npm run test:postgres:embedded` starts an ephemeral embedded PostgreSQL
+  server, applies migrations, creates the restricted runtime login and runs 13
+  database/API tests (migrations, rollback, role restrictions, RLS, session
+  restore, approvals, audit, timelines, single-use execution).
+- `server/test/llm.test.ts`: model failure handling with a mocked provider
+  (malformed JSON, forbidden/unknown action, non-Latin text, provider errors,
+  circuit-breaker short-circuit and deterministic fallback).
 - `server/test/session-persistence.test.ts`: sequential and duplicate
   accumulation, distinct incident types, concurrent ordering, visitor isolation,
   durable restore in a fresh server instance, and persisted "start fresh".

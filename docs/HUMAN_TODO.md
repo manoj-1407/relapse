@@ -68,10 +68,13 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
       results and `metrics.incidents: 2`), then restart or redeploy and read it
       again with the same cookie (expect the same 2 results). This verifies the
       durable path end to end against production.
-- [ ] **Run the skipped PostgreSQL tests** with `TEST_DATABASE_URL` and
-      `TEST_MIGRATION_DATABASE_URL` set (`npm run test:postgres`). There are now
-      6 tests in `server/test/database.test.ts`, including per-visitor session
-      key isolation.
+- [ ] **Run the PostgreSQL tests against the real managed database** with
+      `TEST_DATABASE_URL` and `TEST_MIGRATION_DATABASE_URL` set
+      (`npm run test:postgres`). There are 13 tests across
+      `server/test/database.test.ts` and `server/test/db-api.test.ts`. They pass
+      locally against an ephemeral embedded PostgreSQL server with
+      `npm run test:postgres:embedded`; that does not prove connectivity to the
+      production database.
 
 ## Completed by the coding agent (this session)
 
@@ -96,6 +99,16 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
 - [x] Same-visitor session writes serialized to prevent lost updates and duplicate indices
 - [x] `DATABASE_URL` now enables PostgreSQL automatically; `RELAPSE_DB_ENABLED=0` disables it; `/api/config` shows a reason when offline
 - [x] 254 server tests pass, 0 failures (6 database tests skipped, need TEST_DATABASE_URL)
+- [x] Durable guard approvals (migration 005): dedupe under concurrency, expiry, rejection, revocation, single-use execution authorization, per-scope isolation
+- [x] Append-only audit events for guard evaluations, approval decisions, revocations and simulated executions; operator-only `GET /api/audit`
+- [x] Durable incident history and timelines: operator-only `GET /api/incidents` and `GET /api/incidents/:id`
+- [x] Guarded outcomes from `/api/outcome` persist to PostgreSQL and fail loudly if the durable write fails
+- [x] Migration 005 rollback script + real PostgreSQL rollback/re-apply test
+- [x] Embedded PostgreSQL test harness (`npm run test:postgres:embedded`): 13/13 real database tests pass
+- [x] LLM failure-handling tests with a mocked provider: malformed JSON, forbidden/unknown action, non-Latin text, provider errors and circuit-breaker fallback (5 tests)
+- [x] Browser audit executed with Playwright (31 tests); fixed Settings scrollable-table keyboard access and three stale IntegrityLab test assertions
+- [x] Local load test (50 connections, 5 s per route): 0 5xx, 0 timeouts; health/config p99 <= 72 ms, scenario write p99 913 ms
+- [x] RepeatBench re-run 2026-12-30: relapse-guard repeatMistakes 0, harm 0, stale 0, poison 0; stateless repeats 105
 
 ## Deferred by the agent (not blocked, a deliberate call)
 

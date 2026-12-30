@@ -8,6 +8,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Visitor incident sessions now persist across restarts.** Public-demo
+  sandboxes previously had no database (`database = null`), so incident history
+  and metrics were process-local and disappeared on restart, redeploy, another
+  instance, or a lost cookie. Each visitor sandbox now shares the root
+  PostgreSQL pool, stores its session under `visitor:<cookie id>` in
+  `interactive_sessions`, restores it before the first request is handled, and
+  clears it on "start fresh". A persistence error is logged and never turns a
+  completed decision into a failure.
+- **Concurrent same-visitor incidents no longer race.** Incident, streamed
+  incident, ingest and reset mutations are serialized per session, so concurrent
+  submissions get unique, ordered indices and cannot overwrite each other's
+  saved snapshot. Two successful submissions always produce two records — there
+  is no implicit deduplication.
+- **`DATABASE_URL` now enables PostgreSQL automatically.** The old
+  "configured: true, enabled: false" state is gone; set `RELAPSE_DB_ENABLED=0` to
+  disable it explicitly. If initialization fails, startup logs the reason,
+  degrades gracefully, and `/api/config` reports `enabled`, `online` and a
+  `reason`. `render.yaml` now lists `DATABASE_URL` and `DATABASE_MIGRATION_URL`
+  as dashboard-supplied secrets.
+
+### Added
+
+- `server/test/session-persistence.test.ts`: sequential and duplicate
+  accumulation, distinct incident types, concurrent ordering, visitor isolation,
+  durable restore in a fresh server instance, and persisted "start fresh".
+
 - **Sidebar scrolling in the operator console.** The left navigation panel no
   longer clips content when the viewport is short. The nav groups now sit inside
   a `flex-1 overflow-y-auto` region, while the brand header, runtime status

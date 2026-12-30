@@ -17,7 +17,14 @@ for (const candidate of [
 const flag = (value: string | undefined) => value === '1' || value === 'true' || value === 'yes';
 
 const forcedOffline = flag(process.env.RELAPSE_OFFLINE);
-const databaseEnabled = !forcedOffline && flag(process.env.RELAPSE_DB_ENABLED);
+// A configured DATABASE_URL enables PostgreSQL unless it is explicitly turned
+// off (RELAPSE_DB_ENABLED=0) or the process is forced offline. This removes the
+// "configured but disabled" state: an uninitialized database degrades at
+// startup (Context.initialize logs the reason) instead of staying silently off.
+const databaseFlag = process.env.RELAPSE_DB_ENABLED;
+const databaseExplicitlyDisabled = databaseFlag === '0' || databaseFlag === 'false' || databaseFlag === 'no';
+const databaseRequested = flag(databaseFlag) || Boolean(process.env.DATABASE_URL?.trim());
+const databaseEnabled = !forcedOffline && !databaseExplicitlyDisabled && databaseRequested;
 const databaseUrl = databaseEnabled ? process.env.DATABASE_URL ?? '' : '';
 const migrationUrl = process.env.DATABASE_MIGRATION_URL ?? '';
 const migrateOnStart = flag(process.env.RELAPSE_DB_MIGRATE);

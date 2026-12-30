@@ -489,7 +489,7 @@ const INGEST_SOURCES = new Set<IngestSource>(['alertmanager', 'pagerduty', 'gene
 export async function buildServer(root: Context, options: { publicDemo?: boolean } = {}): Promise<FastifyInstance> {
   const publicDemo = options.publicDemo ?? config.publicDemo;
   const scope = new AsyncLocalStorage<Context>();
-  const sandboxes = new Map<string, { ctx: Context; seen: number }>();
+  const sandboxes = new Map<string, { ctx: Context; seen: number; restore?: Promise<void> }>();
   const ctx = new Proxy(root, {
     get(_target, prop) {
       const active = scope.getStore() ?? root;
@@ -613,16 +613,42 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       visitor = randomBytes(12).toString('hex');
       reply.header('set-cookie', `relapse_visitor=${visitor}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${process.env.TRUST_PROXY === '1' ? '; Secure' : ''}`);
     }
+    const key = visitor as string;
     const now = Date.now();
-    const existing = sandboxes.get(visitor as string);
-    const sandbox = existing?.ctx ?? new Context({ sandbox: { memory: root.memory, visitor: visitor as string } });
-    // Re-inserting moves the entry to the end, so the Map stays LRU-ordered.
-    sandboxes.set(visitor as string, { ctx: sandbox, seen: now });
-    if (sandboxes.size >= SANDBOX_LIMIT) {
-      for (const [key, entry] of sandboxes) if (now - entry.seen > SANDBOX_TTL_MS) sandboxes.delete(key);
-      while (sandboxes.size > SANDBOX_LIMIT) sandboxes.delete(sandboxes.keys().next().value as string);
+    let entry = sandboxes.get(key);
+    if (entry) {
+      // Re-inserting moves the entry to the end, so the Map stays LRU-ordered.
+      sandboxes.delete(key);
+      entry.seen = now;
+      sandboxes.set(key, entry);
+    } else {
+      // Share the root database pool with the visitor sandbox so its incident
+      // session is durable across restarts and instances (scoped by session key).
+      const sandbox = new Context({
+        sandbox: { memory: root.memory, visitor: key },
+        database: root.database,
+        sessionKey: `visitor:${key}`,
+      });
+      entry = { ctx: sandbox, seen: now };
+      // Restore any saved session once; concurrent first requests await the same
+      // promise so none of them can run before the history is loaded.
+      entry.restore = sandbox.restoreSession().then(() => undefined, () => undefined);
+      sandboxes.set(key, entry);
+      if (sandboxes.size >= SANDBOX_LIMIT) {
+        for (const [otherKey, other] of sandboxes) if (now - other.seen > SANDBOX_TTL_MS) sandboxes.delete(otherKey);
+        while (sandboxes.size > SANDBOX_LIMIT) sandboxes.delete(sandboxes.keys().next().value as string);
+      }
     }
-    return scope.run(sandbox, done);
+    const current = entry;
+    const proceed = () => scope.run(current.ctx, done);
+    if (current.restore) {
+      current.restore.then(() => {
+        current.restore = undefined;
+        proceed();
+      });
+    } else {
+      proceed();
+    }
   });
 
   const offline = !config.memoryOnline && !config.llmOnline;
@@ -776,7 +802,19 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     publicDemo,
     readonly: config.readonly,
     auth: { configured: config.auth.enabled },
-    database: { configured: Boolean(process.env.DATABASE_URL), enabled: config.database.enabled, online: Boolean(ctx.database?.ready && !ctx.database.error), error: ctx.database?.error ? 'unavailable' : null },
+    database: {
+      configured: Boolean(process.env.DATABASE_URL),
+      enabled: config.database.enabled,
+      online: Boolean(ctx.database?.ready && !ctx.database.error),
+      error: ctx.database?.error ? 'unavailable' : null,
+      reason: !config.database.enabled
+        ? (config.forcedOffline ? 'forced offline' : 'DATABASE_URL is not configured')
+        : ctx.database?.ready
+          ? null
+          : ctx.database?.error
+            ? 'unavailable'
+            : 'initializing',
+    },
     instanceId: process.env.RENDER_INSTANCE_ID ?? process.env.HOSTNAME ?? `pid-${process.pid}`,
   }));
 
@@ -902,15 +940,20 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const spec = parseSpec(req.body as IncidentBody);
     if (!spec) return reply.code(422).send({ error: 'unknown service, signature, or version' });
 
-    const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
-    const off = await runIncident(offRuntime, spec, false);
+    // Serialize per session so concurrent submissions get unique, ordered
+    // indices and never overwrite each other's persisted snapshot.
+    const { off, on } = await ctx.runExclusive(async () => {
+      const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
+      const off = await runIncident(offRuntime, spec, false);
 
-    const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
-    const on = await runIncident(onRuntime, spec, true);
+      const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
+      const on = await runIncident(onRuntime, spec, true);
 
-    ctx.session.index += 1;
-    ctx.session.add(on);
-    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
+      ctx.session.index += 1;
+      ctx.session.add(on);
+      await ctx.persistSession();
+      return { off, on };
+    });
 
     return { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode(),
       /**
@@ -945,25 +988,27 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 
     try {
-      send('stage', { stage: 'ingest', label: 'Reading the incident' });
+      await ctx.runExclusive(async () => {
+        send('stage', { stage: 'ingest', label: 'Reading the incident' });
 
-      const queued = llmGateSnapshot().queued;
-      if (queued > 0) send('stage', { stage: 'queued', label: `Queued behind ${queued} other decision${queued === 1 ? '' : 's'}` });
+        const queued = llmGateSnapshot().queued;
+        if (queued > 0) send('stage', { stage: 'queued', label: `Queued behind ${queued} other decision${queued === 1 ? '' : 's'}` });
 
-      const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
-      send('stage', { stage: 'stateless', label: 'Stateless agent deciding' });
-      const off = await runIncident(offRuntime, spec, false);
-      send('off', off);
+        const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
+        send('stage', { stage: 'stateless', label: 'Stateless agent deciding' });
+        const off = await runIncident(offRuntime, spec, false);
+        send('off', off);
 
-      send('stage', { stage: 'recall', label: 'Recalling from Hindsight memory' });
-      const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
-      const on = await runIncident(onRuntime, spec, true);
-      send('on', on);
+        send('stage', { stage: 'recall', label: 'Recalling from Hindsight memory' });
+        const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
+        const on = await runIncident(onRuntime, spec, true);
+        send('on', on);
 
-      ctx.session.index += 1;
-      ctx.session.add(on);
-      if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
-      send('done', { metrics: ctx.session.metrics });
+        ctx.session.index += 1;
+        ctx.session.add(on);
+        await ctx.persistSession();
+        send('done', { metrics: ctx.session.metrics });
+      });
     } catch (err) {
       send('error', { message: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -1132,14 +1177,17 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if ('error' in mapped) return reply.code(422).send({ error: mapped.error });
 
     const spec: IncidentSpec = { serviceId: mapped.value.serviceId, signatureId: mapped.value.signatureId, version: mapped.value.version };
-    const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
-    const off = await runIncident(offRuntime, spec, false);
-    const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
-    const on = await runIncident(onRuntime, spec, true);
+    const { off, on } = await ctx.runExclusive(async () => {
+      const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
+      const off = await runIncident(offRuntime, spec, false);
+      const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
+      const on = await runIncident(onRuntime, spec, true);
 
-    ctx.session.index += 1;
-    ctx.session.add(on);
-    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
+      ctx.session.index += 1;
+      ctx.session.add(on);
+      await ctx.persistSession();
+      return { off, on };
+    });
 
     const query = (req.query ?? {}) as { adapter?: string };
     const adapter = typeof query.adapter === 'string' && isActionAdapter(query.adapter) ? query.adapter : 'simulated';
@@ -1403,11 +1451,13 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   // ── "Start fresh" for one visitor: drop their sandbox so the next request
-  //    rebuilds it against a clean bank. Only ever touches the caller. ──────────
+  //    rebuilds it against a clean bank. Only ever touches the caller, and
+  //    clears the persisted session so the reset survives a restart. ────────────
   app.post('/api/demo/fresh', async (request) => {
     const visitor = cookieValue(request.headers.cookie, 'relapse_visitor');
     let reset = false;
     if (visitor && sandboxes.has(visitor)) {
+      await ctx.clearPersistedSession();
       sandboxes.delete(visitor);
       reset = true;
     }
@@ -1415,8 +1465,10 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   app.post('/api/reset', async () => {
-    ctx.reset();
-    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
+    await ctx.runExclusive(async () => {
+      ctx.reset();
+      await ctx.persistSession();
+    });
     return { ok: true, bank: ctx.bank };
   });
 

@@ -126,4 +126,18 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL runtime repository', (
     expect(restored?.failedActions).toContain('checkout-api:db-pool-exhaustion:v1:restart_pods');
     expect(restored?.metrics.incidents).toBe(0);
   });
+
+  it('keeps per-visitor session keys isolated and clears only the requested key', async () => {
+    const id = Date.now();
+    const a = `visitor:test-a-${id}`;
+    const b = `visitor:test-b-${id}`;
+    await database.persistSession({ results: [], metrics: emptyMetrics(), failedActions: [], index: 2 }, a);
+    await database.persistSession({ results: [], metrics: emptyMetrics(), failedActions: [], index: 5 }, b);
+    expect((await database.loadSession(a))?.index).toBe(2);
+    expect((await database.loadSession(b))?.index).toBe(5);
+    await database.clearSession(a);
+    expect(await database.loadSession(a)).toBeNull();
+    expect((await database.loadSession(b))?.index).toBe(5);
+    await database.clearSession(b);
+  });
 });

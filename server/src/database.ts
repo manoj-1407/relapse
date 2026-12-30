@@ -441,14 +441,14 @@ export class Database {
     }) as unknown as Promise<T>;
   }
 
-  async loadSession(): Promise<{ results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number } | null> {
+  async loadSession(sessionKey = 'public-demo'): Promise<{ results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number } | null> {
     if (!this.ready) return null;
     return this.withTenant(async (tx) => {
       const [row] = await tx`
         SELECT results, metrics, failed_actions, next_index
         FROM interactive_sessions
         WHERE workspace_id = ${DEMO_WORKSPACE_ID}
-          AND session_key = 'public-demo'
+          AND session_key = ${sessionKey}
         LIMIT 1
       `;
       if (!row) return null;
@@ -461,7 +461,10 @@ export class Database {
     });
   }
 
-  async persistSession(state: { results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number }): Promise<void> {
+  async persistSession(
+    state: { results: IncidentResult[]; metrics: Metrics; failedActions: string[]; index: number },
+    sessionKey = 'public-demo',
+  ): Promise<void> {
     if (!this.ready) throw new Error('PostgreSQL is not ready');
     await this.withTenant(async (tx) => {
       await tx`
@@ -469,7 +472,7 @@ export class Database {
           workspace_id, session_key, results, metrics, failed_actions, next_index, updated_at
         )
         VALUES (
-          ${DEMO_WORKSPACE_ID}, 'public-demo', ${JSON.stringify(state.results.slice(-500))}::jsonb,
+          ${DEMO_WORKSPACE_ID}, ${sessionKey}, ${JSON.stringify(state.results.slice(-500))}::jsonb,
           ${JSON.stringify(state.metrics)}::jsonb, ${JSON.stringify(state.failedActions)}::jsonb, ${state.index}, now()
         )
         ON CONFLICT (workspace_id, session_key) DO UPDATE SET
@@ -478,6 +481,18 @@ export class Database {
           failed_actions = EXCLUDED.failed_actions,
           next_index = EXCLUDED.next_index,
           updated_at = now()
+      `;
+    });
+  }
+
+  /** Drop one persisted session so a visitor's "start fresh" also survives restarts. */
+  async clearSession(sessionKey = 'public-demo'): Promise<void> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    await this.withTenant(async (tx) => {
+      await tx`
+        DELETE FROM interactive_sessions
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND session_key = ${sessionKey}
       `;
     });
   }

@@ -52,6 +52,27 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
       `/api/health` every 5 minutes so Render's free tier doesn't sleep before
       judges arrive.
 
+## Needed from the human to finish production persistence
+
+- [ ] **Provision a managed PostgreSQL database** (Neon free tier works) and create
+      the runtime login, migration owner and grants described in
+      `docs/postgres-rollout.md`. Set `DATABASE_MIGRATION_URL` locally or in
+      project secrets, run `npm run migrate`, then set `DATABASE_URL` (the
+      restricted runtime login in role `relapse_app`) in the Render dashboard.
+      Setting `DATABASE_URL` now enables the database automatically. Confirm
+      `/api/config` reports `database.enabled: true` and `database.online: true`.
+      Until this is done, public-demo sessions are still process-local across
+      restarts.
+- [ ] **Re-run the two-incident persistence check on the deployed build** with
+      one visitor cookie: submit two incidents, read `/api/session` (expect 2
+      results and `metrics.incidents: 2`), then restart or redeploy and read it
+      again with the same cookie (expect the same 2 results). This verifies the
+      durable path end to end against production.
+- [ ] **Run the skipped PostgreSQL tests** with `TEST_DATABASE_URL` and
+      `TEST_MIGRATION_DATABASE_URL` set (`npm run test:postgres`). There are now
+      6 tests in `server/test/database.test.ts`, including per-visitor session
+      key isolation.
+
 ## Completed by the coding agent (this session)
 
 - [x] Sidebar scroll fixed (`b3508f9`)
@@ -70,6 +91,11 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
 - [x] 241 server tests pass, 0 failures
 - [x] 0 npm vulnerabilities at any severity level
 - [x] Production verified live: `memoryMode: hindsight`, `llmOnline: true`, commit `1f719ff`
+- [x] Visitor session accumulation tested: sequential, duplicate, concurrent, ordered indices, visitor isolation (`server/test/session-persistence.test.ts`)
+- [x] Visitor sessions persist to PostgreSQL by per-visitor session key and restore in a fresh server instance; "start fresh" clears the persisted row
+- [x] Same-visitor session writes serialized to prevent lost updates and duplicate indices
+- [x] `DATABASE_URL` now enables PostgreSQL automatically; `RELAPSE_DB_ENABLED=0` disables it; `/api/config` shows a reason when offline
+- [x] 254 server tests pass, 0 failures (6 database tests skipped, need TEST_DATABASE_URL)
 
 ## Deferred by the agent (not blocked, a deliberate call)
 
@@ -84,6 +110,6 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
 - **Live load test numbers.** `scripts/loadtest.mjs` runs locally; the numbers in
   `docs/benchmarking.md` are from a local run, not from production. Re-run
   against the hosted build and update the doc.
-- **PostgreSQL tests (5 skipped).** Need `TEST_DATABASE_URL`. Run with
+- **PostgreSQL tests (6 skipped).** Need `TEST_DATABASE_URL`. Run with
   `npm run test:postgres`. The schema, migrations, and RLS are implemented and
   CI-tested in the `postgres-schema` job.

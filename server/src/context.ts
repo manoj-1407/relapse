@@ -19,14 +19,34 @@ export class Context {
   /** The active policy-as-code, loaded once per context. */
   readonly policy: Policy;
   readonly database: Database | null;
+  /** 
+   * Persistence key for this context's interactive session. The operator session
+   * uses 'public-demo'; each visitor sandbox uses 'visitor:<cookie id>' so two
+   * visitors never read each other's incident history from PostgreSQL.
+   */
+  readonly sessionKey: string;
   private readonly sandboxBase: string | null;
   private generation = 0;
+  private queue: Promise<unknown> = Promise.resolve();
   bank: string;
   agent: Relapse;
 
-  constructor(opts: { sandbox?: { memory: MemoryBackend; visitor: string } } = {}) {
+  constructor(opts: {
+    sandbox?: { memory: MemoryBackend; visitor: string };
+    /** Shared pool supplied by the root context; sandboxes never own a pool. */
+    database?: Database | null;
+    sessionKey?: string;
+  } = {}) {
     this.memory = opts.sandbox?.memory ?? getMemory();
-    this.database = opts.sandbox ? null : config.database.url ? new Database(config.database.url) : null;
+    this.sessionKey = opts.sessionKey ?? (opts.sandbox ? `visitor:${opts.sandbox.visitor}` : 'public-demo');
+    const injected = opts.database !== undefined;
+    this.database = injected
+      ? opts.database ?? null
+      : opts.sandbox
+        ? null
+        : config.database.url
+          ? new Database(config.database.url)
+          : null;
     this.sandboxBase = opts.sandbox ? `${config.bankId}-sbx-${opts.sandbox.visitor}` : null;
     this.policy = loadPolicy();
     this.bank = this.nextBank();
@@ -66,8 +86,6 @@ export class Context {
         await this.database.markBackfillComplete(this.bank, { scanned, imported });
         console.info('[postgres] Hindsight outcome backfill completed', { scanned, imported, bank: this.bank });
       }
-      const savedSession = await this.database.loadSession();
-      if (savedSession) this.session.restore(savedSession);
     } catch (error) {
       // PostgreSQL is an optional operator-mode store, never a hard dependency:
       // a missing schema, wrong role or unreachable database must degrade to the
@@ -75,7 +93,65 @@ export class Context {
       // than take the whole service down. Runtime reads already guard on
       // `database.ready`, so an unready database is simply not used.
       console.error('[postgres] initialization failed; continuing on the process-local ledger', error instanceof Error ? error.message : String(error));
+      return;
     }
+    await this.restoreSession();
+  }
+
+  /** Restore saved interactive-session state from PostgreSQL when it is ready. */
+  async restoreSession(): Promise<boolean> {
+    if (!this.database?.ready) return false;
+    try {
+      const saved = await this.database.loadSession(this.sessionKey);
+      if (saved) this.session.restore(saved);
+      return Boolean(saved);
+    } catch (error) {
+      console.error('[postgres] session restore failed', { sessionKey: this.sessionKey, message: error instanceof Error ? error.message : String(error) });
+      return false;
+    }
+  }
+
+  /**
+   * Persist the interactive session. Never throws: the decision has already
+   * succeeded, so a transient database error is logged rather than turned into a
+   * failed incident response. The live session keeps accumulating in memory.
+   */
+  async persistSession(): Promise<void> {
+    if (!this.database?.ready) return;
+    try {
+      await this.database.persistSession(
+        {
+          results: this.session.results,
+          metrics: this.session.metrics,
+          failedActions: [...this.session.failed],
+          index: this.session.index,
+        },
+        this.sessionKey,
+      );
+    } catch (error) {
+      console.error('[postgres] session persist failed', { sessionKey: this.sessionKey, message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /** Remove a persisted session (used by "start fresh" for one visitor). */
+  async clearPersistedSession(): Promise<void> {
+    if (!this.database?.ready) return;
+    try {
+      await this.database.clearSession(this.sessionKey);
+    } catch (error) {
+      console.error('[postgres] session clear failed', { sessionKey: this.sessionKey, message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /**
+   * Serialize session mutations so concurrent requests for the same visitor
+   * cannot read the same index, overwrite each other's snapshot, or persist an
+   * out-of-order state. Different contexts (different visitors) stay parallel.
+   */
+  runExclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work, work);
+    this.queue = run.then(() => undefined, () => undefined);
+    return run;
   }
 
   private nextBank(): string {

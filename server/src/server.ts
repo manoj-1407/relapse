@@ -31,6 +31,8 @@ import { loadLeaderboard } from './repeatbench.js';
 import { loadSampleExport, parseIncidentExport, replayIncidents } from './replay.js';
 import type { ReplayAssumptions } from './replay.js';
 import { allScenarios, scenarioById } from './scenarios.js';
+import { loadTourRecording, tourRecordingFile } from './tour-recording.js';
+import { newTiming, runWithTiming, type Timing } from './timing.js';
 import { datasetSummary, loadDataset } from './dataset.js';
 import type { IncidentSpec, ScenarioDef } from './scenarios.js';
 import type { GuardDomain, GuardOutcome, GuardRequest, ScenarioRun } from './types.js';
@@ -560,7 +562,12 @@ interface ScenarioJob {
     serviceId?: string;
     signatureId?: string;
     version?: string;
+    decision?: { action: string; source: string; verdict: string; ok: boolean; repeatedMistake: boolean };
   } | null;
+  /** Milliseconds from job start until the first incident decision was ready. */
+  firstDecisionMs?: number;
+  /** Per-operation timing for this run (no prompts, memories or secrets). */
+  timing: Timing;
   result?: ScenarioRun & { simulated: true; demo?: boolean };
   error?: string;
   createdAt: number;
@@ -1154,10 +1161,11 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     }
 
     let businessDone = false;
+    const timing = newTiming();
     try {
       // Serialize per session so concurrent submissions get unique, ordered
       // indices and never overwrite each other's persisted snapshot.
-      const { off, on } = await ctx.runExclusive(async () => {
+      const { off, on } = await runWithTiming(timing, () => ctx.runExclusive(async () => {
         const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
         const off = await runIncident(offRuntime, spec, false);
 
@@ -1168,9 +1176,9 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         ctx.session.add(on);
         await ctx.persistSession();
         return { off, on };
-      });
+      }));
 
-      const response = { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode(),
+      const response = { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode(), timing: timing.report(),
       /**
        * Memory context for this run: explains what the memory-backed agent found.
        * On a fresh bank recalled will be 0 — run the same incident after a
@@ -1251,8 +1259,9 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     };
 
     let businessDone = false;
+    const timing = newTiming();
     try {
-      await ctx.runExclusive(async () => {
+      await runWithTiming(timing, () => ctx.runExclusive(async () => {
         if (clientClosed) return;
         send('stage', { stage: 'ingest', label: 'Reading the incident' });
 
@@ -1285,8 +1294,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
           };
           await completeIdem(ctx.approvalScope, operation, idemKey, 200, response);
         }
-        send('done', { metrics: ctx.session.metrics });
-      });
+        send('done', { metrics: ctx.session.metrics, timing: timing.report() });
+      }));
       if (idemKey && !businessDone) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
     } catch (err) {
       if (idemKey && !businessDone) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
@@ -1944,6 +1953,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     state: job.state,
     total: job.total,
     progress: job.progress,
+    firstDecisionMs: job.firstDecisionMs ?? null,
+    timing: job.timing.report((job.finishedAt ?? Date.now()) - job.createdAt),
     createdAt: job.createdAt,
     finishedAt: job.finishedAt ?? null,
     error: job.error ?? null,
@@ -1967,6 +1978,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       total: scenario.timeline.length,
       state: 'running',
       progress: { phase: 'without-memory', completed: 0, total: scenario.timeline.length },
+      timing: newTiming(),
       createdAt: Date.now(),
       progressLog: [],
       listeners: new Set(),
@@ -1975,7 +1987,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const emit = (event: string, data: unknown) => {
       for (const listener of job.listeners) listener(event, data);
     };
-    void runScenario(deps, scenario, (progress: ScenarioProgress) => {
+    void runWithTiming(job.timing, () => runScenario(deps, scenario, (progress: ScenarioProgress) => {
+      if (job.firstDecisionMs === undefined) job.firstDecisionMs = Date.now() - job.createdAt;
       job.progress = {
         phase: progress.phase,
         completed: progress.completed,
@@ -1983,12 +1996,13 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         serviceId: progress.serviceId,
         signatureId: progress.signatureId,
         version: progress.version,
+        decision: progress.decision,
       };
       const snapshot = jobSnapshot(job);
       job.progressLog.push(snapshot);
       if (job.progressLog.length > 200) job.progressLog.shift();
       emit('progress', snapshot);
-    })
+    }))
       .then((result) => {
         job.result = { ...result, simulated: true, ...(demo ? { demo: true } : {}) };
         job.state = 'done';
@@ -2026,6 +2040,14 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const job = startScenarioJob(scenario, { memory: ctx.memory, baseBank: ctx.bank }, false);
     reply.code(202);
     return jobSnapshot(job);
+  });
+
+  // ── Recorded Watch Story walkthrough (real responses captured once from a
+  //    live deployment; replay makes no API calls and is labelled recorded). ─────
+  app.get('/api/tour/recording', async (_req, reply) => {
+    const found = loadTourRecording();
+    if (!found) return reply.code(404).send({ error: 'no tour walkthrough has been recorded on this deployment yet' });
+    return { ...found.recording, file: tourRecordingFile(found.path) };
   });
 
   app.get('/api/scenario/jobs/:id', async (req, reply) => {

@@ -44,13 +44,25 @@ describe('scenario jobs', () => {
     expect(job.total).toBe(20);
     expect(job.progress?.total).toBe(20);
 
-    const done = await poll(job.id) as { state: string; result?: { simulated: boolean; off: { results: unknown[]; metrics: { repeatMistakes: number } }; on: { results: unknown[]; metrics: { repeatMistakes: number } } } };
+    const done = await poll(job.id) as {
+      state: string
+      firstDecisionMs?: number | null
+      timing?: { totalMs: number; operations: Record<string, { count: number; totalMs: number; maxMs: number; errors: number }>; slowest: Array<{ name: string; ms: number }> }
+      result?: { simulated: boolean; off: { results: unknown[]; metrics: { repeatMistakes: number } }; on: { results: unknown[]; metrics: { repeatMistakes: number } } }
+    };
     expect(done.state).toBe('done');
     expect(done.result?.simulated).toBe(true);
     expect(done.result?.off.results).toHaveLength(20);
     expect(done.result?.on.results).toHaveLength(20);
     // Memory must reduce repeats on the migration scenario, as on the sync route.
     expect(done.result?.on.metrics.repeatMistakes).toBeLessThan(done.result?.off.metrics.repeatMistakes ?? 0);
+    // Timing report: every scenario exposes when the first decision was made
+    // and where its time went, so latency can be measured instead of guessed.
+    expect(typeof done.firstDecisionMs).toBe('number');
+    expect(done.firstDecisionMs ?? -1).toBeGreaterThanOrEqual(0);
+    expect(done.timing?.totalMs ?? 0).toBeGreaterThan(0);
+    expect(Object.keys(done.timing?.operations ?? {}).length).toBeGreaterThan(0);
+    expect(done.timing?.slowest.length ?? 0).toBeGreaterThan(0);
   });
 
   it('streams progress events and a terminal done event', async () => {
@@ -63,7 +75,7 @@ describe('scenario jobs', () => {
     const events = chunks.map((frame) => {
       const event = /event: ([^\n]+)/.exec(frame)?.[1] ?? '';
       const dataLine = frame.split('\n').find((line) => line.startsWith('data: ')) ?? '';
-      return { event, data: JSON.parse(dataLine.slice(6)) as { state?: string; progress?: { completed: number; total: number; phase: string }; result?: { on: { results: unknown[] } } } };
+      return { event, data: JSON.parse(dataLine.slice(6)) as { state?: string; firstDecisionMs?: number | null; progress?: { completed: number; total: number; phase: string; decision?: { action: string; source: string; verdict: string; ok: boolean; repeatedMistake: boolean } }; result?: { on: { results: unknown[] } } } };
     });
     const progressEvents = events.filter((entry) => entry.event === 'progress');
     expect(progressEvents.length).toBeGreaterThan(0);
@@ -71,6 +83,11 @@ describe('scenario jobs', () => {
       expect(entry.data.progress?.total).toBe(20);
       expect(entry.data.progress?.completed).toBeGreaterThanOrEqual(1);
     }
+    // Each progress event carries the decision just made, so the UI can show a
+    // useful outcome while the rest of the scenario is still running.
+    const firstDecision = progressEvents.find((entry) => entry.data.firstDecisionMs != null);
+    expect(firstDecision?.data.progress?.decision?.action).toEqual(expect.any(String));
+    expect(firstDecision?.data.progress?.decision?.verdict).toEqual(expect.any(String));
     // Both timelines report progress, and the final done event carries the result.
     expect(new Set(progressEvents.map((entry) => entry.data.progress?.phase))).toEqual(new Set(['without-memory', 'with-memory']));
     const doneEvent = events.find((entry) => entry.event === 'done');

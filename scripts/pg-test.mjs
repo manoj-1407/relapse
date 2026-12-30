@@ -72,7 +72,7 @@ try {
   const runtimeUrl = `postgres://${runtimeRole}:${runtimePassword}@127.0.0.1:${port}/${database}`;
   const child = spawn(
     process.execPath,
-    [join(process.cwd(), 'node_modules/vitest/vitest.mjs'), 'run', '--fileParallelism=false', 'test/database.test.ts', 'test/db-api.test.ts'],
+    [join(process.cwd(), 'node_modules/vitest/vitest.mjs'), 'run', '--fileParallelism=false', 'test/database.test.ts', 'test/db-api.test.ts', 'test/pg-performance.test.ts'],
     {
       cwd: join(process.cwd(), 'server'),
       stdio: 'inherit',

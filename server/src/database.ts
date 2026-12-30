@@ -549,6 +549,93 @@ export class Database {
     });
   }
 
+  // ── Durable idempotency records for retry-sensitive writes ──────────────────
+
+  async claimIdempotency(
+    scopeKey: string,
+    operation: string,
+    key: string,
+    requestHash: string,
+    ttlMs = 24 * 60 * 60 * 1000,
+  ): Promise<{ state: 'new' | 'replay' | 'conflict' | 'processing'; status?: number; body?: unknown }> {
+    if (!this.ready) throw new Error('PostgreSQL is not ready');
+    // Scope is part of the stored key so two visitors (or a visitor and the
+    // operator) can never replay each other's responses with the same key.
+    const scopedKey = `${scopeKey}:${key}`;
+    return this.withTenant(async (tx) => {
+      await tx`
+        DELETE FROM idempotency_records
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND operation = ${operation}
+          AND idempotency_key = ${scopedKey}
+          AND (expires_at IS NULL OR expires_at < now())
+      `;
+      const inserted = await tx`
+        INSERT INTO idempotency_records (workspace_id, operation, idempotency_key, request_hash, status, expires_at)
+        VALUES (${DEMO_WORKSPACE_ID}, ${operation}, ${scopedKey}, ${requestHash}, 'processing', now() + (${ttlMs} * interval '1 millisecond'))
+        ON CONFLICT (workspace_id, operation, idempotency_key) DO NOTHING
+        RETURNING id
+      `;
+      if (inserted.length) return { state: 'new' as const };
+      const rows = await tx`
+        SELECT request_hash, status, response_status, response_body
+        FROM idempotency_records
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND operation = ${operation}
+          AND idempotency_key = ${scopedKey}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      if (!row) return { state: 'processing' as const };
+      if (row.request_hash !== requestHash) return { state: 'conflict' as const };
+      if (row.status === 'completed') {
+        return { state: 'replay' as const, status: row.response_status ?? 200, body: parseJson(row.response_body) };
+      }
+      if (row.status === 'failed') {
+        const retaken = await tx`
+          UPDATE idempotency_records
+          SET status = 'processing', expires_at = now() + (${ttlMs} * interval '1 millisecond')
+          WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+            AND operation = ${operation}
+            AND idempotency_key = ${scopedKey}
+            AND status = 'failed'
+          RETURNING id
+        `;
+        if (retaken.length) return { state: 'new' as const };
+      }
+      return { state: 'processing' as const };
+    });
+  }
+
+  async completeIdempotency(scopeKey: string, operation: string, key: string, status: number, body: unknown): Promise<void> {
+    if (!this.ready) return;
+    const scopedKey = `${scopeKey}:${key}`;
+    await this.withTenant(async (tx) => {
+      await tx`
+        UPDATE idempotency_records
+        SET status = 'completed', response_status = ${status}, response_body = ${JSON.stringify(body)}::jsonb, completed_at = now()
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND operation = ${operation}
+          AND idempotency_key = ${scopedKey}
+      `;
+    });
+  }
+
+  /** Release an unfinished claim so a failed attempt can be retried with the same key. */
+  async releaseIdempotency(scopeKey: string, operation: string, key: string): Promise<void> {
+    if (!this.ready) return;
+    const scopedKey = `${scopeKey}:${key}`;
+    await this.withTenant(async (tx) => {
+      await tx`
+        DELETE FROM idempotency_records
+        WHERE workspace_id = ${DEMO_WORKSPACE_ID}
+          AND operation = ${operation}
+          AND idempotency_key = ${scopedKey}
+          AND status <> 'completed'
+      `;
+    });
+  }
+
   // ── Durable Agent Guard approvals ────────────────────────────────────────────
 
   private async expireApprovals(tx: TransactionSql, scopeKey: string): Promise<void> {

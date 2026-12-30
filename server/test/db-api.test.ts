@@ -189,6 +189,55 @@ describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL-backed API persistence
 });
 
 describe.skipIf(!runtimeUrl || !migrationUrl)('PostgreSQL visitor-session restart durability', () => {
+  it('replays idempotent outcome writes under concurrency and after a new pool', async () => {
+    const key = `idem-${Date.now()}`;
+    const subject = `pg-idem-${Date.now()}`;
+    const payload = { domain: 'sre', subject, context: { version: 'v1', signature: 'db-pool-exhaustion' }, action: 'raise_pool_size', outcome: 'failed' };
+    const db1 = new Database(runtimeUrl ?? '');
+    await db1.initialize(false, '');
+    const app1 = await buildServer(new Context({ database: db1 }), { publicDemo: true });
+    let visitorCookie = '';
+    let firstBody: unknown;
+    try {
+      const visit = await app1.inject({ method: 'GET', url: '/api/session' });
+      const raw = visit.headers['set-cookie'];
+      visitorCookie = (Array.isArray(raw) ? raw[0] : raw)?.split(';')[0] ?? '';
+      const call = (extra: Record<string, string> = {}) => app1.inject({ method: 'POST', url: '/api/outcome', payload, headers: { cookie: visitorCookie, ...extra } });
+      const first = await call({ 'idempotency-key': key });
+      expect(first.statusCode).toBe(200);
+      firstBody = first.json();
+      const retry = await call({ 'idempotency-key': key });
+      expect(retry.statusCode).toBe(200);
+      expect(retry.headers['idempotent-replayed']).toBe('true');
+      expect(retry.json()).toEqual(firstBody);
+      const conflict = await app1.inject({ method: 'POST', url: '/api/outcome', payload: { ...payload, outcome: 'worked' }, headers: { cookie: visitorCookie, 'idempotency-key': key } });
+      expect(conflict.statusCode).toBe(409);
+
+      // Concurrent retries with one fresh key: exactly one original write runs.
+      const burstKey = `idem-burst-${Date.now()}`;
+      const burst = await Promise.all(Array.from({ length: 4 }, () => call({ 'idempotency-key': burstKey })));
+      const ok = burst.filter((res) => res.statusCode === 200);
+      expect(ok.length).toBeGreaterThanOrEqual(1);
+      expect(ok.length - burst.filter((res) => res.headers['idempotent-replayed'] === 'true').length).toBe(1);
+      for (const res of burst) expect([200, 409]).toContain(res.statusCode);
+    } finally {
+      await app1.close();
+    }
+
+    // A brand-new pool/app replays the stored response from PostgreSQL.
+    const db2 = new Database(runtimeUrl ?? '');
+    await db2.initialize(false, '');
+    const app2 = await buildServer(new Context({ database: db2 }), { publicDemo: true });
+    try {
+      const replay = await app2.inject({ method: 'POST', url: '/api/outcome', payload, headers: { cookie: visitorCookie, 'idempotency-key': key } });
+      expect(replay.statusCode).toBe(200);
+      expect(replay.headers['idempotent-replayed']).toBe('true');
+      expect(replay.json()).toEqual(firstBody);
+    } finally {
+      await app2.close();
+    }
+  });
+
   it('restores accumulated visitor incidents in a new server process and pool', async () => {
     // Services not used by database.test.ts: both files share this database.
     const incident = { serviceId: 'search-indexer', signatureId: 'oom-kill', version: 'v1' };

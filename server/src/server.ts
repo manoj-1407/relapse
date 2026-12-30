@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Relapse } from './agent.js';
 import { isActionAdapter, listActionAdapters, planAction } from './actions/index.js';
 import { ACTIONS, SERVICES, SIGNATURES, VERSIONS } from './catalog.js';
+import { clientIdentity } from './client-ip.js';
 import { loadRecording, loadRepos, runCodingDemo } from './coding.js';
 import { config } from './config.js';
 import { Context } from './context.js';
@@ -565,7 +566,10 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   const app = Fastify({
     logger,
     bodyLimit: 64 * 1024,
-    trustProxy: process.env.TRUST_PROXY === '1',
+    // Fastify's own trustProxy parser keys req.ip on the left-most
+    // X-Forwarded-For entry, which a client can spoof. Keep it off; rate
+    // limits use clientIdentity(), which only accepts a proxy-appended entry.
+    trustProxy: false,
     // Bounded connection and request lifetimes. The longest legitimate request
     // is a streamed incident decision, which the client aborts at 60 seconds.
     requestTimeout: 120_000,
@@ -592,6 +596,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   const replayRequests = new Map<string, number[]>();
   const firewallRequests = new Map<string, number[]>();
   const loginAttempts = new Map<string, number[]>();
+  const globalRequests = new Map<string, number[]>();
+  const globalLoginAttempts = new Map<string, number[]>();
   const httpCounters = new Map<string, number>();
   // Idempotency: an optional `Idempotency-Key` header makes a retried write
   // return the first response instead of repeating the work. A request without
@@ -700,16 +706,31 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     // from many distinct IPs, so one IP is not a fair stand-in for the shedder.
     if (request.method === 'POST' && process.env.RELAPSE_BENCHMARK !== '1') {
       const now = Date.now();
-      const key = request.ip;
+      const key = clientIdentity(request);
+      const routeKey = `${request.method} ${path}`;
       const recent = (requests.get(key) ?? []).filter((timestamp) => now - timestamp < 60_000);
       if (recent.length >= 30) {
         reply.header('retry-after', '60');
         return reply.code(429).send({ error: 'rate limit exceeded; retry in one minute' });
       }
+      // Secondary global endpoint limit, independent of any client-supplied
+      // identity header. It bounds total throughput even if per-client keys are
+      // shared or cannot be derived. Single Render instance: counters are
+      // process-local, like the per-client limits.
+      const globalRecent = (globalRequests.get(routeKey) ?? []).filter((timestamp) => now - timestamp < 60_000);
+      if (globalRecent.length >= 300) {
+        reply.header('retry-after', '60');
+        return reply.code(429).send({ error: 'global rate limit exceeded; retry in one minute' });
+      }
       recent.push(now);
+      globalRecent.push(now);
       requests.set(key, recent);
+      globalRequests.set(routeKey, globalRecent);
       if (requests.size > 5000) {
         for (const [ip, timestamps] of requests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) requests.delete(ip);
+      }
+      if (globalRequests.size > 500) {
+        for (const [route, timestamps] of globalRequests) if (!timestamps.some((timestamp) => now - timestamp < 60_000)) globalRequests.delete(route);
       }
     }
 
@@ -796,8 +817,10 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.post('/api/auth/login', async (request, reply) => {
     if (!config.auth.enabled) return reply.code(503).send({ error: 'Operator authentication is not configured on this deployment.' });
     const now = Date.now();
-    const attempts = (loginAttempts.get(request.ip) ?? []).filter((timestamp) => now - timestamp < 15 * 60_000);
-    if (attempts.length >= 5) {
+    const client = clientIdentity(request);
+    const attempts = (loginAttempts.get(client) ?? []).filter((timestamp) => now - timestamp < 15 * 60_000);
+    const globalAttempts = (globalLoginAttempts.get('all') ?? []).filter((timestamp) => now - timestamp < 15 * 60_000);
+    if (attempts.length >= 5 || globalAttempts.length >= 60) {
       reply.header('retry-after', '900');
       return reply.code(429).send({ error: 'too many sign-in attempts; retry in fifteen minutes' });
     }
@@ -813,10 +836,12 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const validPassword = supplied.length === expected.length && timingSafeEqual(supplied, expected);
     if (email !== config.auth.email.toLowerCase() || !validPassword) {
       attempts.push(now);
-      loginAttempts.set(request.ip, attempts);
+      globalAttempts.push(now);
+      loginAttempts.set(client, attempts);
+      globalLoginAttempts.set('all', globalAttempts);
       return reply.code(401).send({ error: 'Invalid email or password.' });
     }
-    loginAttempts.delete(request.ip);
+    loginAttempts.delete(client);
     const token = signToken(config.auth.email);
     const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
     reply.header('set-cookie', `relapse_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure}`);
@@ -992,7 +1017,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const body = (req.body ?? {}) as { csv?: unknown; rows?: unknown; hourlyCost?: unknown; minutesPerAttempt?: unknown };
     if (process.env.RELAPSE_BENCHMARK !== '1') {
       const now = Date.now();
-      const recent = (replayRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+      const client = clientIdentity(req);
+      const recent = (replayRequests.get(client) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
       const globalRecent = (replayRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
       if (recent.length >= 10 || globalRecent.length >= 60) {
         reply.header('retry-after', '600');
@@ -1000,7 +1026,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       }
       recent.push(now);
       globalRecent.push(now);
-      replayRequests.set(req.ip, recent);
+      replayRequests.set(client, recent);
       replayRequests.set('__global__', globalRecent);
       if (replayRequests.size > 5000) {
         for (const [key, timestamps] of replayRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) replayRequests.delete(key);
@@ -1044,7 +1070,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const body = (req.body ?? {}) as { text?: unknown };
     if (process.env.RELAPSE_BENCHMARK !== '1') {
       const now = Date.now();
-      const recent = (firewallRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 60_000);
+      const client = clientIdentity(req);
+      const recent = (firewallRequests.get(client) ?? []).filter((timestamp) => now - timestamp < 60_000);
       const globalRecent = (firewallRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 60_000);
       if (recent.length >= 60 || globalRecent.length >= 600) {
         reply.header('retry-after', '60');
@@ -1052,7 +1079,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       }
       recent.push(now);
       globalRecent.push(now);
-      firewallRequests.set(req.ip, recent);
+      firewallRequests.set(client, recent);
       firewallRequests.set('__global__', globalRecent);
       if (firewallRequests.size > 5000) {
         for (const [key, timestamps] of firewallRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 60_000)) firewallRequests.delete(key);
@@ -1497,7 +1524,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const body = (req.body ?? {}) as { repos?: unknown; sessions?: unknown };
     if (process.env.RELAPSE_BENCHMARK !== '1') {
       const now = Date.now();
-      const recent = (codingRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+      const client = clientIdentity(req);
+      const recent = (codingRequests.get(client) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
       const globalRecent = (codingRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
       if (recent.length >= 3 || globalRecent.length >= 20) {
         reply.header('retry-after', '600');
@@ -1505,7 +1533,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       }
       recent.push(now);
       globalRecent.push(now);
-      codingRequests.set(req.ip, recent);
+      codingRequests.set(client, recent);
       codingRequests.set('__global__', globalRecent);
       if (codingRequests.size > 5000) {
         for (const [key, timestamps] of codingRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) codingRequests.delete(key);
@@ -1826,7 +1854,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (!scenario) return reply.code(422).send({ error: 'unknown scenario' });
     if (process.env.RELAPSE_BENCHMARK !== '1') {
       const now = Date.now();
-      const recent = (scenarioRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+      const client = clientIdentity(req);
+      const recent = (scenarioRequests.get(client) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
       const globalRecent = (scenarioRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
       if (recent.length >= 5 || globalRecent.length >= 40) {
         reply.header('retry-after', '600');
@@ -1834,7 +1863,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       }
       recent.push(now);
       globalRecent.push(now);
-      scenarioRequests.set(req.ip, recent);
+      scenarioRequests.set(client, recent);
       scenarioRequests.set('__global__', globalRecent);
       if (scenarioRequests.size > 5000) {
         for (const [key, timestamps] of scenarioRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) scenarioRequests.delete(key);
@@ -1852,7 +1881,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const scenario = scenarioById(body?.scenarioId ?? '');
     if (!scenario || !PUBLIC_DEMO_SCENARIOS.has(scenario.id)) return reply.code(422).send({ error: 'unknown demo scenario' });
     const now = Date.now();
-    const recent = (demoRequests.get(req.ip) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
+    const client = clientIdentity(req);
+    const recent = (demoRequests.get(client) ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
     const globalRecent = (demoRequests.get('__global__') ?? []).filter((timestamp) => now - timestamp < 10 * 60_000);
     if (recent.length >= 6 || globalRecent.length >= 60) {
       reply.header('retry-after', '600');
@@ -1860,7 +1890,7 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     }
     recent.push(now);
     globalRecent.push(now);
-    demoRequests.set(req.ip, recent);
+    demoRequests.set(client, recent);
     demoRequests.set('__global__', globalRecent);
     if (demoRequests.size > 5000) {
       for (const [key, timestamps] of demoRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) demoRequests.delete(key);

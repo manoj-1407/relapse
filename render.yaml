@@ -37,3 +37,11 @@ services:
       # Optional: set to require an HMAC signature on alert ingest.
       - key: RELAPSE_INGEST_SECRET
         sync: false
+      # PostgreSQL (Neon and similar). Setting DATABASE_URL enables the database
+      # automatically (see server/src/config.ts). DATABASE_URL must be the
+      # restricted runtime login in the relapse_app role; run
+      # `npm run migrate` with DATABASE_MIGRATION_URL before first use.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_MIGRATION_URL
+        sync: false

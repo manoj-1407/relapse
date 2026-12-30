@@ -23,6 +23,30 @@ describe('LLM provider configuration', () => {
     await expect(import('../src/config.js')).rejects.toThrow('DATABASE_URL is required when RELAPSE_DB_ENABLED=1.');
   });
 
+  it('enables PostgreSQL when DATABASE_URL is set without RELAPSE_DB_ENABLED', async () => {
+    process.env.RELAPSE_OFFLINE = '0';
+    process.env.RELAPSE_DB_ENABLED = '';
+    process.env.DATABASE_URL = 'postgres://runtime.invalid/relapse';
+    process.env.RELAPSE_DB_MIGRATE = '0';
+    vi.resetModules();
+
+    const { config } = await import('../src/config.js');
+    expect(config.database.enabled).toBe(true);
+    expect(config.database.url).toBe('postgres://runtime.invalid/relapse');
+  });
+
+  it('keeps PostgreSQL disabled when RELAPSE_DB_ENABLED=0 even with a URL', async () => {
+    process.env.RELAPSE_OFFLINE = '0';
+    process.env.RELAPSE_DB_ENABLED = '0';
+    process.env.DATABASE_URL = 'postgres://runtime.invalid/relapse';
+    process.env.RELAPSE_DB_MIGRATE = '0';
+    vi.resetModules();
+
+    const { config } = await import('../src/config.js');
+    expect(config.database.enabled).toBe(false);
+    expect(config.database.url).toBe('');
+  });
+
   it('requires a separate migration connection for startup migrations', async () => {
     process.env.RELAPSE_OFFLINE = '0';
     process.env.RELAPSE_DB_ENABLED = '1';

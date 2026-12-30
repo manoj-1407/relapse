@@ -19,6 +19,7 @@
     "mcp": "npm run mcp -w server",
     "test:e2e": "playwright test",
     "test:postgres": "npm run test:postgres -w server",
+    "test:postgres:embedded": "node --import tsx scripts/pg-test.mjs",
     "migrate": "npm run migrate -w server",
     "benchmark": "node scripts/benchmark.mjs",
     "loadtest": "node scripts/loadtest.mjs",

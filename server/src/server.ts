@@ -1,5 +1,5 @@
 import fastifyStatic from '@fastify/static';
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import { existsSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { ACTIONS, SERVICES, SIGNATURES, VERSIONS } from './catalog.js';
 import { loadRecording, loadRepos, runCodingDemo } from './coding.js';
 import { config } from './config.js';
 import { Context } from './context.js';
+import type { ApprovalEntry } from './approvals.js';
 import { buildDigest, renderDigestMarkdown, slackText } from './digest.js';
 import { runIncident, runScenario } from './engine.js';
 import { FIREWALL_SAMPLES, MAX_SCAN_LENGTH, scanFirewall } from './firewall.js';
@@ -234,12 +235,22 @@ const openApiSpec = {
       post: {
         tags: ['incident'],
         summary: 'Run one incident: stateless agent vs memory agent',
+        parameters: [{ name: 'Idempotency-Key', in: 'header', required: false, description: 'Optional client-generated key. Retries with the same key and body replay the first response with `idempotent-replayed: true`; a different body returns 409; requests without a key keep normal duplicate behaviour.', schema: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' } }],
         requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/IncidentSpec' } } } },
-        responses: { '200': { description: 'Both decisions and updated metrics' }, '422': { description: 'Unknown service, signature or version' } },
+        responses: { '200': { description: 'Both decisions and updated metrics' }, '409': { description: 'Idempotency-Key reused with a different body, or request still in progress' }, '422': { description: 'Unknown service, signature or version, or invalid Idempotency-Key' } },
       },
     },
-    '/api/incident/stream': { post: { tags: ['incident'], summary: 'Same as /api/incident, streamed as Server-Sent Events', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/IncidentSpec' } } } }, responses: { '200': { description: 'text/event-stream of stage/off/on/done frames' } } } },
-    '/api/scenario': { post: { tags: ['incident'], summary: 'Replay a full scripted scenario against a fresh bank', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } } }, responses: { '200': { description: 'Full scenario run' }, '429': { description: 'Public scenario limit reached' } } } },
+    '/api/incident/stream': {
+      post: {
+        tags: ['incident'],
+        summary: 'Same as /api/incident, streamed as Server-Sent Events',
+        description: 'Supports the same optional Idempotency-Key header. A completed replay returns status 200 text/event-stream with idempotent-replayed: true and replays the off/on/done frames; conflict and in-progress requests return JSON 409 before the stream starts.',
+        parameters: [{ name: 'Idempotency-Key', in: 'header', required: false, description: 'Retries with the same key and body replay the stored frames; a different body returns 409; no key allows intentional duplicates.', schema: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' } }],
+        requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/IncidentSpec' } } } },
+        responses: { '200': { description: 'text/event-stream of stage/off/on/done frames' }, '409': { description: 'Idempotency-Key conflict or request still processing' }, '422': { description: 'Unknown service, signature or version, or invalid Idempotency-Key' } },
+      },
+    },
+    '/api/scenario': { post: { tags: ['incident'], summary: 'Replay a full scripted scenario against a fresh bank', description: 'Runs the scripted incident timeline and returns simulated: true with the comparison.', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } } }, responses: { '200': { description: 'Full scenario run with simulated: true' }, '429': { description: 'Public scenario limit reached' } } } },
     '/api/demo/run': {
       post: {
         tags: ['system'],
@@ -324,6 +335,44 @@ const openApiSpec = {
         },
       },
     },
+    '/api/approvals/revoke': {
+      post: {
+        tags: ['guard'],
+        summary: 'Revoke a pending or approved, unconsumed escalation',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['id', 'approver', 'reason'], properties: { id: { type: 'string' }, approver: { type: 'string' }, reason: { type: 'string' } } } } } },
+        responses: { '200': { description: 'Approval revoked' }, '404': { description: 'No such approval' }, '409': { description: 'Already decided, consumed or revoked' } },
+      },
+    },
+    '/api/execute': {
+      post: {
+        tags: ['guard'],
+        summary: 'Authorize one simulated execution with an approved approval (single use)',
+        description: 'Consumes an approved approval exactly once when subject, version, signature and action all match. Relapse never runs real remediation: the returned plan is a simulation or a dry-run command.',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['approvalId', 'subject', 'version', 'signature', 'action'], properties: { approvalId: { type: 'string' }, subject: { type: 'string' }, version: { type: 'string' }, signature: { type: 'string' }, action: { type: 'string' }, adapter: { type: 'string', enum: ['simulated', 'dryRunKubectl'] } } } } } },
+        responses: { '200': { description: 'Simulated execution plan and consumed approval' }, '404': { description: 'No such approval' }, '409': { description: 'Not approved, expired, consumed or mismatched' } },
+      },
+    },
+    '/api/incidents': {
+      get: {
+        tags: ['incident'],
+        summary: 'Operator-only durable incident history from PostgreSQL',
+        responses: { '200': { description: 'Recent incidents with their latest decision and outcome' }, '403': { description: 'Operator only in public-demo mode' } },
+      },
+    },
+    '/api/incidents/{id}': {
+      get: {
+        tags: ['incident'],
+        summary: 'Operator-only incident timeline: decision, outcome, events, approvals and audit',
+        responses: { '200': { description: 'Incident timeline' }, '404': { description: 'No such incident' } },
+      },
+    },
+    '/api/audit': {
+      get: {
+        tags: ['system'],
+        summary: 'Operator-only append-only audit log',
+        responses: { '200': { description: 'Recent audit events' }, '403': { description: 'Operator only in public-demo mode' } },
+      },
+    },
     '/api/trust': { get: { tags: ['integrity'], summary: 'Invariants, directives, mental models and observations', responses: { '200': { description: 'Memory-integrity report' } } } },
     '/api/directives': {
       post: {
@@ -367,6 +416,7 @@ const openApiSpec = {
         tags: ['guard'],
         summary: 'Record what actually happened after a guarded action ran',
         description: 'Feeds the same verified-outcome tier as the incident engine, so the next guard call can block or promote the action.',
+        parameters: [{ name: 'Idempotency-Key', in: 'header', required: false, description: 'Optional client-generated key. Retries with the same key and body replay the first response with `idempotent-replayed: true`; a different body returns 409; requests without a key keep normal duplicate behaviour.', schema: { type: 'string', minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9_.:-]+$' } }],
         requestBody: {
           required: true,
           content: {
@@ -386,7 +436,7 @@ const openApiSpec = {
             },
           },
         },
-        responses: { '200': { description: 'Outcome retained' }, '422': { description: 'Invalid outcome' } },
+        responses: { '200': { description: 'Outcome retained' }, '409': { description: 'Idempotency-Key reused with a different body, or request still in progress' }, '422': { description: 'Invalid outcome or Idempotency-Key' } },
       },
     },
   },
@@ -489,7 +539,7 @@ const INGEST_SOURCES = new Set<IngestSource>(['alertmanager', 'pagerduty', 'gene
 export async function buildServer(root: Context, options: { publicDemo?: boolean } = {}): Promise<FastifyInstance> {
   const publicDemo = options.publicDemo ?? config.publicDemo;
   const scope = new AsyncLocalStorage<Context>();
-  const sandboxes = new Map<string, { ctx: Context; seen: number }>();
+  const sandboxes = new Map<string, { ctx: Context; seen: number; restore?: Promise<void> }>();
   const ctx = new Proxy(root, {
     get(_target, prop) {
       const active = scope.getStore() ?? root;
@@ -512,7 +562,16 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
             censor: '[redacted]',
           },
         };
-  const app = Fastify({ logger, bodyLimit: 64 * 1024, trustProxy: process.env.TRUST_PROXY === '1' });
+  const app = Fastify({
+    logger,
+    bodyLimit: 64 * 1024,
+    trustProxy: process.env.TRUST_PROXY === '1',
+    // Bounded connection and request lifetimes. The longest legitimate request
+    // is a streamed incident decision, which the client aborts at 60 seconds.
+    requestTimeout: 120_000,
+    connectionTimeout: 30_000,
+    keepAliveTimeout: 65_000,
+  });
   // Keep the raw JSON body so an HMAC-signed alert ingest can be verified
   // against exactly the bytes that were sent, not a re-serialised object.
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, raw, done) => {
@@ -521,8 +580,9 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (body.trim() === '') return done(null, {});
     try {
       return done(null, JSON.parse(body) as unknown);
-    } catch (error) {
-      return done(error as Error, undefined);
+    } catch {
+      const invalid = Object.assign(new Error('invalid JSON body'), { statusCode: 400 });
+      return done(invalid, undefined);
     }
   });
   const requests = new Map<string, number[]>();
@@ -533,8 +593,61 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   const firewallRequests = new Map<string, number[]>();
   const loginAttempts = new Map<string, number[]>();
   const httpCounters = new Map<string, number>();
+  // Idempotency: an optional `Idempotency-Key` header makes a retried write
+  // return the first response instead of repeating the work. A request without
+  // the header keeps the normal behaviour, so an intentional second incident is
+  // still a second incident. Scoped by approval scope and stored in PostgreSQL
+  // when online, with an in-process fallback for offline mode.
+  const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+  // A 'processing' claim is a lease, longer than the 120 s request timeout. A
+  // crashed handler cannot lock its key past the lease, and a second retry
+  // cannot steal a live claim.
+  const IDEMPOTENCY_LEASE_MS = 3 * 60 * 1000;
+  const idemMemory = new Map<string, { hash: string; status: 'processing' | 'completed'; code?: number; body?: unknown; expires: number; startedAt: number }>();
+  const hashRequest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const readIdempotencyKey = (headers: Record<string, unknown>): { key: string } | { error: string } | null => {
+    const raw = headers['idempotency-key'];
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (value === undefined || value === null) return null;
+    if (typeof value !== 'string' || !/^[A-Za-z0-9_.:-]{8,128}$/.test(value.trim())) {
+      return { error: 'Idempotency-Key must be 8-128 characters: letters, digits, dot, colon, dash or underscore' };
+    }
+    return { key: value.trim() };
+  };
+  const claimIdem = async (scopeKey: string, operation: string, key: string, hash: string) => {
+    if (ctx.database?.ready) return ctx.database.claimIdempotency(scopeKey, operation, key, hash, IDEMPOTENCY_TTL_MS);
+    const now = Date.now();
+    if (idemMemory.size > 5000) for (const [k, v] of idemMemory) if (v.expires < now) idemMemory.delete(k);
+    const scoped = `${scopeKey}|${operation}|${key}`;
+    const existing = idemMemory.get(scoped);
+    if (existing && existing.expires >= now) {
+      if (existing.hash !== hash) return { state: 'conflict' as const };
+      if (existing.status === 'completed') return { state: 'replay' as const, status: existing.code ?? 200, body: existing.body };
+      if (now - existing.startedAt < IDEMPOTENCY_LEASE_MS) return { state: 'processing' as const };
+      // Lease expired: take the abandoned claim over.
+    }
+    idemMemory.set(scoped, { hash, status: 'processing', expires: now + IDEMPOTENCY_TTL_MS, startedAt: now });
+    return { state: 'new' as const };
+  };
+  const completeIdem = async (scopeKey: string, operation: string, key: string, code: number, body: unknown) => {
+    if (ctx.database?.ready) return ctx.database.completeIdempotency(scopeKey, operation, key, code, body);
+    const scoped = `${scopeKey}|${operation}|${key}`;
+    const existing = idemMemory.get(scoped);
+    if (existing) idemMemory.set(scoped, { ...existing, status: 'completed', code, body });
+  };
+  const releaseIdem = async (scopeKey: string, operation: string, key: string) => {
+    if (ctx.database?.ready) return ctx.database.releaseIdempotency(scopeKey, operation, key);
+    idemMemory.delete(`${scopeKey}|${operation}|${key}`);
+  };
+
   app.addHook('onSend', async (request, reply, payload) => {
-    reply.header('cache-control', 'no-store');
+    // API responses and health probes must never be cached. Hashed build assets
+    // can be cached for a year; the HTML shell must be revalidated so a deploy
+    // is visible on the next load.
+    const path = request.url.split('?')[0] ?? '';
+    if (path.startsWith('/api/') || path === '/mcp') reply.header('cache-control', 'no-store');
+    else if (path.startsWith('/assets/')) reply.header('cache-control', 'public, max-age=31536000, immutable');
+    else reply.header('cache-control', 'no-cache');
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'strict-origin-when-cross-origin');
     reply.header('x-frame-options', 'DENY');
@@ -551,8 +664,28 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const key = `${request.method}|${Math.floor(reply.statusCode / 100)}xx`;
     httpCounters.set(key, (httpCounters.get(key) ?? 0) + 1);
   });
+  // Drop sandbox contexts that have been idle past their TTL even when traffic
+  // stays below the LRU limit, so a long-lived process does not grow forever.
+  const sandboxSweep = setInterval(() => {
+    const cutoff = Date.now() - SANDBOX_TTL_MS * 2;
+    for (const [key, entry] of sandboxes) if (entry.seen < cutoff) sandboxes.delete(key);
+  }, 10 * 60_000);
+  sandboxSweep.unref();
   app.addHook('onClose', async () => {
+    clearInterval(sandboxSweep);
+    sandboxes.clear();
     await root.database?.close();
+  });
+  // Uniform error envelope: every error response is `{ error, requestId }`.
+  // Unexpected server errors are logged with the request id and their internal
+  // message is hidden in production.
+  app.setErrorHandler((error, request, reply) => {
+    const err = error as { statusCode?: number; message?: string };
+    const statusCode = typeof err.statusCode === 'number' && err.statusCode >= 400 ? err.statusCode : 500;
+    if (statusCode >= 500) request.log.error({ err: error }, 'request failed');
+    const expose = statusCode < 500 || process.env.NODE_ENV !== 'production';
+    const message = expose ? (err.message || 'request failed') : 'internal server error';
+    return reply.code(statusCode).send({ error: message, requestId: request.id });
   });
   app.addHook('onRequest', async (request, reply) => {
     const path = request.url.split('?')[0] ?? '';
@@ -581,12 +714,12 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     }
 
     const protectedPaths = new Set([
-      '/api/incident', '/api/incident/stream', '/api/postmortem', '/api/reset',
-      '/api/memory', '/api/graph', '/api/session', '/api/lessons',
+      '/api/incident', '/api/incident/stream', '/api/postmortem',       '/api/reset', '/api/memory', '/api/graph', '/api/session', '/api/lessons',
       '/api/lifecycle', '/api/lifecycle/reverify',
       '/api/trust', '/api/directives', '/api/mental-models', '/api/redteam',
       '/api/guard', '/api/outcome',
-      '/api/approvals', '/api/approvals/decide',
+      '/api/approvals', '/api/approvals/decide', '/api/approvals/revoke',
+      '/api/execute', '/api/incidents', '/api/audit',
       '/api/digest', '/api/digest/slack',
     ]);
     if (protectedPaths.has(path)) {
@@ -613,16 +746,42 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       visitor = randomBytes(12).toString('hex');
       reply.header('set-cookie', `relapse_visitor=${visitor}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${process.env.TRUST_PROXY === '1' ? '; Secure' : ''}`);
     }
+    const key = visitor as string;
     const now = Date.now();
-    const existing = sandboxes.get(visitor as string);
-    const sandbox = existing?.ctx ?? new Context({ sandbox: { memory: root.memory, visitor: visitor as string } });
-    // Re-inserting moves the entry to the end, so the Map stays LRU-ordered.
-    sandboxes.set(visitor as string, { ctx: sandbox, seen: now });
-    if (sandboxes.size >= SANDBOX_LIMIT) {
-      for (const [key, entry] of sandboxes) if (now - entry.seen > SANDBOX_TTL_MS) sandboxes.delete(key);
-      while (sandboxes.size > SANDBOX_LIMIT) sandboxes.delete(sandboxes.keys().next().value as string);
+    let entry = sandboxes.get(key);
+    if (entry) {
+      // Re-inserting moves the entry to the end, so the Map stays LRU-ordered.
+      sandboxes.delete(key);
+      entry.seen = now;
+      sandboxes.set(key, entry);
+    } else {
+      // Share the root database pool with the visitor sandbox so its incident
+      // session is durable across restarts and instances (scoped by session key).
+      const sandbox = new Context({
+        sandbox: { memory: root.memory, visitor: key },
+        database: root.database,
+        sessionKey: `visitor:${key}`,
+      });
+      entry = { ctx: sandbox, seen: now };
+      // Restore any saved session once; concurrent first requests await the same
+      // promise so none of them can run before the history is loaded.
+      entry.restore = sandbox.restoreSession().then(() => undefined, () => undefined);
+      sandboxes.set(key, entry);
+      if (sandboxes.size >= SANDBOX_LIMIT) {
+        for (const [otherKey, other] of sandboxes) if (now - other.seen > SANDBOX_TTL_MS) sandboxes.delete(otherKey);
+        while (sandboxes.size > SANDBOX_LIMIT) sandboxes.delete(sandboxes.keys().next().value as string);
+      }
     }
-    return scope.run(sandbox, done);
+    const current = entry;
+    const proceed = () => scope.run(current.ctx, done);
+    if (current.restore) {
+      current.restore.then(() => {
+        current.restore = undefined;
+        proceed();
+      });
+    } else {
+      proceed();
+    }
   });
 
   const offline = !config.memoryOnline && !config.llmOnline;
@@ -776,7 +935,19 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     publicDemo,
     readonly: config.readonly,
     auth: { configured: config.auth.enabled },
-    database: { configured: Boolean(process.env.DATABASE_URL), enabled: config.database.enabled, online: Boolean(ctx.database?.ready && !ctx.database.error), error: ctx.database?.error ? 'unavailable' : null },
+    database: {
+      configured: Boolean(process.env.DATABASE_URL),
+      enabled: config.database.enabled,
+      online: Boolean(ctx.database?.ready && !ctx.database.error),
+      error: ctx.database?.error ? 'unavailable' : null,
+      reason: !config.database.enabled
+        ? (config.forcedOffline ? 'forced offline' : 'DATABASE_URL is not configured')
+        : ctx.database?.ready
+          ? null
+          : ctx.database?.error
+            ? 'unavailable'
+            : 'initializing',
+    },
     instanceId: process.env.RENDER_INSTANCE_ID ?? process.env.HOSTNAME ?? `pid-${process.pid}`,
   }));
 
@@ -901,18 +1072,42 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.post('/api/incident', async (req, reply) => {
     const spec = parseSpec(req.body as IncidentBody);
     if (!spec) return reply.code(422).send({ error: 'unknown service, signature, or version' });
+    const idem = readIdempotencyKey(req.headers as Record<string, unknown>);
+    if (idem && 'error' in idem) return reply.code(422).send({ error: idem.error });
+    const operation = 'POST /api/incident';
+    const idemKey = idem?.key ?? null;
+    const dedupeToken = idemKey ? `${ctx.approvalScope}:${operation}:${idemKey}` : undefined;
+    if (idemKey) {
+      const claim = await claimIdem(ctx.approvalScope, operation, idemKey, hashRequest(spec));
+      if (claim.state === 'replay') {
+        reply.header('idempotent-replayed', 'true');
+        return reply.code(claim.status ?? 200).send(claim.body);
+      }
+      if (claim.state === 'conflict') return reply.code(409).send({ error: 'Idempotency-Key was already used for a different request' });
+      if (claim.state === 'processing') {
+        reply.header('retry-after', '1');
+        return reply.code(409).send({ error: 'A request with this Idempotency-Key is still processing; retry shortly' });
+      }
+    }
 
-    const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
-    const off = await runIncident(offRuntime, spec, false);
+    let businessDone = false;
+    try {
+      // Serialize per session so concurrent submissions get unique, ordered
+      // indices and never overwrite each other's persisted snapshot.
+      const { off, on } = await ctx.runExclusive(async () => {
+        const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
+        const off = await runIncident(offRuntime, spec, false);
 
-    const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
-    const on = await runIncident(onRuntime, spec, true);
+        const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
+        const on = await runIncident(onRuntime, spec, true, dedupeToken);
 
-    ctx.session.index += 1;
-    ctx.session.add(on);
-    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
+        ctx.session.index += 1;
+        ctx.session.add(on);
+        await ctx.persistSession();
+        return { off, on };
+      });
 
-    return { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode(),
+      const response = { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode(),
       /**
        * Memory context for this run: explains what the memory-backed agent found.
        * On a fresh bank recalled will be 0 — run the same incident after a
@@ -927,44 +1122,111 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         memoryChanged: (on.decision.banned?.length ?? 0) > 0 || (on.decision.proven?.length ?? 0) > 0,
         source: on.decision.source,
       },
-    };
+      };
+      if (idemKey) {
+        // If completion fails, keep the claim in 'processing' (the lease will
+        // reclaim it). The dedupe token stops a retry from adding durable rows.
+        businessDone = true;
+        await completeIdem(ctx.approvalScope, operation, idemKey, 200, response);
+      }
+      return response;
+    } catch (err) {
+      if (idemKey && !businessDone) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
+      throw err;
+    }
   });
 
   // ── Same, streamed as Server-Sent Events so the UI can skeleton-load. ────────
   app.post('/api/incident/stream', async (req, reply) => {
     const spec = parseSpec(req.body as IncidentBody);
     if (!spec) return reply.code(422).send({ error: 'unknown service, signature, or version' });
+    const idem = readIdempotencyKey(req.headers as Record<string, unknown>);
+    if (idem && 'error' in idem) return reply.code(422).send({ error: idem.error });
+    const operation = 'POST /api/incident/stream';
+    const idemKey = idem?.key ?? null;
+    const dedupeToken = idemKey ? `${ctx.approvalScope}:${operation}:${idemKey}` : undefined;
 
-    const res = reply.raw;
-    res.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-    });
-    const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const openStream = (extraHeaders: Record<string, string> = {}) => {
+      const raw = reply.raw;
+      raw.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+        ...extraHeaders,
+      });
+      return raw;
+    };
 
+    if (idemKey) {
+      const claim = await claimIdem(ctx.approvalScope, operation, idemKey, hashRequest(spec));
+      if (claim.state === 'conflict') return reply.code(409).send({ error: 'Idempotency-Key was already used for a different request' });
+      if (claim.state === 'processing') {
+        reply.header('retry-after', '1');
+        return reply.code(409).send({ error: 'A request with this Idempotency-Key is still processing; retry shortly' });
+      }
+      if (claim.state === 'replay') {
+        // Replay the original frame sequence from the stored response so a
+        // streaming client can consume a retry without a special case.
+        const res = openStream({ 'idempotent-replayed': 'true' });
+        const body = (claim.body ?? {}) as { off?: unknown; on?: unknown; metrics?: unknown };
+        const write = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        if (body.off !== undefined) write('off', body.off);
+        if (body.on !== undefined) write('on', body.on);
+        write('done', { metrics: body.metrics ?? {} });
+        res.end();
+        return reply;
+      }
+    }
+
+    const res = openStream();
+    let clientClosed = false;
+    res.on('close', () => { clientClosed = true; });
+    const send = (event: string, data: unknown) => {
+      if (clientClosed || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    let businessDone = false;
     try {
-      send('stage', { stage: 'ingest', label: 'Reading the incident' });
+      await ctx.runExclusive(async () => {
+        if (clientClosed) return;
+        send('stage', { stage: 'ingest', label: 'Reading the incident' });
 
-      const queued = llmGateSnapshot().queued;
-      if (queued > 0) send('stage', { stage: 'queued', label: `Queued behind ${queued} other decision${queued === 1 ? '' : 's'}` });
+        const queued = llmGateSnapshot().queued;
+        if (queued > 0) send('stage', { stage: 'queued', label: `Queued behind ${queued} other decision${queued === 1 ? '' : 's'}` });
 
-      const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
-      send('stage', { stage: 'stateless', label: 'Stateless agent deciding' });
-      const off = await runIncident(offRuntime, spec, false);
-      send('off', off);
+        const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
+        send('stage', { stage: 'stateless', label: 'Stateless agent deciding' });
+        const off = await runIncident(offRuntime, spec, false);
+        send('off', off);
 
-      send('stage', { stage: 'recall', label: 'Recalling from Hindsight memory' });
-      const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
-      const on = await runIncident(onRuntime, spec, true);
-      send('on', on);
+        send('stage', { stage: 'recall', label: 'Recalling from Hindsight memory' });
+        const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
+        const on = await runIncident(onRuntime, spec, true, dedupeToken);
+        send('on', on);
 
-      ctx.session.index += 1;
-      ctx.session.add(on);
-      if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
-      send('done', { metrics: ctx.session.metrics });
+        ctx.session.index += 1;
+        ctx.session.add(on);
+        await ctx.persistSession();
+        businessDone = true;
+        if (idemKey) {
+          const response = { off, on, metrics: ctx.session.metrics, memoryMode: memoryMode(),
+            memoryContext: {
+              recalledOutcomes: on.decision.recalled?.length ?? 0,
+              bannedActions: on.decision.banned?.length ?? 0,
+              provenActions: on.decision.proven?.length ?? 0,
+              memoryChanged: (on.decision.banned?.length ?? 0) > 0 || (on.decision.proven?.length ?? 0) > 0,
+              source: on.decision.source,
+            },
+          };
+          await completeIdem(ctx.approvalScope, operation, idemKey, 200, response);
+        }
+        send('done', { metrics: ctx.session.metrics });
+      });
+      if (idemKey && !businessDone) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
     } catch (err) {
+      if (idemKey && !businessDone) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
       send('error', { message: err instanceof Error ? err.message : String(err) });
     } finally {
       res.end();
@@ -1068,9 +1330,11 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       });
     }
     // An escalation is a request for a human, so it lands in the queue instead
-    // of being forgotten. The queue is de-duplicated by the queue itself.
+    // of being forgotten. With PostgreSQL online the escalation is durable and
+    // scoped per operator/visitor; if that write fails the caller is told the
+    // escalation was NOT recorded rather than pretending it was queued.
     if (result.verdict === 'escalate') {
-      ctx.approvals.enqueue({
+      const entryInput = {
         requestId: result.requestId,
         domain: parsed.value.domain,
         subject: result.subject,
@@ -1080,7 +1344,37 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         env: parsed.value.context.env ?? 'nonprod',
         rule: result.policy?.rule ?? 'memory',
         reason: result.reason,
-      });
+      } as const;
+      try {
+        if (ctx.database?.ready) await ctx.database.enqueueApproval(entryInput, ctx.approvalScope);
+        else ctx.approvals.enqueue(entryInput);
+      } catch (err) {
+        return reply.code(503).send({
+          ...result,
+          error: `The approval queue is unavailable, so this escalation was not recorded: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+    if (ctx.database?.ready) {
+      try {
+        await ctx.database.recordAudit({
+          actorType: 'agent',
+          action: 'guard.evaluated',
+          resourceType: 'guard',
+          requestId: result.requestId,
+          event: {
+            domain: parsed.value.domain,
+            subject: result.subject,
+            version: result.version,
+            signature: parsed.value.context.signature,
+            action: result.action,
+            verdict: result.verdict,
+            policy: result.policy ?? null,
+          },
+        });
+      } catch (err) {
+        console.error('[postgres] guard audit write failed', err instanceof Error ? err.message : String(err));
+      }
     }
     // Add a clear evidence summary so callers understand what "allow with no
     // evidence" means: absence of a verified failure ≠ verified safe. Use
@@ -1096,8 +1390,37 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.post('/api/outcome', async (req, reply) => {
     const parsed = parseGuardOutcome(req.body);
     if ('error' in parsed) return reply.code(422).send({ error: parsed.error });
-    const { redacted } = await ctx.agent.recordAction(parsed.value);
-    return { ok: true, redacted };
+    const idem = readIdempotencyKey(req.headers as Record<string, unknown>);
+    if (idem && 'error' in idem) return reply.code(422).send({ error: idem.error });
+    const operation = 'POST /api/outcome';
+    const idemKey = idem?.key ?? null;
+    const dedupeToken = idemKey ? `${ctx.approvalScope}:${operation}:${idemKey}` : undefined;
+    if (idemKey) {
+      const claim = await claimIdem(ctx.approvalScope, operation, idemKey, hashRequest(parsed.value));
+      if (claim.state === 'replay') {
+        reply.header('idempotent-replayed', 'true');
+        return reply.code(claim.status ?? 200).send(claim.body);
+      }
+      if (claim.state === 'conflict') return reply.code(409).send({ error: 'Idempotency-Key was already used for a different request' });
+      if (claim.state === 'processing') {
+        reply.header('retry-after', '1');
+        return reply.code(409).send({ error: 'A request with this Idempotency-Key is still processing; retry shortly' });
+      }
+    }
+    let redacted: number;
+    try {
+      ({ redacted } = await ctx.agent.recordAction(parsed.value, dedupeToken));
+    } catch (err) {
+      if (idemKey) await releaseIdem(ctx.approvalScope, operation, idemKey).catch(() => undefined);
+      return reply.code(503).send({ error: `The outcome could not be stored durably: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    const response = { ok: true, redacted };
+    if (idemKey) {
+      // Completion failure leaves the claim in 'processing'; the lease reclaims
+      // it later, and the dedupe token keeps the durable outcome single.
+      await completeIdem(ctx.approvalScope, operation, idemKey, 200, response);
+    }
+    return response;
   });
 
   // ── Alert ingestion: turn a real webhook payload (Alertmanager, PagerDuty or
@@ -1132,14 +1455,17 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if ('error' in mapped) return reply.code(422).send({ error: mapped.error });
 
     const spec: IncidentSpec = { serviceId: mapped.value.serviceId, signatureId: mapped.value.signatureId, version: mapped.value.version };
-    const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
-    const off = await runIncident(offRuntime, spec, false);
-    const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
-    const on = await runIncident(onRuntime, spec, true);
+    const { off, on } = await ctx.runExclusive(async () => {
+      const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
+      const off = await runIncident(offRuntime, spec, false);
+      const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
+      const on = await runIncident(onRuntime, spec, true);
 
-    ctx.session.index += 1;
-    ctx.session.add(on);
-    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
+      ctx.session.index += 1;
+      ctx.session.add(on);
+      await ctx.persistSession();
+      return { off, on };
+    });
 
     const query = (req.query ?? {}) as { adapter?: string };
     const adapter = typeof query.adapter === 'string' && isActionAdapter(query.adapter) ? query.adapter : 'simulated';
@@ -1310,8 +1636,17 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   app.get('/api/policy', async () => ctx.policy);
 
   // ── The human approval queue: escalations that need a person. Approving or
-  //    denying retains the decision and approver as a human attestation. ───────
-  app.get('/api/approvals', async () => ({ pending: ctx.approvals.pending(), entries: ctx.approvals.list() }));
+  //    denying retains the decision and approver as a human attestation. With
+  //    PostgreSQL online the queue is durable and isolated per approval scope. ─
+  app.get('/api/approvals', async (_req, reply) => {
+    if (!ctx.database?.ready) return { pending: ctx.approvals.pending(), entries: ctx.approvals.list(), durable: false };
+    try {
+      const entries = await ctx.database.listApprovals(ctx.approvalScope);
+      return { pending: entries.filter((entry) => entry.status === 'pending'), entries, durable: true };
+    } catch (err) {
+      return reply.code(503).send({ error: `The approval store is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
 
   app.post('/api/approvals/decide', async (req, reply) => {
     const body = (req.body ?? {}) as { id?: unknown; decision?: unknown; approver?: unknown; reason?: unknown };
@@ -1324,17 +1659,149 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     if (!approver || approver.length > 200) return reply.code(422).send({ error: 'provide the approver identity (1-200 characters)' });
     if (!reason || reason.length > 2000) return reply.code(422).send({ error: 'a reason of 1-2000 characters is required' });
 
-    const result = ctx.approvals.decide(id, { decision, approver, reason });
+    let result: { ok: true; entry: ApprovalEntry } | { ok: false; error: string };
+    try {
+      result = ctx.database?.ready
+        ? await ctx.database.decideApproval(id, { decision, approver, reason }, ctx.approvalScope)
+        : ctx.approvals.decide(id, { decision, approver, reason });
+    } catch (err) {
+      return reply.code(503).send({ error: `The approval store is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
     if (!result.ok) {
-      const message = result.error === 'not-found' ? `no approval ${id}` : `approval ${id} was already decided`;
+      const message = result.error === 'not-found' ? `no approval ${id}` : `approval ${id} was already decided or expired`;
       return reply.code(result.error === 'not-found' ? 404 : 409).send({ error: message });
     }
     const entry = result.entry;
+    if (ctx.database?.ready) {
+      try {
+        await ctx.database.recordAudit({
+          actorType: 'user',
+          action: `approval.${entry.status}`,
+          resourceType: 'approval',
+          resourceId: entry.id,
+          event: { subject: entry.subject, version: entry.version, signature: entry.signature, action: entry.action, rule: entry.rule, decidedBy: approver, reason },
+        });
+      } catch (err) {
+        console.error('[postgres] approval audit write failed', err instanceof Error ? err.message : String(err));
+      }
+    }
     // The decision is retained as a human attestation (an assertion), never a
     // fabricated verified outcome: it records that a person looked, not that the
     // action worked. The trust order still refuses to let it move a verdict alone.
     await ctx.agent.teach(entry.subject, `Operator ${approver} ${entry.status} "${entry.action}" on ${entry.subject} ${entry.version} (${entry.rule}): ${reason}`);
     return { ok: true, entry };
+  });
+
+  app.post('/api/approvals/revoke', async (req, reply) => {
+    const body = (req.body ?? {}) as { id?: unknown; approver?: unknown; reason?: unknown };
+    const id = typeof body.id === 'string' ? body.id.trim() : '';
+    const approver = typeof body.approver === 'string' ? body.approver.trim() : '';
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (!id) return reply.code(422).send({ error: 'provide the approval id to revoke' });
+    if (!approver || approver.length > 200) return reply.code(422).send({ error: 'provide the approver identity (1-200 characters)' });
+    if (!reason || reason.length > 2000) return reply.code(422).send({ error: 'a reason of 1-2000 characters is required' });
+    let result: { ok: true; entry: ApprovalEntry } | { ok: false; error: string };
+    try {
+      result = ctx.database?.ready
+        ? await ctx.database.revokeApproval(id, { approver, reason }, ctx.approvalScope)
+        : ctx.approvals.revoke(id, { approver, reason });
+    } catch (err) {
+      return reply.code(503).send({ error: `The approval store is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    if (!result.ok) {
+      const message = result.error === 'not-found' ? `no approval ${id}` : `approval ${id} is already decided, consumed or revoked`;
+      return reply.code(result.error === 'not-found' ? 404 : 409).send({ error: message });
+    }
+    if (ctx.database?.ready) {
+      await ctx.database.recordAudit({
+        actorType: 'user', action: 'approval.revoked', resourceType: 'approval', resourceId: result.entry.id,
+        event: { subject: result.entry.subject, action: result.entry.action, revokedBy: approver, reason },
+      }).catch((err: unknown) => console.error('[postgres] approval audit write failed', err instanceof Error ? err.message : String(err)));
+    }
+    return { ok: true, entry: result.entry };
+  });
+
+  // ── Execution boundary. Relapse never runs real remediation; this route only
+  //    authorizes a SIMULATED execution and consumes the approval exactly once.
+  app.post('/api/execute', async (req, reply) => {
+    const body = (req.body ?? {}) as { approvalId?: unknown; subject?: unknown; version?: unknown; signature?: unknown; action?: unknown; adapter?: unknown };
+    const approvalId = typeof body.approvalId === 'string' ? body.approvalId.trim() : '';
+    const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+    const version = typeof body.version === 'string' ? body.version.trim() : '';
+    const signature = typeof body.signature === 'string' ? body.signature.trim() : '';
+    const action = typeof body.action === 'string' ? body.action.trim() : '';
+    if (!approvalId) return reply.code(422).send({ error: 'provide the approvalId that authorizes this execution' });
+    if (!subject || !version || !signature || !action) return reply.code(422).send({ error: 'subject, version, signature and action are required to match the approval' });
+    const query = (req.query ?? {}) as { adapter?: string };
+    const adapter = typeof body.adapter === 'string' ? body.adapter : typeof query.adapter === 'string' ? query.adapter : 'simulated';
+    if (!isActionAdapter(adapter)) return reply.code(422).send({ error: 'unknown action adapter' });
+    const executionId = `exec_${randomBytes(8).toString('hex')}`;
+    let result: { ok: true; entry: ApprovalEntry } | { ok: false; error: string };
+    try {
+      result = ctx.database?.ready
+        ? await ctx.database.authorizeExecution(approvalId, { subject, version, signature, action }, executionId, ctx.approvalScope)
+        : ctx.approvals.authorizeExecution(approvalId, { subject, version, signature, action }, executionId);
+    } catch (err) {
+      return reply.code(503).send({ error: `The approval store is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    if (!result.ok) {
+      const messages: Record<string, string> = {
+        'not-found': `no approval ${approvalId}`,
+        expired: `approval ${approvalId} has expired`,
+        'not-approved': `approval ${approvalId} is not approved`,
+        'already-consumed': `approval ${approvalId} was already used for one execution`,
+        mismatch: 'the execution request does not match the approved subject, version, signature and action',
+      };
+      return reply.code(result.error === 'not-found' ? 404 : 409).send({ error: messages[result.error] ?? `approval ${approvalId} cannot authorize this execution` });
+    }
+    const plan = planAction(adapter, action, { serviceId: subject, signatureId: signature, version, symptom: signature });
+    if (ctx.database?.ready) {
+      await ctx.database.recordAudit({
+        actorType: 'agent', action: 'execution.simulated', resourceType: 'approval', resourceId: approvalId,
+        requestId: executionId, event: { subject, version, signature, action, adapter, simulated: true },
+      }).catch((err: unknown) => console.error('[postgres] execution audit write failed', err instanceof Error ? err.message : String(err)));
+    }
+    return { ok: true, simulated: true, executionId, approval: result.entry, plan };
+  });
+
+  // ── Operator-only durable history: incidents, timelines and audit events. ────
+  const operatorOnly = (request: { headers: { cookie?: string } }): boolean => !publicDemo || isAuthenticated(request);
+
+  app.get('/api/incidents', async (request, reply) => {
+    if (!operatorOnly(request)) return reply.code(403).send({ error: 'incident history is available to the operator only' });
+    const query = (request.query ?? {}) as { limit?: string };
+    const limit = Number.parseInt(query.limit ?? '50', 10) || 50;
+    if (!ctx.database?.ready) return { incidents: [], durable: false, note: 'PostgreSQL is not online; incident history is not persisted.' };
+    try {
+      return { incidents: await ctx.database.listIncidents(limit), durable: true };
+    } catch (err) {
+      return reply.code(503).send({ error: `Incident history is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
+
+  app.get('/api/incidents/:id', async (request, reply) => {
+    if (!operatorOnly(request)) return reply.code(403).send({ error: 'incident history is available to the operator only' });
+    if (!ctx.database?.ready) return reply.code(503).send({ error: 'PostgreSQL is not online; incident history is not persisted.' });
+    const id = (request.params as { id?: string }).id ?? '';
+    try {
+      const timeline = await ctx.database.getIncidentTimeline(id);
+      if (!timeline) return reply.code(404).send({ error: `no incident ${id}` });
+      return timeline;
+    } catch (err) {
+      return reply.code(503).send({ error: `Incident timeline is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
+
+  app.get('/api/audit', async (request, reply) => {
+    if (!operatorOnly(request)) return reply.code(403).send({ error: 'the audit log is available to the operator only' });
+    const query = (request.query ?? {}) as { limit?: string };
+    const limit = Number.parseInt(query.limit ?? '100', 10) || 100;
+    if (!ctx.database?.ready) return { events: [], durable: false, note: 'PostgreSQL is not online; audit events are not persisted.' };
+    try {
+      return { events: await ctx.database.listAudit(limit), durable: true };
+    } catch (err) {
+      return reply.code(503).send({ error: `The audit log is unavailable: ${err instanceof Error ? err.message : String(err)}` });
+    }
   });
 
   app.get('/api/session', async () => ({
@@ -1373,7 +1840,8 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
         for (const [key, timestamps] of scenarioRequests) if (key !== '__global__' && !timestamps.some((timestamp) => now - timestamp < 10 * 60_000)) scenarioRequests.delete(key);
       }
     }
-    return runScenario({ memory: ctx.memory, baseBank: ctx.bank }, scenario);
+    const run = await runScenario({ memory: ctx.memory, baseBank: ctx.bank }, scenario);
+    return { ...run, simulated: true };
   });
 
   // ── Public, sandboxed live demo (no sign-in). Each run gets an ephemeral,
@@ -1403,11 +1871,13 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   // ── "Start fresh" for one visitor: drop their sandbox so the next request
-  //    rebuilds it against a clean bank. Only ever touches the caller. ──────────
+  //    rebuilds it against a clean bank. Only ever touches the caller, and
+  //    clears the persisted session so the reset survives a restart. ────────────
   app.post('/api/demo/fresh', async (request) => {
     const visitor = cookieValue(request.headers.cookie, 'relapse_visitor');
     let reset = false;
     if (visitor && sandboxes.has(visitor)) {
+      await ctx.clearPersistedSession();
       sandboxes.delete(visitor);
       reset = true;
     }
@@ -1415,8 +1885,10 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   app.post('/api/reset', async () => {
-    ctx.reset();
-    if (ctx.database?.ready) await ctx.database.persistSession({ results: ctx.session.results, metrics: ctx.session.metrics, failedActions: [...ctx.session.failed], index: ctx.session.index });
+    await ctx.runExclusive(async () => {
+      ctx.reset();
+      await ctx.persistSession();
+    });
     return { ok: true, bank: ctx.bank };
   });
 
@@ -1430,13 +1902,22 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
   });
 
   // ── Serve the built SPA in production. ──────────────────────────────────────
-  if (existsSync(webDist)) {
+  const hasWebDist = existsSync(webDist);
+  if (hasWebDist) {
     await app.register(fastifyStatic, { root: webDist, wildcard: false });
-    app.setNotFoundHandler((req: { url: string }, reply: FastifyReply) => {
-      if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
-      return reply.sendFile('index.html');
-    });
   }
+  // Unknown /api/ routes must always return the JSON error envelope, also when
+  // the SPA has not been built yet (for example during server unit tests).
+  app.setNotFoundHandler((req: { url: string }, reply: FastifyReply) => {
+    const path = req.url.split('?')[0] ?? '';
+    if (path.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
+    // A missing hashed asset or file must be a real 404, never the HTML
+    // shell: serving HTML as a module or stylesheet breaks the whole page.
+    if (!hasWebDist || path.startsWith('/assets/') || /\.[a-z0-9]+$/i.test(path)) {
+      return reply.code(404).type('text/plain').send('not found');
+    }
+    return reply.sendFile('index.html');
+  });
 
   return app;
 }

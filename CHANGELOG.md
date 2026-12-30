@@ -8,6 +8,139 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Late GET responses cannot repopulate the cache after logout.** The web API
+  cache now bumps an epoch on every clear, so a request started before sign-out
+  cannot write its response into the next session's cache. A Node regression
+  test covers the race.
+- **Streaming incident submissions are idempotent.** `/api/incident/stream`
+  accepts the same optional `Idempotency-Key` as `/api/incident`. A completed
+  retry replays status 200 `text/event-stream` with the stored `off`, `on` and
+  `done` frames and `idempotent-replayed: true`; conflict and in-progress
+  retries return JSON 409 before the stream starts. Streams without a key keep
+  creating one incident per call.
+- **Crash-interrupted idempotency claims recover.** A `processing` claim is a
+  3-minute lease; a retry takes over an aged claim in one atomic update. Failed
+  business steps release the key. Durable incident and outcome rows use the
+  idempotency token as a dedupe key, so a retry after a completion failure
+  keeps one durable record. Completion failures no longer release the claim.
+- **`POST /api/scenario` marks its output.** The response now includes
+  `simulated: true` alongside the scripted run.
+- **Browser suite no longer trips the production write limiter.** The e2e
+  servers run with `RELAPSE_BENCHMARK=1` (which only skips the per-IP
+  shedder and public demo limits), and the expired-session test dispatches its
+  click directly because the app redirects and removes the sidebar as the
+  unauthorized response arrives.
+- **Auth changes clear the request cache.** Sign-in, sign-out, refresh and
+  session-expiry now clear the short-TTL GET cache, so no earlier user's data
+  can be reused after an identity change.
+- **Mobile header no longer overflows.** `.btn` and `.pill` styles moved into
+  the Tailwind `components` layer, so `hidden sm:inline-flex` actually hides
+  them. The missing `.btn-icon` style was added; menu and icon buttons now have
+  proper size and focus styling. Console header status pills hide on small
+  screens, and the duplicate mobile page title was removed.
+- **Landing hero overlap removed.** Decorative floating badges that covered the
+  illustrative decision card are gone; the card keeps its honest labels.
+- **Missing build assets return 404.** After a rebuild on a running server,
+  requests for old hashed assets now get a real 404 instead of the HTML shell,
+  which previously broke the page with MIME errors.
+- **Streaming survives client disconnects.** `/api/incident/stream` stops
+  writing after the client closes and skips work when the client is already
+  gone.
+
+### Changed
+
+- **Production-equivalent rate limiter tests.** A separate integration suite
+  runs with the limiter enabled and checks legitimate traffic, the per-IP 429
+  with `retry-after`, rejected writes not being stored, and the public scenario
+  and demo limits.
+- **Idempotent incident and outcome writes.** `POST /api/incident` and
+  `POST /api/outcome` accept an optional `Idempotency-Key` header. Same key and
+  body replays the first response (`idempotent-replayed: true`); a different
+  body returns 409; requests without a key still allow intentional duplicates.
+  Keys are scoped per operator or public-demo visitor and stored in
+  `idempotency_records` for 24 hours when PostgreSQL is online. The OpenAPI
+  document lists the header and 409 responses.
+- **Frontend design system and navigation.** Consistent button/icon/pill
+  surfaces, a keyboard skip link, wrapping panel headers, a compact incident
+  page header strip, and a real status summary in the sidebar (the fake "LIVE"
+  gauge was removed).
+- **Faster console navigation.** Console pages, the memory graph and the coding
+  agent are lazy chunks; links preload on hover/focus; idle time warms the main
+  chunks; the route fallback is a layout skeleton. The 153 KB Workbench chunk is
+  now a 39 KB shell plus per-page chunks.
+- **Safe request caching and deduplication.** Identical in-flight GETs share one
+  request; config, catalog, scenarios and policy get short TTLs; every mutation
+  clears the cache; requests time out with a clear error.
+- **HTTP caching.** Hashed `/assets/*` are `immutable` for a year; the HTML
+  shell is `no-cache`; API responses remain `no-store`.
+- **Backend hardening.** Fastify request/connection/keep-alive timeouts,
+  uniform `{ error, requestId }` error envelope with internal errors hidden in
+  production, structured error logging, periodic sandbox sweep, PostgreSQL
+  `statement_timeout` and `lock_timeout`, and migration 006 indexes for
+  incident-history and outcome-timeline queries. Added
+  `server/test/hardening.test.ts`.
+- **Demo paths documented.** `docs/demo-architecture.md` classifies every demo,
+  simulated and fixture path and what was removed or kept. Measurements are in
+  `docs/ui-refinement.md`.
+
+- **Settings policy table is keyboard accessible.** Scrollable tables on the
+  Settings, memory and lifecycle surfaces are focusable regions with labels, so
+  axe's `scrollable-region-focusable` rule passes.
+- **Visitor incident sessions now persist across restarts.** Public-demo
+  sandboxes previously had no database (`database = null`), so incident history
+  and metrics were process-local and disappeared on restart, redeploy, another
+  instance, or a lost cookie. Each visitor sandbox now shares the root
+  PostgreSQL pool, stores its session under `visitor:<cookie id>` in
+  `interactive_sessions`, restores it before the first request is handled, and
+  clears it on "start fresh". A persistence error is logged and never turns a
+  completed decision into a failure.
+- **Concurrent same-visitor incidents no longer race.** Incident, streamed
+  incident, ingest and reset mutations are serialized per session, so concurrent
+  submissions get unique, ordered indices and cannot overwrite each other's
+  saved snapshot. Two successful submissions always produce two records — there
+  is no implicit deduplication.
+- **`DATABASE_URL` now enables PostgreSQL automatically.** The old
+  "configured: true, enabled: false" state is gone; set `RELAPSE_DB_ENABLED=0` to
+  disable it explicitly. If initialization fails, startup logs the reason,
+  degrades gracefully, and `/api/config` reports `enabled`, `online` and a
+  `reason`. `render.yaml` now lists `DATABASE_URL` and `DATABASE_MIGRATION_URL`
+  as dashboard-supplied secrets.
+
+### Added
+
+- **Durable Agent Guard approvals (migration 005).** Escalations, decisions,
+  expiry, revocation and single-use execution authorization now persist in
+  PostgreSQL when it is online. Migration `005_durable_approvals.sql` extends
+  `approvals` with scope keys, expiry, revocation and consumption fields, and a
+  partial unique index prevents duplicate pending approvals under concurrency.
+  A matching rollback script is verified by a PostgreSQL test that rolls back,
+  checks the old shape and re-applies migrations.
+- **Simulated execution boundary (`POST /api/execute`).** An approved approval
+  authorizes exactly one simulated execution when subject, version, signature
+  and action all match. Consumed, revoked, expired and mismatched approvals are
+  rejected with 409. No real remediation is ever executed.
+- **Approval revocation (`POST /api/approvals/revoke`).** Operators and the
+  owning visitor can revoke a pending or approved, unconsumed approval; the
+  revocation is recorded in the audit log.
+- **Durable incident history, timelines and audit log.** Operator-only
+  `GET /api/incidents`, `GET /api/incidents/:id` and `GET /api/audit` return the
+  incident timeline (decision, outcome, events, approvals and audit records).
+  Public-demo visitors receive 403. Guard evaluations, approval decisions and
+  simulated executions append audit events in the same transaction.
+- **Fail-loud outcome durability.** `/api/outcome` writes the guard outcome to
+  PostgreSQL before touching memory and returns 503 if the durable write fails.
+- **Real PostgreSQL test harness without external credentials.**
+  `npm run test:postgres:embedded` starts an ephemeral embedded PostgreSQL
+  server, applies migrations, creates the restricted runtime login and runs 13
+  database/API tests (migrations, rollback, role restrictions, RLS, session
+  restore, approvals, audit, timelines, single-use execution).
+- `server/test/llm.test.ts`: model failure handling with a mocked provider
+  (malformed JSON, forbidden/unknown action, non-Latin text, provider errors,
+  circuit-breaker short-circuit and deterministic fallback).
+- `server/test/session-persistence.test.ts`: sequential and duplicate
+  accumulation, distinct incident types, concurrent ordering, visitor isolation,
+  durable restore in a fresh server instance, and persisted "start fresh".
+
 - **Sidebar scrolling in the operator console.** The left navigation panel no
   longer clips content when the viewport is short. The nav groups now sit inside
   a `flex-1 overflow-y-auto` region, while the brand header, runtime status

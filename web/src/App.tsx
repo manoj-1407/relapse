@@ -1,19 +1,20 @@
-import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from 'react'
-import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
+import { Component, lazy, Suspense, useEffect, type ComponentType, type ErrorInfo, type LazyExoticComponent, type ReactNode } from 'react'
+import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { AppProvider } from './lib/app-context'
 import { usePathname, useSearch, navigate } from './lib/hooks'
 import { Background } from './components/Background'
 import { Landing } from './components/Landing'
 import { Toaster } from './components/ui/Toast'
+import { loaders, preloadOnIdle } from './lib/preload'
 
 // The landing page is the front door and ships eagerly. Everything behind a
 // click — the operator console, the marketing content pages, the guided tour
 // and the command palette — is split into its own chunk so the first paint on
 // `/` stays small (the console alone pulls in the d3 memory graph and charts).
-const Workbench = lazy(() => import('./components/Workbench').then((m) => ({ default: m.Workbench })))
-const RouteView = lazy(() => import('./site/pages').then((m) => ({ default: m.RouteView })))
-const JudgeTour = lazy(() => import('./components/console/JudgeTour').then((m) => ({ default: m.JudgeTour })))
-const CommandPalette = lazy(() => import('./site/CommandPalette').then((m) => ({ default: m.CommandPalette })))
+const Workbench = lazy(loaders.workbench)
+const RouteView = lazy(loaders.pages) as unknown as LazyExoticComponent<ComponentType<{ path: string }>>
+const JudgeTour = lazy(loaders.tour)
+const CommandPalette = lazy(loaders.palette)
 
 interface BoundaryState { error: Error | null }
 
@@ -29,8 +30,21 @@ class ErrorBoundary extends Component<{ children: ReactNode }, BoundaryState> {
 
 function RouteFallback() {
   return (
-    <div className="grid min-h-screen place-items-center" role="status" aria-live="polite">
-      <span className="flex items-center gap-2 text-sm text-faint"><Loader2 size={16} className="animate-spin" /> Loading…</span>
+    <div className="min-h-screen" role="status" aria-live="polite" aria-label="Loading page">
+      <div className="wrap-wide flex h-[68px] items-center justify-between border-b border-[var(--stroke)]">
+        <div className="skeleton h-7 w-32" />
+        <div className="skeleton h-9 w-28 rounded-xl" />
+      </div>
+      <div className="mx-auto grid max-w-[1320px] gap-5 px-5 py-8 sm:px-7">
+        <div className="skeleton h-8 w-64" />
+        <div className="skeleton h-4 w-full max-w-xl" />
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="skeleton h-28 rounded-2xl" />
+          <div className="skeleton h-28 rounded-2xl" />
+          <div className="skeleton h-28 rounded-2xl" />
+        </div>
+        <span className="sr-only">Loading…</span>
+      </div>
     </div>
   )
 }
@@ -46,6 +60,10 @@ function RouteFallback() {
  * is launched from the landing page on a public demo.
  */
 function Shell() {
+  useEffect(() => {
+    preloadOnIdle()
+  }, [])
+
   const path = usePathname()
   const search = useSearch()
   const tour = /(?:^|[?&])tour=1(?:&|$)/.test(search)

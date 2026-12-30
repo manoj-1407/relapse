@@ -74,8 +74,12 @@ test('login returns to the requested console page and session survives refresh',
 
 test('an expired operator session returns to sign in after an unauthorized API response', async ({ page }) => {
   await signIn(page);
+  await page.waitForLoadState('networkidle');
   await page.context().clearCookies();
-  await page.getByRole('button', { name: 'Overview', exact: true }).click();
+  // Dispatch the click directly: once the unauthorized response arrives, the
+  // app redirects and removes the sidebar, which races a normal Playwright
+  // click under parallel load.
+  await page.getByRole('button', { name: 'Overview', exact: true }).dispatchEvent('click');
 
   await expect(page).toHaveURL(/\/login\?returnTo=/);
   await expect(page.getByRole('heading', { name: /Sign in to the/ })).toBeVisible();

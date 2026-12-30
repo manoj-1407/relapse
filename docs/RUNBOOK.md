@@ -94,3 +94,38 @@ Every non-ideal state must be visible, never a blank error. If you see a label, 
 ## Metrics quick reference
 
 `GET /api/metrics` (Prometheus text) includes `relapse_llm_inflight`, `relapse_llm_queue_depth`, `relapse_llm_circuit_open`, `relapse_llm_circuit_rejected`, and `relapse_readonly`, plus HTTP status counters. Useful to confirm the gate is working during a crowded demo.
+
+## Production release sequence (PostgreSQL activation)
+
+The live Render service currently runs an older build where PostgreSQL is
+`configured: true, enabled: false`. This branch enables PostgreSQL automatically
+when `DATABASE_URL` is set, so apply migrations **before** deploying it.
+
+1. **Provision the database and roles** exactly as described in
+   `docs/postgres-rollout.md` (migration owner, `relapse_app` grant, restricted
+   runtime login). Keep both URLs in the dashboard or project secrets only.
+2. **Apply migrations** with the owner connection:
+   `DATABASE_MIGRATION_URL=... npm run migrate`
+   This applies `001`–`006` (006 adds the history/timeline indexes). Confirm
+   with `SELECT version, name FROM schema_migrations ORDER BY version;` —
+   expect versions 1 through 6.
+3. **Set Render secrets**: `DATABASE_URL` (restricted runtime login, role
+   `relapse_app` grant) and `DATABASE_MIGRATION_URL` (for future controlled
+   migrations; not needed at runtime). Do not set `RELAPSE_DB_ENABLED=0`.
+4. **Merge and deploy** the verified branch. Confirm the deployed commit with
+   `GET /api/version`.
+5. **Verify**: `GET /api/ready` returns 200; `GET /api/config` shows
+   `database.configured`, `enabled` and `online` all true. If initialization
+   fails, startup logs the reason and `/api/config` shows `online: false` with
+   an error; fix the role/schema rather than forcing the flag.
+6. **Restart persistence check**: with one visitor cookie, submit two
+   incidents, read `/api/session` (expect 2 results), redeploy or restart, then
+   read `/api/session` again with the same cookie (expect the same 2 results).
+   As the operator, check `GET /api/incidents`, `GET /api/incidents/:id`,
+   `GET /api/approvals`, `GET /api/audit`, and one approve → execute → repeat
+   execute (second call must return 409).
+7. **Rollback**: if a migration must be reverted, run the matching file in
+   `server/migrations/rollback/` as the migration owner, then redeploy the
+   previous commit. Migration 006 rollback only drops two indexes; migration
+   005 rollback reverses the durable approvals columns (see
+   `docs/postgres-rollout.md`).

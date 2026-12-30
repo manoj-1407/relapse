@@ -52,6 +52,30 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
       `/api/health` every 5 minutes so Render's free tier doesn't sleep before
       judges arrive.
 
+## Needed from the human to finish production persistence
+
+- [ ] **Provision a managed PostgreSQL database** (Neon free tier works) and create
+      the runtime login, migration owner and grants described in
+      `docs/postgres-rollout.md`. Set `DATABASE_MIGRATION_URL` locally or in
+      project secrets, run `npm run migrate`, then set `DATABASE_URL` (the
+      restricted runtime login in role `relapse_app`) in the Render dashboard.
+      Setting `DATABASE_URL` now enables the database automatically. Confirm
+      `/api/config` reports `database.enabled: true` and `database.online: true`.
+      Until this is done, public-demo sessions are still process-local across
+      restarts.
+- [ ] **Re-run the two-incident persistence check on the deployed build** with
+      one visitor cookie: submit two incidents, read `/api/session` (expect 2
+      results and `metrics.incidents: 2`), then restart or redeploy and read it
+      again with the same cookie (expect the same 2 results). This verifies the
+      durable path end to end against production.
+- [ ] **Run the PostgreSQL tests against the real managed database** with
+      `TEST_DATABASE_URL` and `TEST_MIGRATION_DATABASE_URL` set
+      (`npm run test:postgres`). There are 13 tests across
+      `server/test/database.test.ts` and `server/test/db-api.test.ts`. They pass
+      locally against an ephemeral embedded PostgreSQL server with
+      `npm run test:postgres:embedded`; that does not prove connectivity to the
+      production database.
+
 ## Completed by the coding agent (this session)
 
 - [x] Sidebar scroll fixed (`b3508f9`)
@@ -70,6 +94,25 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
 - [x] 241 server tests pass, 0 failures
 - [x] 0 npm vulnerabilities at any severity level
 - [x] Production verified live: `memoryMode: hindsight`, `llmOnline: true`, commit `1f719ff`
+- [x] Visitor session accumulation tested: sequential, duplicate, concurrent, ordered indices, visitor isolation (`server/test/session-persistence.test.ts`)
+- [x] Visitor sessions persist to PostgreSQL by per-visitor session key and restore in a fresh server instance; "start fresh" clears the persisted row
+- [x] Same-visitor session writes serialized to prevent lost updates and duplicate indices
+- [x] `DATABASE_URL` now enables PostgreSQL automatically; `RELAPSE_DB_ENABLED=0` disables it; `/api/config` shows a reason when offline
+- [x] 254 server tests pass, 0 failures (6 database tests skipped, need TEST_DATABASE_URL)
+- [x] Durable guard approvals (migration 005): dedupe under concurrency, expiry, rejection, revocation, single-use execution authorization, per-scope isolation
+- [x] Append-only audit events for guard evaluations, approval decisions, revocations and simulated executions; operator-only `GET /api/audit`
+- [x] Durable incident history and timelines: operator-only `GET /api/incidents` and `GET /api/incidents/:id`
+- [x] Guarded outcomes from `/api/outcome` persist to PostgreSQL and fail loudly if the durable write fails
+- [x] Migration 005 rollback script + real PostgreSQL rollback/re-apply test
+- [x] Embedded PostgreSQL test harness (`npm run test:postgres:embedded`): 13/13 real database tests pass
+- [x] LLM failure-handling tests with a mocked provider: malformed JSON, forbidden/unknown action, non-Latin text, provider errors and circuit-breaker fallback (5 tests)
+- [x] Browser audit executed with Playwright (31 tests); fixed Settings scrollable-table keyboard access and three stale IntegrityLab test assertions
+- [x] Local load test (50 connections, 5 s per route): 0 5xx, 0 timeouts; health/config p99 <= 72 ms, scenario write p99 913 ms
+- [x] RepeatBench re-run 2026-12-30: relapse-guard repeatMistakes 0, harm 0, stale 0, poison 0; stateless repeats 105
+- [x] Final refinement pass: design-system fixes (missing `.btn-icon`, mobile pill/button overflow, hero overlap), lazy console chunks + intent preloading + safe GET cache/dedupe/timeouts, immutable asset caching, 404 for missing assets, backend timeouts/error envelope/sandbox sweep/stream disconnect guard, PostgreSQL statement/lock timeouts, migration 006 indexes
+- [x] 263 server tests pass, 0 failures (13 database tests still skip without TEST_DATABASE_URL and pass 13/13 via `npm run test:postgres:embedded`)
+- [x] Playwright 31/31 after the refinement pass; measurements and demo-path classification in `docs/ui-refinement.md` and `docs/demo-architecture.md`
+- [x] Local load test after refinement: 0 5xx, 0 timeouts (exact run in `docs/ui-refinement.md` notes)
 
 ## Deferred by the agent (not blocked, a deliberate call)
 
@@ -84,6 +127,23 @@ These commands refuse to run and exit non-zero without `HINDSIGHT_API_KEY` and
 - **Live load test numbers.** `scripts/loadtest.mjs` runs locally; the numbers in
   `docs/benchmarking.md` are from a local run, not from production. Re-run
   against the hosted build and update the doc.
-- **PostgreSQL tests (5 skipped).** Need `TEST_DATABASE_URL`. Run with
+- **PostgreSQL tests (6 skipped).** Need `TEST_DATABASE_URL`. Run with
   `npm run test:postgres`. The schema, migrations, and RLS are implemented and
   CI-tested in the `postgres-schema` job.
+
+## Final verification pass (before release)
+
+- [x] Idempotency keys on `POST /api/incident`, `POST /api/incident/stream` and `POST /api/outcome`: offline tests (10) and real PostgreSQL replay/concurrency/new-pool/stale-lease/dedupe tests
+- [x] Idempotency integrity: atomic claim, concurrent retries execute once, failed writes release the key, stale processing claims are reclaimed after a 3-minute lease, durable rows stay single on retry, replays keep the stored status and body
+- [x] Production-equivalent rate-limiter tests (`server/test/rate-limit.test.ts`): legitimate traffic, per-IP 429 + `retry-after: 60`, rejected write not stored, public scenario (5/10 min) and demo (6/10 min) limits, with the limiter enabled
+- [x] `POST /api/scenario` returns `simulated: true`
+- [x] Auth cache epoch: a GET started before `clearApiCache()` cannot repopulate the cache after logout (`server/test/web-cache.test.ts`)
+- [x] Embedded PostgreSQL suite: 17/17 (schema/RLS, approvals, timelines, visitor-session restart, idempotency integrity, query plans)
+- [x] Unit/API suite: 280 passed, 17 skipped (PostgreSQL-only)
+- [x] Query plans use `incidents_workspace_recent_idx`, `audit_events_timeline_idx` and `remediation_outcomes_incident_idx` with 1,200 seeded rows and `ANALYZE` (`server/test/pg-performance.test.ts`)
+- [x] Core Web Vitals measured on the production build: all measured pages LCP < 2.5 s, CLS < 0.1 (lab, local; INP not measured) — numbers in `docs/ui-refinement.md`
+- [x] Route audit: 43 routes × 2 widths (86 visits), no page errors, no horizontal scroll, every route has content; unknown path shows 404
+- [x] Preload audit: idle/hover/focus loads only `/assets/*` chunks, no API calls; auth/session never cached; auth transitions clear the GET cache
+- [x] Demo endpoint audit recorded in `docs/demo-architecture.md`; every simulated execution carries `simulated: true` or is labelled in the UI
+- [ ] Production deployment: provision PostgreSQL, apply migrations 001–006, set `DATABASE_URL` / `DATABASE_MIGRATION_URL`, redeploy, verify restart persistence, live Hindsight/Gemini, production approvals/audit/timelines
+- [ ] Push branch, open/merge PR, production screenshots and final demo recording after deployment

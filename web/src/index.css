@@ -163,6 +163,25 @@ button {
   color: #fff;
 }
 
+.skip-link {
+  position: fixed;
+  left: 12px;
+  top: 12px;
+  z-index: 100;
+  transform: translateY(-160%);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--stroke-3);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  transition: transform 0.15s ease;
+}
+.skip-link:focus {
+  transform: none;
+}
+
 /* Scrollbars */
 * {
   scrollbar-width: thin;
@@ -241,6 +260,14 @@ button {
   border-radius: 12px;
 }
 
+@layer components {
+  .surface {
+    background: var(--panel);
+    border: 1px solid var(--stroke);
+    border-radius: 18px;
+  }
+}
+
 /* ─────────────────────────────────────────────────────────────────────────────
    Text helpers
    ───────────────────────────────────────────────────────────────────────────── */
@@ -308,6 +335,7 @@ button {
 /* ─────────────────────────────────────────────────────────────────────────────
    Status
    ───────────────────────────────────────────────────────────────────────────── */
+@layer components {
 .pill {
   display: inline-flex;
   align-items: center;
@@ -345,6 +373,8 @@ button {
   color: var(--brand-2);
   border-color: color-mix(in oklab, var(--brand-2) 40%, transparent);
   background: var(--brand-bg);
+}
+
 }
 
 .dot {
@@ -507,6 +537,7 @@ button {
 /* ─────────────────────────────────────────────────────────────────────────────
    Buttons
    ───────────────────────────────────────────────────────────────────────────── */
+@layer components {
 .btn {
   display: inline-flex;
   align-items: center;
@@ -548,7 +579,6 @@ button {
   background-size: 180% 180%;
   border-color: transparent;
   color: #fff;
-  animation: gradient-pan 7s ease infinite;
 }
 .btn-primary:hover {
   box-shadow: 0 14px 40px -12px color-mix(in oklab, var(--brand-2) 70%, transparent);
@@ -567,6 +597,29 @@ button {
   padding: 6px 11px;
   font-size: 12.5px;
   border-radius: 10px;
+}
+
+.btn-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 11px;
+  border: 1px solid var(--stroke-2);
+  background: var(--panel-2);
+  color: var(--fg-2);
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.btn-icon:hover {
+  color: var(--fg);
+  border-color: var(--stroke-3);
+  background: var(--panel-3);
+}
+.btn-icon:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 }
 
 /* Segmented control */

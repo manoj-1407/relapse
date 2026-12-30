@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import type {
   Catalog,
   CodingDemo,
@@ -31,30 +32,101 @@ import type {
   TrustReport,
 } from './types'
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
-  })
-  if (res.status === 401 && !path.startsWith('/api/auth/') && typeof window !== 'undefined') {
-    window.dispatchEvent(new Event('relapse:auth-expired'))
+/**
+ * GET responses that are safe to reuse for a short time. Mutations clear the
+ * whole cache so a write never leaves stale data on screen. Auth/session data
+ * is never given a TTL; concurrent identical GETs are still deduplicated.
+ */
+const CACHE_TTL_MS: Record<string, number> = {
+  '/api/config': 15_000,
+  '/api/catalog': 5 * 60_000,
+  '/api/scenarios': 5 * 60_000,
+  '/api/policy': 15_000,
+  '/api/actions/adapters': 5 * 60_000,
+  '/api/firewall/samples': 5 * 60_000,
+  '/api/ingest/samples': 5 * 60_000,
+}
+
+const DEFAULT_TIMEOUT_MS = 25_000
+const responseCache = new Map<string, { expires: number; value: unknown }>()
+const inFlightGets = new Map<string, Promise<unknown>>()
+// Bumped on every clear. A GET that started before the clear (for example
+// before sign-out) must not write its late response into the new cache.
+let cacheEpoch = 0
+
+export function clearApiCache(): void {
+  cacheEpoch += 1
+  responseCache.clear()
+  inFlightGets.clear()
+}
+
+async function request<T>(path: string, init?: RequestInit, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase()
+  const isGet = method === 'GET'
+  if (!isGet) clearApiCache()
+  const ttl = isGet ? CACHE_TTL_MS[path.split('?')[0] ?? path] : undefined
+  if (isGet) {
+    const cached = responseCache.get(path)
+    if (cached && cached.expires > Date.now()) return cached.value as T
+    const pending = inFlightGets.get(path)
+    if (pending) return pending as Promise<T>
   }
-  if (!res.ok) {
-    let message = `${res.status} ${res.statusText}`
+
+  const epoch = cacheEpoch
+  const controller = new AbortController()
+  const callerSignal = init?.signal
+  const onAbort = () => controller.abort()
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort()
+    else callerSignal.addEventListener('abort', onAbort, { once: true })
+  }
+  const timer = setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), timeoutMs)
+
+  const run = (async (): Promise<T> => {
     try {
-      const body = (await res.json()) as { error?: string }
-      if (body?.error) message = body.error
-    } catch {
-      /* non-JSON error body */
+      const res = await fetch(path, {
+        ...init,
+        signal: controller.signal,
+        headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+      })
+      if (res.status === 401 && !path.startsWith('/api/auth/') && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('relapse:auth-expired'))
+      }
+      if (!res.ok) {
+        let message = `${res.status} ${res.statusText}`
+        try {
+          const body = (await res.json()) as { error?: string }
+          if (body?.error) message = body.error
+        } catch {
+          /* non-JSON error body */
+        }
+        throw new Error(message)
+      }
+      const data = (await res.json()) as T
+      if (isGet && ttl !== undefined && epoch === cacheEpoch) responseCache.set(path, { expires: Date.now() + ttl, value: data })
+      return data
+    } catch (error) {
+      if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+        const aborted = callerSignal?.aborted
+        throw new Error(aborted ? 'Request was cancelled.' : 'The server took too long to respond. Try again.')
+      }
+      throw error
+    } finally {
+      clearTimeout(timer)
+      if (callerSignal) callerSignal.removeEventListener('abort', onAbort)
     }
-    throw new Error(message)
+  })()
+
+  if (isGet) {
+    inFlightGets.set(path, run)
+    run.finally(() => { if (inFlightGets.get(path) === run) inFlightGets.delete(path) }).catch(() => {})
   }
-  return (await res.json()) as T
+  return run
 }
 
 const get = <T,>(path: string) => request<T>(path)
 const post = <T,>(path: string, body: unknown) =>
-  request<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}) })
+  request<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}) }, 30_000)
 
 export const api = {
   health: () => get<{ ok: boolean; uptime: number }>('/api/health'),

@@ -56,7 +56,7 @@ export function Panel({
   return (
     <section className={cn(glass === 'none' ? '' : glass, beam && 'beam', 'flex flex-col', className)}>
       {(title || actions) && (
-        <header className="flex items-start gap-3 px-5 pt-4 pb-3">
+        <header className="flex flex-wrap items-start gap-x-3 gap-y-2 px-5 pt-4 pb-3">
           {icon && (
             <span className="mt-0.5 grid h-8 w-8 flex-none place-items-center rounded-[10px] border border-[var(--stroke-2)] bg-[var(--panel-2)] text-[var(--brand-2)]">
               {icon}
@@ -66,7 +66,7 @@ export function Panel({
             {title && <h3 className="truncate text-[15px] font-semibold">{title}</h3>}
             {subtitle && <p className="mt-0.5 text-[12.5px] leading-snug text-dim">{subtitle}</p>}
           </div>
-          {actions && <div className="flex flex-none items-center gap-2">{actions}</div>}
+          {actions && <div className="flex max-w-full flex-none flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
       <div className={cn('min-h-0 flex-1', bodyClassName ?? 'px-5 pb-5')}>{children}</div>

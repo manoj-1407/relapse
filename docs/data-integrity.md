@@ -21,17 +21,46 @@ The following behavior was confirmed with actual production API calls:
 
 The current policy read supports up to 10,000 outcome memories for one signature. If the result reaches that safety boundary, the agent refuses to decide from a potentially incomplete history. This is a deliberate safety limit, not an unlimited data-retention guarantee.
 
+## Interactive session persistence (PostgreSQL)
+
+When PostgreSQL is online (`database.ready`), every context persists its interactive session through `Context.persistSession()` and restores it through `Context.restoreSession()`:
+
+- The operator session uses `session_key = 'public-demo'`.
+- Each public-demo visitor sandbox uses `session_key = 'visitor:<relapse_visitor cookie id>'` and shares the root database pool. Two visitors never read each other's rows (row-level security plus the per-visitor key).
+- A sandbox loads its persisted history before its first request is handled. Concurrent first requests for the same visitor await the same restore, so none can run against an empty session.
+- Same-visitor session mutations (incident, streamed incident, ingest, reset) are serialized with `Context.runExclusive()`. Concurrent submissions get unique, ordered indices and cannot overwrite each other's snapshot.
+- Each recorded incident appends one `IncidentResult`, increments `metrics.incidents`, and stores the last 500 results plus cumulative metrics. There is no implicit deduplication: two successful submissions produce two records.
+- `POST /api/demo/fresh` clears that visitor's persisted row, so "start fresh" also survives a restart.
+- A persistence error is logged and does not fail a completed decision; the in-process session keeps accumulating.
+
+This state survives a backend restart, a new application process and a redeploy in the same database, provided the same `relapse_visitor` cookie is sent and the new instance can reach the same database.
+
+## Durable approvals, audit and incident history (PostgreSQL)
+
+When PostgreSQL is online, Agent Guard escalations are no longer process-local:
+
+- Migration `005_durable_approvals.sql` extends `approvals` (scope key, expiry, decision, revocation and single-use consumption columns, plus a partial unique index that keeps at most one pending approval per subject/version/signature/action/scope).
+- Guard escalations are enqueued idempotently: a concurrent or repeated escalation returns the existing pending approval instead of creating a duplicate.
+- Decide (approve/deny) is a conditional transition, so concurrent operators cannot both decide differently; a decision on an expired approval marks it `expired` and returns 409.
+- `POST /api/approvals/revoke` revokes a pending or approved, unconsumed approval. Revoked, expired and already consumed approvals cannot be executed.
+- `POST /api/execute` consumes an approved approval exactly once and only when subject, version, signature and action match. Relapse never runs real remediation; the response is a simulated plan or a dry-run command. If consuming or recording the execution fails, the request fails closed and no execution is reported.
+- `GET /api/incidents` and `GET /api/incidents/:id` return durable incidents, decisions, outcomes, event timelines, approvals and audit records. `GET /api/audit` returns the append-only audit log. These routes are operator-only; public-demo visitors receive 403.
+- Guard evaluations from `/api/guard`, approval decisions, revocations and simulated executions append audit events in the same transaction as the state change.
+- `/api/outcome` writes the guard outcome to PostgreSQL before touching memory; if that durable write fails, the endpoint returns 503 instead of reporting a false success.
+
+Approvals, audit and incident history are scoped by `scope_key` (`operator` or `visitor:<cookie id>`), so one visitor cannot list, decide, revoke or consume another visitor's approvals.
+
 ## Known durability gaps
 
-Hindsight is the semantic memory system, not a transactional operational database. The following state is still process-local:
+When PostgreSQL is not online, the following state is process-local:
 
-- Interactive session history and metrics
+- Interactive session history and metrics (including per-visitor sandboxes)
 - The in-process exact ledger mirror
 - The API rate-limit counters
 - The human approval queue (pending approvals expire after 24 hours)
 
-A restart or multiple service instances can therefore reset or diverge those values. Session history relies on the `relapse_visitor` cookie routing requests to the same in-process sandbox; without sticky sessions across multiple instances, the same visitor cookie may land on a different instance and see an empty sandbox. Hindsight memory (the actual decision evidence) IS shared and durable across instances.
+Without PostgreSQL, a restart or a second service instance resets session history, approvals and audit records, and a visitor cookie that lands on another instance sees an empty sandbox. With PostgreSQL online, session history, decisions, outcomes, approvals, audit events and incident timelines share the same database while Hindsight stays the semantic memory layer. Rate-limit counters always remain in-process. The durable approval, audit and history paths have been verified against a real ephemeral PostgreSQL server (`npm run test:postgres:embedded`), not yet against the production database.
 
 ## Production data foundation
 
-Before supporting multiple customers or multiple application instances, add PostgreSQL as the transactional source of truth for users, workspaces, incidents, decisions, verified outcomes, approvals, idempotency records, and audit events. Keep Hindsight for semantic retrieval and reflection. Do not treat a successful Hindsight retain as a substitute for a committed PostgreSQL transaction.
+PostgreSQL is the transactional source of truth for incidents, decisions, verified outcomes and interactive sessions. Keep Hindsight for semantic retrieval and reflection. Do not treat a successful Hindsight retain as a substitute for a committed PostgreSQL transaction. The production deployment still needs `DATABASE_URL` (restricted runtime role) and migrations applied with `DATABASE_MIGRATION_URL`; until then `/api/config` reports `enabled: false` or `online: false` with a reason.

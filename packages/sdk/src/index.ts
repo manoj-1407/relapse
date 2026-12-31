@@ -61,6 +61,8 @@ export interface RelapseClientOptions {
   baseUrl: string;
   /** Operator session cookie value, for deployments that are not in public demo mode. */
   session?: string;
+  /** Extra cookies to send with every call (for example a visitor cookie issued by a proxy). */
+  cookies?: Record<string, string>;
   /** Override the fetch implementation (for tests or a Node < 18 polyfill). */
   fetch?: typeof globalThis.fetch;
 }
@@ -96,6 +98,7 @@ export class RelapseClient {
     if (typeof impl !== 'function') throw new RelapseError(0, 'global fetch is unavailable; pass options.fetch');
     this.fetchImpl = impl;
     if (options.session) this.jar.set('relapse_session', options.session);
+    for (const [name, value] of Object.entries(options.cookies ?? {})) this.jar.set(name, value);
   }
 
   /** Sign in as the operator. Not needed when the server runs in public demo mode. */

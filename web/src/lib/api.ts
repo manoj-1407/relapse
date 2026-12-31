@@ -6,6 +6,8 @@ import type {
   Directive,
   DigestResponse,
   DigestSlackResult,
+  CheckoutReport,
+  PaymentReport,
   FirewallReport,
   FirewallSample,
   Graph,
@@ -165,7 +167,7 @@ export const api = {
   login: (email: string, password: string) => post<{ authenticated: boolean; email: string }>('/api/auth/login', { email, password }),
   logout: () => post<{ authenticated: boolean }>('/api/auth/logout', {}),
   config: () => get<RuntimeConfig>('/api/config'),
-  proof: () => get<ProofReport>('/api/proof'),
+  proof: (bank?: string) => get<ProofReport>(`/api/proof${bank ? `?bank=${encodeURIComponent(bank)}` : ''}`),
   catalog: () => get<Catalog>('/api/catalog'),
   scenarios: () => get<ScenarioMeta[]>('/api/scenarios'),
   repeatbench: () => get<RepeatBenchLeaderboard>('/api/repeatbench'),
@@ -186,7 +188,7 @@ export const api = {
   decideApproval: (body: { id: string; decision: 'approve' | 'deny'; approver: string; reason: string }) =>
     post<{ ok: boolean; entry: ApprovalEntry }>('/api/approvals/decide', body),
   session: () => get<Session>('/api/session'),
-  lessons: () => get<Lessons>('/api/lessons'),
+  lessons: (bank?: string) => get<Lessons>(`/api/lessons${bank ? `?bank=${encodeURIComponent(bank)}` : ''}`),
   incident: (spec: IncidentSpec) => post<IncidentResponse>('/api/incident', spec),
   postmortem: (body: { serviceId: string; text: string }) =>
     post<{ ok: boolean; serviceId: string; redacted: number }>('/api/postmortem', body),
@@ -203,6 +205,8 @@ export const api = {
     request<ScenarioJobSnapshot>('/api/demo/jobs', { method: 'POST', body: JSON.stringify({ scenarioId }) }, 30_000),
   scenarioJob: (jobId: string) => get<ScenarioJobSnapshot>(`/api/scenario/jobs/${encodeURIComponent(jobId)}`),
   tourRecording: () => get<TourRecording>('/api/tour/recording'),
+  experimentsCheckout: () => get<CheckoutReport>('/api/experiments/checkout'),
+  experimentsPayment: () => get<PaymentReport>('/api/experiments/payment'),
   defineDirective: (body: { name: string; content: string; priority?: number }) =>
     post<Directive>('/api/directives', body),
   publishRunbook: (body: { serviceId: string; signatureId?: string }) =>

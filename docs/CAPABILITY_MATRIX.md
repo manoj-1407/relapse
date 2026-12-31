@@ -7,8 +7,10 @@ missing or limited. **BLOCKED** means external access is missing. **OUT OF
 SCOPE** means it was never part of the engineering-operations release.
 
 Status date: 2026-12-30. Live host: `https://relapse-k19v.onrender.com`, live
-commit `27160a3` (`memoryMode: hindsight`, `llmOnline: true`, Gemini
-`gemini-3.5-flash-lite`; PostgreSQL **offline**, `/api/ready` 503). Measured
+commit `737da6b` (`memoryMode: hindsight`, `llmOnline: true`, Gemini
+`gemini-3.5-flash-lite`; PostgreSQL **offline**, `/api/ready` 503). PR #43
+carries the PostgreSQL recovery and tour bank fixes; it is green in CI and
+waits for a maintainer merge (no GitHub write credential in this workspace). Measured
 latency, waterfall and browser-inspection evidence: [PERFORMANCE.md](PERFORMANCE.md).
 Screenshots: `docs/screenshots/`.
 
@@ -34,6 +36,10 @@ Screenshots: `docs/screenshots/`.
 | Multi-user workspaces | PARTIAL | Per-visitor sandbox isolation (own bank, session, approval scope, jobs) implemented and tested; shared team/organisation workspaces with roles are out of this release's scope. |
 | Monitoring integrations (Alertmanager / PagerDuty / generic ingest) | PARTIAL | `POST /api/ingest/:source` maps payloads to incidents (`ingest.test.ts`); no live PagerDuty/Alertmanager connection configured. Real Kubernetes/Prometheus/Grafana/Sentry/GitHub Actions integrations were never in the agreed scope. |
 | Benchmarking against a stateless agent | VERIFIED | RepeatBench harness and committed leaderboard (`/api/repeatbench`), scenario comparison, live migration run 18/20 vs 16/20 resolved, repeats 1 → 0. |
+| Practical real-world use case (checkout-api PostgreSQL connection leak) | VERIFIED as product demonstration (controlled real reproduction) / NOT DONE as real-world adoption | `examples/checkout-api` runs a real PostgreSQL connection leak in an isolated checkout service through the SDK, HMAC-signed generic ingest, Agent Guard and verified outcomes. Local offline run 17/17 checks; live Hindsight + Gemini run 17/17 checks on `737da6b`. Stateless baseline: 3/3 failed remediations, 2 repeated, 0 resolved. Relapse: 1 learning failure, 0 repeats (2 blocked by guard), 2 verified permanent fixes. No customer or design partner yet; no live monitoring stack connected. See [REAL_WORLD_DEMO.md](REAL_WORLD_DEMO.md). |
+| Second practical scenario (payments-gateway duplicate charges after a timeout) | VERIFIED as product demonstration locally / live run pending deploy | `examples/payment-idempotency` (`npm run demo:payment`) reproduces real duplicate `charges` and `processor_authorizations` rows in isolated PostgreSQL. Buggy handler creates a second charge on retry; fixed build keeps one charge per idempotency key with a unique index. Local offline run 17/17 checks: stateless 3/3 failed remediations, 2 repeated, 0 resolved; Relapse 1 learning failure, 0 repeats (2 blocked by guard), 2 verified fixes; guard 4/29/29 ms, ingest 4/11/11 ms, outcome 3/6/6 ms (median/p95/worst). The catalog adds the `duplicate-charge` signature; production commit `737da6b` lacks it, so the live run returns 422 until this branch is deployed. See [PAYMENT_IDEMPOTENCY_DEMO.md](PAYMENT_IDEMPOTENCY_DEMO.md). |
+| Console walkthrough of the real experiments | VERIFIED on local build / pending deploy | **Real incidents** tab (`web/src/components/console/RealIncidents.tsx`) reads saved reports from `GET /api/experiments/checkout` and `GET /api/experiments/payment`; ten steps, three incidents, comparison, latency, boundaries. Browser-checked on a local build with screenshots `docs/screenshots/real-incidents-checkout.png` and `-payment.png`. It is labelled recorded and makes no live calls. Watch Story rechecked in the same browser: recorded 5/5 steps and live 5/5 offline with no skip or error. |
+| Integration documentation for an existing team | VERIFIED (documentation) | [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md): naming rules, signed ingest, Alertmanager/PagerDuty relay, guard/record examples for Node.js and Python, MCP, rollout in shadow/nonprod/prod, persistence, latency, troubleshooting and non-goals. |
 | Watch Story complete, reliable and comprehensible | VERIFIED for reliability/UX; full-scenario speed target NOT MET | Job-based execution (`POST /api/scenario/jobs`, SSE `/events`), preload on Start intent, streamed per-decision progress, bounded retries, manual retry/continue only, reload resume, labelled recorded walkthrough. Live on `27160a3`: browser first decision at 15.98 s, full result 146.9 s, 17/20 vs 18/20, repeats 1 → 0. Full-scenario 30 s target is illustrative and not met (median ~127 s); the bottleneck is sequential live Gemini latency, see PERFORMANCE.md. |
 
 ## Watch Story / workflow reliability work
@@ -71,6 +77,36 @@ Screenshots: `docs/screenshots/`.
 | Complete recorded walkthrough | finishes without manual intervention | VERIFIED (5/5 steps, no live calls) |
 | Complete live walkthrough | no silent skipping; resumable on failure | VERIFIED reliability/resume; 116.9–146.9 s wall time |
 | Full live scenario | 30 s illustrative | NOT MET — median 126.8 s (4 migration runs), dominated by sequential live Gemini calls; see PERFORMANCE.md |
+
+## Follow-up findings (2026-12-30, live `737da6b`)
+
+- **Learning loop proven live** on `737da6b` with one fresh visitor cookie:
+  `POST /api/outcome` recorded a failed `kill_long_transactions` on
+  `checkout-api` v1 (Hindsight `mem_00002` + outcome), `POST /api/guard` then
+  returned `block` with verified evidence and the reason "verified to fail on
+  checkout-api v1 (1 recorded failure)", and the next equivalent
+  `POST /api/incident` returned `raise_pool_size`, listed `kill_long_transactions`
+  in `banned`, and traced the recall + model decision. Context was nonprod; the
+  production-approval variant of the same loop is covered by
+  `lifecycle-flow.test.ts` and `db-api.test.ts`.
+- **Tour bank survives reload** (PR #43, added after the first commit): the bank
+  the scenario wrote to is saved with the tour progress, so a reload on Reflect
+  or Live proof still queries the run bank instead of the empty base bank.
+
+- Live Watch Story browser run completed 5/5 steps with no error or skip; live migration job took 93.4 s with first decision at 5.6 s and 40 progress events.
+- Recorded walkthrough completed 3/3 browser runs with zero live step-endpoint calls.
+- **Defect found:** Reflect and Live proof read the empty visitor base bank instead of the scenario run's bank, so the story ended by showing zero retained memory. Fixed in PR #43 (`ScenarioRun.bank`, `?bank=` scoped to the caller's own bank prefix on `/api/lessons` and `/api/proof`, updated `scripts/capture-tour.mjs`). Local checks pass; live verification and a fresh recorded capture are pending merge/deploy.
+- **Defect found:** a transient PostgreSQL failure at boot left the database offline for the whole process lifetime. Fixed in PR #43 (bounded background retry plus `/api/ready` retry; non-sensitive `database.errorCode` in `/api/config` so production can be diagnosed without Render logs). Live verification pending deploy.
+- Local `npm test`: 313 passed, 17 PostgreSQL-only skipped; embedded PostgreSQL 17/17; typecheck and build pass. Playwright e2e could not be re-run in this workspace because the VM has no browser system libraries (`libglib-2.0.so.0`) and no root access.
+
+## Real-world demonstration (2026-12-31)
+
+- **Runnable checkout example** (`examples/checkout-api`, `npm run demo:checkout`): real embedded PostgreSQL, real connection pool, real leak (expired-discount path reserves a connection and does not release it), real restart, real fixed build. Actions run only against the isolated local service; Relapse never executes infrastructure changes. With `env: 'prod'` the policy escalates to the approval queue.
+- **Integration**: `@relapse/guard` SDK gained an optional `cookies` option so a caller can reuse a visitor or session cookie. The demo uses the SDK for `guard`/`record`, the HMAC-signed `POST /api/ingest/generic` webhook for the incident, and `/api/session`, `/api/memory`, `/api/lifecycle` for operator history.
+- **Defect found and fixed**: `POST /api/ingest/:source` wrote the catalog simulator's synthetic outcome into the shared memory ledger as a verified outcome. Those simulated failures counted toward the policy strike limit and escalated a proven fix. Ingest now records the incident and recommendation but does not persist a synthetic outcome (`persistOutcome = false` in `runIncident`); only a real `POST /api/outcome` can ban or promote an action. Regression test in `server/test/ingest.test.ts`.
+- **Measured** (3 incidents, scripted policies): stateless baseline 3/3 remediations failed, 2 repeated failed remediations, 0 permanently resolved. Relapse 1 learning failure, 0 repeated failures (2 restarts blocked by Agent Guard), 2 verified permanent fixes, root cause fixed twice. Live guard latency 7 calls: median 1197 ms, p95 3777 ms, worst 3777 ms; ingest 3 calls: median 10067 ms, p95 14126 ms, worst 14126 ms; outcome 3 calls: median 4181 ms, p95 4582 ms, worst 4582 ms. Local offline: guard median 3 ms / p95 25 ms; ingest 7 ms / 10 ms; outcome 2 ms / 9 ms.
+- **Honest limits**: this is a controlled scripted evaluation, not a human trial. It does not prove reduced investigation time or operator intervention with a real team. No customer, no production monitoring connection, no production remediation. Reports: `docs/experiments/checkout-demo-2026-12-31-local.json` and `-live.json`.
+- **Not yet on the live deployment**: the live run executed on production commit `737da6b` (passes 17/17 because the live model chose a catalog action that worked); the ingest fix, SDK cookie option and demo code need a merge and deploy.
 
 ## Security and persistence verification
 

@@ -10,6 +10,14 @@ Every field the mapper had to infer rather than read from the payload is listed
 in `mapping.inferred`. A payload that cannot be mapped is a `422`, never a
 silently wrong incident.
 
+An ingest records the incident in the session history and returns a
+recommendation. It does **not** write a synthetic outcome into verified memory:
+only `POST /api/outcome` (the real verified result of an action that ran) can ban
+or promote an action. The [checkout-api demo](../../examples/checkout-api/README.md)
+and the [payments-gateway demo](../../examples/payment-idempotency/README.md)
+use this route end to end. The [integration guide](../INTEGRATION_GUIDE.md) shows
+the signed webhook and a relay for Alertmanager.
+
 ## Generic template (works out of the box)
 
 ```bash

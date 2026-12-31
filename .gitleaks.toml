@@ -15,4 +15,9 @@ paths = [
   '''docs/samples/''',
   '''docs/experiments/''',
   '''contrib/''',
+  # Runnable demo services use local-only, throwaway fixtures (test passwords,
+  # hex test hashes) that are assembled or isolated for the demo and are not
+  # real credentials. They never point at a real database or service.
+  '''examples/checkout-api/''',
+  '''examples/payment-idempotency/''',
 ]

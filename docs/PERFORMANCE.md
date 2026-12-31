@@ -160,6 +160,31 @@ network. Evidence screenshots are in `docs/screenshots/`:
 
 Console errors on the deployed run were limited to `GET /api/tour/recording` returning 404 before the recording fixture is deployed; no page errors.
 
+## Follow-up measurements — live `737da6b` (2026-12-30, cloud browser + live API)
+
+Re-verified after the docs merge, with no code change deployed yet:
+
+- **Live migration scenario job** (`scripts/scenario-timing.mjs migration`): start POST 322 ms, first progress frame 5.8 s, `firstDecisionMs` 5.6 s, 40 progress events, wall time **93.4 s**, 0 errors, no repeated mistakes (stateless 18/20, Relapse 19/20). Operations: 20 Gemini calls / 49.3 s, 20 awaited `hindsight.retain` / 49.7 s, 40 `hindsight.recall` / 28.1 s.
+- **Recorded walkthrough in the live browser**: 3/3 runs completed all five steps, zero calls to live step endpoints, recorded banner present every step. First recorded result rendered in 1.13–1.14 s from navigation (cloud-browser round trip included); each Next click changed the step in ~0.96–0.99 s as measured through the remote browser (includes Playwright click round trip, not app logic).
+- **Full live Watch Story in the live browser**: completed all five steps (migration → onboarding → red-team → reflect → proof) with no error card and no skipped step. The first useful progress/decision appears within seconds and the Next control is enabled only after a step has finished.
+- **Defect found and fixed in PR #43** (pending merge/deploy): the Reflect and Live proof steps queried the empty visitor base bank instead of the suffixed bank the scenario run wrote to, so the final steps showed "no recorded information" and zero retained units after a successful story. A fresh DB boot failure also left PostgreSQL offline for the process lifetime. Both are fixed on the PR branch; live verification of the fix is pending deployment.
+
+## Learning-loop live check — `737da6b` (2026-12-30)
+
+- Fresh visitor cookie; `POST /api/demo/fresh` 200, then two `POST /api/incident`
+  calls for `checkout-api` / `db-pool-exhaustion` / `v1`: 6.09 s and 13.58 s.
+  Both chose `kill_long_transactions` and resolved, so that path did not create
+  a failed outcome to learn from.
+- Failed-remediation loop: `POST /api/outcome` (failed `kill_long_transactions`,
+  nonprod) 200; `POST /api/guard` returned `verdict: block` with
+  `verified` evidence from Hindsight (`mem_00001`, `hindsight_1`) and reason
+  `"kill_long_transactions" is verified to fail on checkout-api v1 (1 recorded
+  failure)`; the next `POST /api/incident` chose `raise_pool_size`,
+  `banned: ["kill_long_transactions"]`, and the trace showed 2 exact durable
+  outcomes + 2 semantic matches loaded before the model decided.
+- Cold start (Render spin-down) was not measured in this cycle: the instance
+  stayed warm and no controlled sleep/wake probe was available.
+
 ## Remaining production blockers
 
 1. **PostgreSQL in production is offline** — `/api/ready` 503, `/api/config` `database.online: false` (`database.configured: true`). No `RENDER_API_KEY`, `DATABASE_URL` or `DATABASE_MIGRATION_URL` is available in this workspace, so the `[postgres] initialization failed` Render log cannot be read. Migrations 001–006, runtime role permissions, restart durability, incident history, approvals, timelines, audit and idempotency are verified only against the embedded PostgreSQL server (`npm run test:postgres:embedded`, 17/17) and CI `postgres-schema`.

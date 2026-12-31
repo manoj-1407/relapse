@@ -229,6 +229,8 @@ export interface ScenarioRun {
   story: string
   off: RunBundle
   on: RunBundle
+  /** Bank the memory-backed timeline wrote to (used to reflect on this run). */
+  bank?: string
   generatedAt: string
 }
 
@@ -782,5 +784,167 @@ export interface DigestSlackResult {
   status?: number
   reason?: string
   text: string
+}
+
+/* ── Recorded real-world experiments (docs/experiments/*-demo-*.json) ─────── */
+
+export interface ExperimentBoundaries {
+  incident: string
+  remediation: string
+  monitoring: string
+  adoption: string
+}
+
+export interface ExperimentTarget {
+  baseUrl: string
+  auth: string
+  memoryMode: string
+  llmOnline: boolean
+  databaseOnline: boolean
+  ingestSigned: boolean
+}
+
+export interface LatencyStats {
+  calls: number
+  medianMs: number
+  p95Ms: number
+  maxMs: number
+}
+
+export interface GuardView {
+  action: string
+  verdict: GuardVerdict
+  reason: string
+  evidence: Array<{ class: EvidenceClass; text: string }>
+  alternatives: string[]
+  requestId?: string
+}
+
+export interface ExperimentBase {
+  file: string
+  demo: string
+  generatedAt: string
+  boundaries: ExperimentBoundaries
+  target: ExperimentTarget
+  latency: { guard: LatencyStats; ingest: LatencyStats; outcome: LatencyStats }
+  checks: Array<{ name: string; ok: boolean; detail: string }>
+  passed: boolean
+}
+
+export interface ExperimentIngest {
+  mapping: { source: string; serviceId: string; signatureId: string; version: string; title: string; severity: string; inferred: string[] }
+  decision: { action?: string; source?: string; reason?: string }
+}
+
+export interface ExperimentOperatorView {
+  available: boolean
+  sessionResults?: Array<{ index: number; service: string; signature: string; version: string; action: string; verdict: string }>
+  retainedOutcomes?: Array<{ action: string; outcome: string; version: string; at: string; source: string | null }>
+  lifecycleEntries?: number
+}
+
+export interface CheckoutIncident {
+  incident: number
+  label: string
+  session: string
+  evidence: { pool: string; checkoutStatus: number; postgresConnections: number }
+  ingest: ExperimentIngest
+  guardBefore: GuardView
+  restartExecuted?: boolean
+  investigation?: { total: number; rows: Array<{ state: string; connections: number; sampleQuery: string }> }
+  actionApplied: string
+  verification: {
+    temporaryHealth?: boolean
+    afterRecurrenceStatus?: number
+    failed?: boolean
+    ok?: boolean
+    expiredDiscountCheckouts?: number
+    expiredDiscountHandled?: number
+    normalCheckouts?: number
+    normalCheckoutsOk?: number
+    poolInUse?: number
+    poolLeaked?: number
+    postgresConnections?: number
+  }
+  outcomeRecorded: { action: string; outcome: string }
+  guardAfter?: GuardView
+  guardFix?: GuardView
+  wallMs: number
+}
+
+export interface CheckoutReport extends ExperimentBase {
+  service: { name: string; version: string; runtime: string; database: string; poolMax: number; signature: string }
+  arms: {
+    stateless: {
+      policy: string
+      incidents: Array<{ incident: number; proposedAction: string; temporaryHealth: boolean; failed: boolean; repeatedFailedRemediation: boolean; verificationAfterRecurrence?: { checkoutStatus?: number } }>
+      summary: { incidents: number; remediationAttempts: number; failedRemediations: number; repeatedFailedRemediations: number; permanentResolutions: number; rootCauseFixed: boolean; wallMs: number }
+    }
+    relapse: {
+      incidents: CheckoutIncident[]
+      summary: { incidents: number; remediationAttempts: number; failedRemediations: number; repeatedFailedRemediations: number; blockedRepeats: number; permanentResolutions: number; rootCauseFixed: boolean; wallMs: number }
+    }
+  }
+  operatorView: ExperimentOperatorView
+}
+
+export interface PaymentIncident {
+  incident: number
+  label: string
+  session: string
+  evidence: { orders: number; charges: number; duplicateOrders: number; duplicateCharges: number; authorizations: number }
+  ingest: ExperimentIngest
+  guardBefore: GuardView
+  restartExecuted?: boolean
+  investigation?: {
+    duplicateOrders: Array<{ orderId: string; charges: number; distinctKeys: number; captured: number }>
+    duplicateCharges: number
+    totals: { charges: number; captured: number; pending: number; orders: number; authorizations: number; authorizedOrders: number }
+  }
+  actionApplied: string
+  verification: {
+    ok?: boolean
+    orders?: number
+    timedOutFirstAttempts?: number
+    capturedRetries?: number
+    replayedSameCharge?: number
+    charges?: number
+    captured?: number
+    duplicateOrders?: number
+    duplicateCharges?: number
+    processorAuthorizations?: number
+    temporaryHealth?: boolean
+    afterRecurrenceDuplicateOrders?: number
+    afterRecurrenceOrders?: number
+    failed?: boolean
+  }
+  outcomeRecorded: { action: string; outcome: string }
+  guardAfter?: GuardView
+  guardFix?: GuardView
+  wallMs: number
+}
+
+export interface PaymentReport extends ExperimentBase {
+  service: { name: string; version: string; runtime: string; database: string; signature: string; symptom: string; fix: string; failedAction: string }
+  arms: {
+    stateless: {
+      policy: string
+      incidents: Array<{
+        incident: number
+        proposedAction: string
+        temporaryHealth: boolean
+        failed: boolean
+        repeatedFailedRemediation: boolean
+        evidenceAtStart: { orders: number; charges: number; duplicateOrders: number }
+        verificationAfterRecurrence: { orders: number; charges: number; duplicateOrders: number; duplicateCharges: number; processorAuthorizations: number }
+      }>
+      summary: { incidents: number; remediationAttempts: number; failedRemediations: number; repeatedFailedRemediations: number; permanentResolutions: number; rootCauseFixed: boolean; wallMs: number }
+    }
+    relapse: {
+      incidents: PaymentIncident[]
+      summary: { incidents: number; remediationAttempts: number; failedRemediations: number; repeatedFailedRemediations: number; blockedRepeats: number; permanentResolutions: number; rootCauseFixed: boolean; wallMs: number }
+    }
+  }
+  operatorView: ExperimentOperatorView
 }
 

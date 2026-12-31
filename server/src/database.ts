@@ -8,6 +8,27 @@ import { SIGNATURE_BY_ID, SERVICE_BY_ID, VERSIONS, allowedActions } from './cata
 import { APPROVAL_TTL_MS } from './approvals.js';
 import type { ApprovalDecision, ApprovalEntry, DecideResult } from './approvals.js';
 
+/**
+ * Turn a PostgreSQL initialization error into a small, non-sensitive category
+ * that is safe to expose on `/api/config`. The raw message stays in server
+ * logs only, because it can contain hostnames, roles or connection details.
+ */
+export function classifyDatabaseError(message: string): string {
+  const text = message.toLowerCase();
+  if (/schema is not initialized|schema_migrations/.test(text)) return 'schema';
+  if (/relapse_app role|must use a non-owner|non-superuser|assume the restricted/.test(text)) return 'role';
+  if (/demo workspace is missing/.test(text)) return 'workspace';
+  if (/password authentication|sasl|authentication failed|role .* does not exist/.test(text)) return 'authentication';
+  if (/permission denied|insufficient privilege/.test(text)) return 'permission';
+  if (/migration/.test(text)) return 'migration';
+  if (/ssl|tls|certificate/.test(text)) return 'tls';
+  if (/econnrefused|connection refused/.test(text)) return 'connection-refused';
+  if (/etimedout|timeout|timed out/.test(text)) return 'timeout';
+  if (/enotfound|eai_again|getaddrinfo|dns/.test(text)) return 'dns';
+  if (/econnreset|connection terminated|connection closed/.test(text)) return 'connection-reset';
+  return 'other';
+}
+
 export const DEMO_WORKSPACE_ID = '10000000-0000-4000-8000-000000000001';
 export const DEMO_USER_ID = '00000000-0000-4000-8000-000000000001';
 

@@ -25,6 +25,8 @@ export async function runIncident(
   useMemory: boolean,
   dedupeToken?: string,
   precomputed?: Decision,
+  /** False when the caller must not treat the simulated result as a verified outcome. */
+  persistOutcome = true,
 ): Promise<IncidentResult> {
   const signature = SIGNATURE_BY_ID.get(spec.signatureId);
   const incident: Incident = {
@@ -71,7 +73,7 @@ export async function runIncident(
   // action the agent *chose* (and how it turned out) — never the ground truth — so
   // the agent only ever learns what it could have observed on call.
   const memoryDown = decision.trace.some((t) => t.kind === 'guard');
-  if (useMemory && !memoryDown && verdict !== 'paged') {
+  if (useMemory && !memoryDown && verdict !== 'paged' && persistOutcome) {
     const outcome: Outcome = verdict === 'ok' ? 'worked' : 'failed';
     await timed('agent.record', () => rt.agent.record(incident, decision, outcome, dedupeToken));
   }
@@ -231,9 +233,10 @@ export async function runScenario(
   onProgress?: (progress: ScenarioProgress) => void,
 ): Promise<ScenarioRun> {
   const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const onSuffix = `on-${stamp}`;
   const [off, on] = await Promise.all([
     runStatelessTimeline(deps, scenario, `off-${stamp}`, onProgress),
-    runTimeline(deps, scenario, true, `on-${stamp}`, onProgress),
+    runTimeline(deps, scenario, true, onSuffix, onProgress),
   ]);
   return {
     id: scenario.id,
@@ -241,6 +244,9 @@ export async function runScenario(
     story: scenario.story,
     off,
     on,
+    // The memory-backed bank this run wrote to. Callers (the tour) can pass it
+    // to /api/lessons or /api/proof to inspect what this run actually retained.
+    bank: `${deps.baseBank}-${onSuffix}`,
     generatedAt: new Date().toISOString(),
   };
 }

@@ -11,6 +11,15 @@ The guard is agent-agnostic on purpose: the integrations are thin adapters that
 call the same `POST /api/guard` contract and format the verdict. That is what
 makes them cheap to add later without changing the core.
 
+Two integration paths are implemented and runnable today: the
+[checkout-api real-world demo](../examples/checkout-api/README.md) and the
+[payments-gateway demo](../examples/payment-idempotency/README.md). Both use the
+TypeScript SDK for `guard` / `record`, the HMAC-signed generic ingest webhook
+for the incident, and the operator read endpoints for history. The
+[integration guide](INTEGRATION_GUIDE.md) gives the full rollout path for an
+existing team, including Node.js and Python examples and the Alertmanager relay.
+Slack and GitHub remain stubs as described below.
+
 ## What already exists (and can be reused)
 
 | Piece | Route / command | Notes |
@@ -18,6 +27,9 @@ makes them cheap to add later without changing the core.
 | Guard verdict | `POST /api/guard` | Returns `allow \| block \| stale \| escalate` plus evidence and alternatives. |
 | Record an outcome | `POST /api/outcome` | Real outcomes; the only thing that can ban or promote an action. |
 | Guard over MCP | MCP server (`guard_action`, `record_outcome`, `recommend_action`, `explain_verdict`) | Any MCP client, including a chat room agent. |
+| Checkout API demo | `npm run demo:checkout` | Real PostgreSQL leak, SDK + signed ingest + guard + outcome; see [REAL_WORLD_DEMO.md](REAL_WORLD_DEMO.md). |
+| Payment demo | `npm run demo:payment` | Real duplicate charges in PostgreSQL, same SDK + signed ingest + guard + outcome; see [PAYMENT_IDEMPOTENCY_DEMO.md](PAYMENT_IDEMPOTENCY_DEMO.md). |
+| Console walkthrough | **Real incidents** console tab | Replays the saved checkout and payment experiment reports; labelled recorded, no live calls. |
 | Weekly digest text | `POST /api/digest/slack` | Dry run today; the exact text is ready to send once a webhook is configured. |
 
 ## Slack app (not built)
@@ -60,7 +72,10 @@ for signature verification and a read-only `GITHUB_TOKEN` for commenting.
 ## Alertmanager / PagerDuty ingest
 
 Already covered by the base plan (P1-2) and is separate from this stub: it is
-about *ingesting* incidents, not commenting on them.
+about *ingesting* incidents, not commenting on them. An ingest records the
+incident and returns a recommendation. It does **not** write a synthetic outcome
+into verified memory; only `POST /api/outcome` can ban or promote an action. The
+checkout demo uses this route with the generic template.
 
 ## Why these are stubs
 

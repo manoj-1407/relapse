@@ -51,6 +51,7 @@ const SIGNATURE_HINTS: { id: string; re: RegExp }[] = [
   { id: 'hot-partition', re: /(hot shard|hot partition|shard skew|skewed)/i },
   { id: 'thread-deadlock', re: /(deadlock)/i },
   { id: 'dns-flap', re: /(servfail|dns flap|name resolution|resolving upstream|dns)/i },
+  { id: 'duplicate-charge', re: /(duplicate charge|charged twice|double.?charg|same idempotency key)/i },
 ];
 
 function asRecord(value: unknown): Record<string, unknown> {

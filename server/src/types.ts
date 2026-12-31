@@ -229,6 +229,8 @@ export interface ScenarioRun {
   story: string;
   off: { results: IncidentResult[]; metrics: Metrics; series: SeriesPoint[] };
   on: { results: IncidentResult[]; metrics: Metrics; series: SeriesPoint[] };
+  /** Bank the memory-backed timeline wrote to (used to reflect on this run). */
+  bank?: string;
   generatedAt: string;
 }
 

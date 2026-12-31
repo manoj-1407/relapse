@@ -126,4 +126,29 @@ describe('POST /api/ingest/:source', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().samples.length).toBe(3);
   });
+
+  it('records incident history without inventing verified outcomes', async () => {
+    const ingest = await app.inject({
+      method: 'POST',
+      url: '/api/ingest/generic',
+      payload: { serviceId: 'checkout-api', signatureId: 'db-pool-exhaustion', version: 'v2', symptom: 'connection pool exhausted' },
+    });
+    expect(ingest.statusCode).toBe(200);
+    const rawCookie = ingest.headers['set-cookie'];
+    const cookie = (Array.isArray(rawCookie) ? rawCookie[0] : rawCookie)?.split(';')[0] ?? '';
+    const session = await app.inject({ method: 'GET', url: '/api/session', headers: { cookie } });
+    expect(session.statusCode).toBe(200);
+    expect(session.json().results).toHaveLength(1);
+    // The simulator answer for this alert is not evidence: a guard call on the
+    // same sandbox must not see a verified failure from the ingest itself.
+    const guard = await app.inject({
+      method: 'POST',
+      url: '/api/guard',
+      headers: { cookie },
+      payload: { domain: 'sre', subject: 'checkout-api', context: { version: 'v2', signature: 'db-pool-exhaustion', env: 'nonprod' }, proposedAction: 'restart_pods' },
+    });
+    expect(guard.statusCode).toBe(200);
+    expect(guard.json().verdict).toBe('allow');
+    expect(guard.json().evidence.filter((entry: { class: string }) => entry.class === 'verified')).toHaveLength(0);
+  });
 });

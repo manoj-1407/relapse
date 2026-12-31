@@ -17,7 +17,7 @@ This is a different failure type, a different service and a different fix from t
   - The fixed handler keeps one charge per idempotency key, removes existing duplicates, enforces a unique index, and sends the client key to the processor so the authorization is reused.
   - The processor is a small local class with its own table. The first attempt per order authorizes the charge and then times out; later attempts return the stored authorization.
 - **`examples/payment-idempotency/run.mjs`** — runs three incidents (Monday, Friday, two weeks later) through a stateless baseline and through Relapse, using the shipped `@relapse/guard` SDK, the HMAC-signed generic ingest webhook, and the operator read endpoints.
-- **Catalog** — adds the `duplicate-charge` failure signature for `payments-gateway` and one ingest hint for "duplicate charge" / "charged twice". This is the reason the live run needs a deploy: production commit `737da6b` does not have this signature yet.
+- **Catalog** — adds the `duplicate-charge` failure signature for `payments-gateway` and one ingest hint for "duplicate charge" / "charged twice". Production commit `5006f47` includes this signature.
 
 Run it:
 
@@ -66,13 +66,30 @@ Scripted arm wall clock: 316 ms stateless vs 774 ms Relapse. These are offline, 
 
 ### Live run
 
-The live run is **not done yet**. Production commit `737da6b` does not know the `duplicate-charge` signature, so `POST /api/ingest/generic` returns 422. After this branch is merged and deployed:
+Report: [experiments/payment-demo-2026-12-31-live.json](experiments/payment-demo-2026-12-31-live.json). Target: `https://relapse-k19v.onrender.com` on production commit `5006f47`, public-demo visitor sandbox, Hindsight + Gemini (`gemini-3.5-flash-lite`), PostgreSQL offline (`databaseOnline: false`). The isolated payment service and its PostgreSQL are local; the Relapse decisions, guard, ingest and outcomes come from the live API.
+
+**17/17 checks passed.**
+
+| Metric (3 incidents) | Stateless assistant | Relapse |
+| --- | --- | --- |
+| Failed remediation attempts | 3 | 1 |
+| Repeated unsuccessful remediations | 2 | **0** (2 restarts blocked by Agent Guard) |
+| Permanently resolved incidents | 0 | **2** |
+| Root cause fixed | no | yes (verified twice) |
+
+| Operation | Calls | Median | p95 | Worst |
+| --- | --- | --- | --- | --- |
+| `POST /api/guard` | 7 | 744 ms | 1460 ms | 1460 ms |
+| `POST /api/ingest/generic` | 3 | 4465 ms | 4596 ms | 4596 ms |
+| `POST /api/outcome` | 3 | 4119 ms | 4680 ms | 4680 ms |
+
+Live latency includes real Gemini calls and Hindsight retain/recall. Scripted arm wall clock: 0.3 s stateless vs 29.6 s Relapse. These are scripted action loops, not human diagnosis time and not production service latency.
 
 ```bash
-npm run demo:payment -- --base https://relapse-k19v.onrender.com --report docs/experiments/payment-demo-<date>-live.json
+npm run demo:payment -- --base https://relapse-k19v.onrender.com --report docs/experiments/payment-demo-2026-12-31-live.json
 ```
 
-The console prefers the newest live report when one exists.
+The console prefers the newest live report when one exists. The live report is committed in the follow-up commit; the deployed console shows it after the next deploy.
 
 ## What this proves and what it does not
 

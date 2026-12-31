@@ -49,7 +49,7 @@ Environment variables:
 | `DEMO_PG_PORT` | Embedded PostgreSQL port (default `55442`). |
 | `DEMO_RELAPSE_PORT` | Ephemeral Relapse API port (default `8789`). |
 
-The live run needs the `duplicate-charge` signature in the deployed catalog. Production commit `737da6b` predates it, so the live run returns 422 until this branch is merged and deployed.
+The live run passed 17/17 checks on production commit `5006f47` (Hindsight + Gemini, public-demo sandbox). Report: `docs/experiments/payment-demo-2026-12-31-live.json`.
 
 ## What is inside
 

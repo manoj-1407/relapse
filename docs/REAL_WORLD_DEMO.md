@@ -55,7 +55,7 @@ Two runs on 2026-12-31, same runner, 17 checks each:
 | Run | Relapse target | Memory | Model | PostgreSQL | Result |
 | --- | --- | --- | --- | --- | --- |
 | Local | Ephemeral API on `127.0.0.1:8787`, operator login | Offline deterministic adapter | Heuristic | Embedded cluster, real | **17/17 checks passed** |
-| Live | `https://relapse-k19v.onrender.com`, public-demo visitor sandbox (production commit `737da6b`) | Hindsight (live) | Gemini (`gemini-3.5-flash-lite`) | Embedded cluster, real | **17/17 checks passed** |
+| Live | `https://relapse-k19v.onrender.com`, public-demo visitor sandbox (production commit `5006f47`) | Hindsight (live) | Gemini (`gemini-3.5-flash-lite`) | Embedded cluster, real | **17/17 checks passed** |
 
 Full JSON reports: [local](experiments/checkout-demo-2026-12-31-local.json), [live](experiments/checkout-demo-2026-12-31-live.json).
 
@@ -74,20 +74,20 @@ Full JSON reports: [local](experiments/checkout-demo-2026-12-31-local.json), [li
 | Operation | Run | Calls | Median | p95 | Worst |
 | --- | --- | --- | --- | --- | --- |
 | `POST /api/guard` | Local | 7 | 3 ms | 25 ms | 25 ms |
-| `POST /api/guard` | Live | 7 | 1197 ms | 3777 ms | 3777 ms |
+| `POST /api/guard` | Live | 7 | 1067 ms | 1715 ms | 1715 ms |
 | `POST /api/ingest/generic` | Local | 3 | 7 ms | 10 ms | 10 ms |
-| `POST /api/ingest/generic` | Live | 3 | 10067 ms | 14126 ms | 14126 ms |
+| `POST /api/ingest/generic` | Live | 3 | 2689 ms | 3371 ms | 3371 ms |
 | `POST /api/outcome` | Local | 3 | 2 ms | 9 ms | 9 ms |
-| `POST /api/outcome` | Live | 3 | 4181 ms | 4582 ms | 4582 ms |
+| `POST /api/outcome` | Live | 3 | 3720 ms | 3735 ms | 3735 ms |
 
-Scripted arm wall clock: local 9.4 s stateless vs 8.8 s Relapse; live 9.3 s stateless vs 62.1 s Relapse. Live ingest includes real Gemini calls and Hindsight retain; guard includes Hindsight recall. The live number is the real integration cost of the memory loop, not a speed advantage. These are scripted action loops, not measurements of human diagnosis time.
+Scripted arm wall clock: live 9.2 s stateless vs 34.7 s Relapse (measured on 2026-12-31 on commit `5006f47`). Live ingest includes real Gemini calls and Hindsight retain; guard includes Hindsight recall. The live number is the real integration cost of the memory loop, not a speed advantage. These are scripted action loops, not measurements of human diagnosis time.
 
 ### What this evaluation does and does not show
 
 - It shows that on the same reproduced incident sequence, a stateless "restart first" policy repeats a failed remediation twice and never fixes the cause, while Relapse blocks the repeated restart, uses the recorded failure to change the next action, and directs the worker to a verified fix.
 - It shows that the integration works with the real SDK, the signed webhook and the live Hindsight + Gemini deployment.
 - It does **not** measure human engineers. It does **not** prove a reduction in real investigation time or real operator intervention with a customer. The scripted run's wall clock is extra context, not evidence of labour savings.
-- It is one failure class, 3 incidents, one machine. The live run used production commit `737da6b` (public demo, no operator login, PostgreSQL offline).
+- It is one failure class, 3 incidents, one machine. The live run used production commit `5006f47` (public demo, no operator login, PostgreSQL offline with `database.errorCode: "schema"`).
 
 ## Defect found and fixed while building the demo
 
@@ -95,7 +95,7 @@ The first run failed 3 of 17 checks. `POST /api/ingest/:source` reused the incid
 
 Fix in this branch: an ingest now records the incident history and returns the recommendation, but passes `persistOutcome = false` to `runIncident`, so it does not write a synthetic outcome. Only a real result sent to `POST /api/outcome` can ban or promote an action. Regression test: `server/test/ingest.test.ts` ("records incident history without inventing verified outcomes"). The `/api/incident` simulator still records simulated outcomes inside the caller's sandbox, as before.
 
-The live run passed because the live model chose `kill_long_transactions`, which the catalog marks as working on v2, so no false failure entered the ledger. The fix is still needed for real alerts on other payloads and is not on the live deployment yet (`737da6b`). It needs a normal merge and deploy.
+The live run passed because the live model chose `kill_long_transactions`, which the catalog marks as working on v2, so no false failure entered the ledger. The fix is now live in production commit `5006f47`.
 
 ## Connect an existing application
 
@@ -204,7 +204,7 @@ This is the narrow claim. Whether teams pay for it is still unproven; the next s
 
 **What if the model suggests a different fix?** Guard is independent of the model. It blocks any action with a verified failure and lists actions verified to work. In the live run, the catalog model suggested `kill_long_transactions`; the worker still guarded and recorded its own real action.
 
-**What happens when PostgreSQL is offline?** In the live run the guard still worked from Hindsight and in-process memory, but durable incident history was unavailable (`database.online: false`). Persistence across restarts remains blocked on the production database provisioning described in [HUMAN_TODO.md](HUMAN_TODO.md).
+**What happens when PostgreSQL is offline?** In the live run the guard still worked from Hindsight and in-process memory, but durable incident history was unavailable (`database.online: false`). Production now reports `database.errorCode: "schema"`: PostgreSQL is reachable, but the schema migrations are not applied. Persistence across restarts stays blocked until a migration-role connection runs `npm run migrate` (steps in [HUMAN_TODO.md](HUMAN_TODO.md)).
 
 ## Console walkthrough and browser verification
 
@@ -218,14 +218,22 @@ The operator console has a **Real incidents** tab (`web/src/components/console/R
 
 It makes no live calls and does not claim human time savings.
 
-Browser check on a local build (`PORT=3000`, offline memory, built `web/dist`):
+Local build check (`PORT=3000`, offline memory, built `web/dist`):
 
 - the tab rendered the checkout case from `checkout-demo-2026-12-31-live.json` and the payment case from `payment-demo-2026-12-31-local.json`;
 - the walkthrough advanced to the saved evidence for both cases;
 - screenshots: [checkout](screenshots/real-incidents-checkout.png), [payment](screenshots/real-incidents-payment.png);
 - Watch Story (Judge tour) was rechecked in the same browser: recorded mode showed all five recorded steps with the `Recorded` banner and no live calls; live mode ran all five steps offline (first result in about 1 s, final Live proof at 5/5) with no error or skip ([screenshot](screenshots/watch-story-live-proof.png)).
 
-This verifies the local build, not the production deployment. PR #43 is still open and not deployed.
+Production browser check on `https://relapse-k19v.onrender.com/console` (commit `5006f47`, 2026-12-31):
+
+- the **Real incidents** tab loaded and showed both cases as PASS;
+- the checkout case showed `checkout-demo-2026-12-31-live.json` (17/17) with target `Hindsight (live) · Gemini (live) · public demo visitor sandbox`;
+- the payment case showed `payment-demo-2026-12-31-local.json` (17/17) at this check. The new `payment-demo-2026-12-31-live.json` report is in the follow-up commit and appears after the next deploy;
+- screenshots: [checkout production](screenshots/real-incidents-live-production.png), [payment production](screenshots/real-incidents-payment-live-production.png);
+- Watch Story (`/console?tour=1`) ran against the live API and reached `5 / 5` with the Live proof step showing `Hindsight (live)`. A reload produced one 404 for an old scenario job; the tour started a new job and finished. Console error log had that one 404 only ([screenshot](screenshots/watch-story-live-production.png)).
+
+PostgreSQL durability is still blocked: `/api/ready` returns 503 and `/api/config` reports `database.errorCode: "schema"`.
 
 ## Reproduce
 
@@ -234,6 +242,7 @@ npm ci
 npm run demo:checkout -- --report docs/experiments/checkout-demo-2026-12-31-local.json
 npm run demo:checkout -- --base https://relapse-k19v.onrender.com --report docs/experiments/checkout-demo-2026-12-31-live.json
 npm run demo:payment -- --report docs/experiments/payment-demo-2026-12-31-local.json
+npm run demo:payment -- --base https://relapse-k19v.onrender.com --report docs/experiments/payment-demo-2026-12-31-live.json
 ```
 
-The live checkout run writes to a fresh public-demo visitor sandbox. It needs no credentials and does not touch the operator account. The payment live run needs the new `duplicate-charge` signature from this branch; it is documented in [PAYMENT_IDEMPOTENCY_DEMO.md](PAYMENT_IDEMPOTENCY_DEMO.md).
+Each live run writes to a fresh public-demo visitor sandbox. It needs no credentials and does not touch the operator account. Both live runs passed 17/17 checks on production commit `5006f47`.

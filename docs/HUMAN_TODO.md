@@ -85,13 +85,13 @@ passed verify, postgres-schema, CodeQL, gitleaks, Lighthouse and docker (the
 verify job runs the Playwright e2e suite). The latest commit adds tour bank
 persistence across a reload.
 
-- [ ] **Merge and deploy PR #43** (`fix: recover PostgreSQL startup failures and scope tour reflect/proof to the run bank`). After deploy: check `/api/config` for `database.errorCode` (tells why the configured Render database fails) and whether `/api/ready` recovers when the database comes back.
-- [ ] **Re-capture the recorded walkthrough after PR #43 is live**: `RELAPSE_URL=https://relapse-k19v.onrender.com node scripts/capture-tour.mjs`, then commit the new `docs/experiments/tour-recording-<date>.json`. This replaces the zero-count Reflect/Proof values with the story's real retained memory.
+- [x] **Merge and deploy PR #43** (`fix: recover PostgreSQL startup failures and scope tour reflect/proof to the run bank`). Merged; Render deployed `5006f47`. `/api/config` now reports `database.errorCode: "schema"` and `/api/ready` stays 503 until migrations run.
+- [ ] **Re-capture the recorded walkthrough after PR #43 is live**: `RELAPSE_URL=https://relapse-k19v.onrender.com node scripts/capture-tour.mjs`, then commit the new `docs/experiments/tour-recording-<date>.json`. This replaces the zero-count Reflect/Proof values with the story's real retained memory. Live Watch Story was verified separately to 5/5.
 - [ ] **Run the Playwright e2e suite on a machine with browser libraries** (this workspace VM cannot launch Chromium: missing `libglib-2.0.so.0`, no root access).
 
 ## Follow-up on 2026-12-31 (real-world checkout demo)
 
-- [ ] **Merge and deploy** the ingest fix (an inbound alert must not write a synthetic verified outcome; only `POST /api/outcome` can ban or promote), the SDK `cookies` option, and the `examples/checkout-api` demo. After deploy, re-run `npm run demo:checkout -- --base https://relapse-k19v.onrender.com --report docs/experiments/checkout-demo-<date>-live.json` and confirm 17/17 checks on the new commit.
+- [x] **Merge and deploy** the ingest fix (an inbound alert must not write a synthetic verified outcome; only `POST /api/outcome` can ban or promote), the SDK `cookies` option, and the `examples/checkout-api` demo. Deployed in `5006f47`; live checkout re-run passed 17/17 checks (`docs/experiments/checkout-demo-2026-12-31-live.json`).
 - [ ] **Real-world validation**: find a design partner team that runs an alert stream and a real on-call workflow, connect the generic (or Alertmanager/PagerDuty) ingest and the guard loop to their service, and measure repeat-failure and resolution outcomes on their incidents. No customer has used Relapse yet; do not claim adoption before this.
 - [ ] **Production monitoring integration** (optional): the demo uses the generic webhook. A live Alertmanager/PagerDuty connection needs a header-capable relay (the ingest route expects `x-relapse-signature`) and a shared secret set in Render.
 - [ ] **Review the `env: 'prod'` path** with a real operator: the checkout demo runs with `env: 'nonprod'`; production actions escalate to the human approval queue by policy.
@@ -99,15 +99,13 @@ persistence across a reload.
 
 ## Follow-up on 2026-12-31 (console walkthrough, second scenario, CI)
 
-- [ ] **Merge and deploy the branch to `main`** (PR #43 is still open; this workspace has no GitHub merge credential). CI on `8dedad2` failed on two items now fixed in the branch: `npm audit` flagged `glob` 14.0.9 (now overridden to 15.0.20) and gitleaks flagged test hex literals copied into `examples/checkout-api/run.mjs` (now assembled at runtime). After the push, confirm verify, gitleaks and the new `e2e/real-incidents.spec.ts` are green, then merge and let Render deploy.
-- [ ] **After deploy, re-run both live demos and commit the reports:**
-      `npm run demo:checkout -- --base https://relapse-k19v.onrender.com --report docs/experiments/checkout-demo-<date>-live.json` and
-      `npm run demo:payment -- --base https://relapse-k19v.onrender.com --report docs/experiments/payment-demo-<date>-live.json`.
-      The payment live run fails with 422 on `737da6b` because the production catalog does not know the `duplicate-charge` signature yet; it should pass after deploy. Confirm the **Real incidents** console tab shows the new reports and both PASS.
+- [x] **Merge and deploy the branch to `main`**: PR #43 merged; CI on `f12664c` passed all 7 checks (verify, gitleaks, postgres-schema, docker, CodeQL, Lighthouse, Analyze). Render deployed `5006f47` on 2026-12-31.
+- [x] **Re-run both live demos and commit the reports:** checkout and payment both passed 17/17 checks against `https://relapse-k19v.onrender.com` (Hindsight + Gemini, public-demo sandbox, PostgreSQL offline). Reports: `docs/experiments/checkout-demo-2026-12-31-live.json`, `docs/experiments/payment-demo-2026-12-31-live.json`.
+- [ ] **Production PostgreSQL schema is not initialized:** `/api/ready` 503; `/api/config` reports `database.configured: true`, `enabled: true`, `online: false`, `errorCode: "schema"`. Logs say to run the migration command with a migration-role connection. No `DATABASE_MIGRATION_URL` is available here. Run `npm run migrate` with the migration-role URL (see [RUNBOOK.md](RUNBOOK.md)), then check `/api/ready` 200. Also confirm `DATABASE_URL` uses a non-owner, non-superuser runtime login with `relapse_app` membership; otherwise the next error will be the role check.
 - [ ] **After deploy, re-capture the recorded Watch Story** (`RELAPSE_URL=https://relapse-k19v.onrender.com node scripts/capture-tour.mjs`) and commit `docs/experiments/tour-recording-<date>.json`.
-- [ ] **Production PostgreSQL is still offline** (`/api/ready` 503, `database.online: false`). No Render/Database credential is available here. This blocks durable sessions, approvals, audit and incident history after restart.
+- [x] **Production browser check on `5006f47`:** **Real incidents** tab loaded both cases as PASS; checkout showed the live report, payment showed the local report at this check (the new live payment report appears after the next deploy). Watch Story `/console?tour=1` ran against the live API to 5/5 with `Hindsight (live)` at Live proof; one 404 for an expired scenario job after reload, then a new job finished. Screenshots: `docs/screenshots/real-incidents-live-production.png`, `real-incidents-payment-live-production.png`, `watch-story-live-production.png`.
 - [ ] **Real design partner for validation:** no customer has used Relapse. Use the [integration guide](INTEGRATION_GUIDE.md) to connect one team's alert stream and guard loop, then measure repeat failures and verified resolution time on their incidents. Do not claim adoption or human time savings before this.
-- Local verification for this follow-up: `npm run demo:payment` 17/17 checks (offline memory + embedded PostgreSQL); `npm run demo:checkout` re-run; full server tests, typecheck, build, smoke, benchmark and audit (0 vulnerabilities); local browser check of the **Real incidents** tab (both cases) and of Watch Story recorded (5/5) and live offline (5/5). Screenshots: `docs/screenshots/real-incidents-checkout.png`, `real-incidents-payment.png`, `watch-story-live-proof.png`. PR #43 is not merged or deployed yet.
+- Local verification for this follow-up: `npm run demo:payment` 17/17 checks (offline memory + embedded PostgreSQL); `npm run demo:checkout` re-run; full server tests, typecheck, build, smoke, benchmark and audit (0 vulnerabilities); local browser check of the **Real incidents** tab (both cases) and of Watch Story recorded (5/5) and live offline (5/5). Screenshots: `docs/screenshots/real-incidents-checkout.png`, `real-incidents-payment.png`, `watch-story-live-proof.png`.
 
 ## Completed by the coding agent (this session)
 
@@ -178,5 +176,6 @@ persistence across a reload.
 - [x] Route audit: 43 routes × 2 widths (86 visits), no page errors, no horizontal scroll, every route has content; unknown path shows 404
 - [x] Preload audit: idle/hover/focus loads only `/assets/*` chunks, no API calls; auth/session never cached; auth transitions clear the GET cache
 - [x] Demo endpoint audit recorded in `docs/demo-architecture.md`; every simulated execution carries `simulated: true` or is labelled in the UI
-- [ ] Production deployment: provision PostgreSQL, apply migrations 001–006, set `DATABASE_URL` / `DATABASE_MIGRATION_URL`, redeploy, verify restart persistence, live Hindsight/Gemini, production approvals/audit/timelines
-- [ ] Push branch, open/merge PR, production screenshots and final demo recording after deployment
+- [ ] Production deployment: provision PostgreSQL, apply migrations 001–006, set `DATABASE_URL` / `DATABASE_MIGRATION_URL`, redeploy, verify restart persistence, live Hindsight/Gemini, production approvals/audit/timelines (deployed `5006f47`; PostgreSQL schema still not initialized)
+- [x] Push branch, open/merge PR, production screenshots (PR #43 merged; live production screenshots saved)
+- [ ] Final product demonstration video after PostgreSQL migration

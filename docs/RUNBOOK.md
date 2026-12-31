@@ -97,9 +97,11 @@ Every non-ideal state must be visible, never a blank error. If you see a label, 
 
 ## Production release sequence (PostgreSQL activation)
 
-The live Render service currently runs an older build where PostgreSQL is
-`configured: true, enabled: false`. This branch enables PostgreSQL automatically
-when `DATABASE_URL` is set, so apply migrations **before** deploying it.
+The live Render service runs commit `5006f47`. PostgreSQL is
+`configured: true, enabled: true, online: false` with `errorCode: "schema"`:
+the runtime reaches PostgreSQL, but `schema_migrations` is missing. Apply
+migrations with the migration-role connection using the steps below, then
+confirm `/api/ready` returns 200.
 
 1. **Provision the database and roles** exactly as described in
    `docs/postgres-rollout.md` (migration owner, `relapse_app` grant, restricted

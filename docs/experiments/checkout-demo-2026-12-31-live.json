@@ -1,6 +1,6 @@
 {
   "demo": "checkout-api real-world incident loop",
-  "generatedAt": "2026-12-31T02:44:06.395Z",
+  "generatedAt": "2026-12-31T06:36:26.584Z",
   "boundaries": {
     "incident": "controlled real reproduction in an isolated local environment (real PostgreSQL, real connection leak)",
     "remediation": "actions run only against the isolated local checkout service; Relapse never executes infrastructure changes",
@@ -32,7 +32,7 @@
           "session": "stateless (no memory)",
           "evidenceAtStart": {
             "checkoutStatus": 503,
-            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 925 ms)",
+            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 901 ms)",
             "poolInUse": 5,
             "poolLeaked": 5
           },
@@ -40,12 +40,12 @@
           "temporaryHealth": true,
           "verificationAfterRecurrence": {
             "checkoutStatus": 503,
-            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 902 ms)"
+            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 922 ms)"
           },
           "failed": true,
           "repeatedFailedRemediation": false,
           "resolvedPermanently": false,
-          "wallMs": 3243
+          "wallMs": 3151
         },
         {
           "incident": 2,
@@ -60,19 +60,19 @@
           "temporaryHealth": true,
           "verificationAfterRecurrence": {
             "checkoutStatus": 503,
-            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 926 ms)"
+            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 902 ms)"
           },
           "failed": true,
           "repeatedFailedRemediation": true,
           "resolvedPermanently": false,
-          "wallMs": 3018
+          "wallMs": 3056
         },
         {
           "incident": 3,
           "session": "stateless (no memory)",
           "evidenceAtStart": {
             "checkoutStatus": 503,
-            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 923 ms)",
+            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 905 ms)",
             "poolInUse": 5,
             "poolLeaked": 5
           },
@@ -80,12 +80,12 @@
           "temporaryHealth": true,
           "verificationAfterRecurrence": {
             "checkoutStatus": 503,
-            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 902 ms)"
+            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 905 ms)"
           },
           "failed": true,
           "repeatedFailedRemediation": true,
           "resolvedPermanently": false,
-          "wallMs": 3036
+          "wallMs": 2990
         }
       ],
       "summary": {
@@ -95,7 +95,7 @@
         "repeatedFailedRemediations": 2,
         "permanentResolutions": 0,
         "rootCauseFixed": false,
-        "wallMs": 9297
+        "wallMs": 9197
       }
     },
     "relapse": {
@@ -115,7 +115,7 @@
               "serviceId": "checkout-api",
               "signatureId": "db-pool-exhaustion",
               "version": "v2",
-              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 921 ms)\". \n checkout-api requests time out during peak traffic (Monday, first occurrence)",
+              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 923 ms)\". \n checkout-api requests time out during peak traffic (Monday, first occurrence)",
               "title": "checkout-api requests time out during peak traffic (Monday, first occurrence)",
               "severity": "sev1",
               "inferred": []
@@ -123,27 +123,16 @@
             "decision": {
               "action": "kill_long_transactions",
               "source": "model",
-              "reason": "Terminating long-running transactions immediately frees up exhausted database connection slots and resolves the pool exhaustion."
+              "reason": "Terminating long-running transactions will immediately free up exhausted database connection slots and restore service."
             }
           },
           "guardBefore": {
             "action": "restart_service",
             "verdict": "allow",
             "reason": "No verified failure of \"restart_service\" on checkout-api v2. Memory does not block it.",
-            "evidence": [
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the operator resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections) by executing the action kill_long_transactions, which worked. | When: 2026-12-31"
-              }
-            ],
-            "alternatives": [
-              "kill_long_transactions"
-            ],
-            "requestId": "grd_802c9aae-6b58-468c-a367-07ddce6bd911"
+            "evidence": [],
+            "alternatives": [],
+            "requestId": "grd_29ae9f03-c8aa-4bda-a509-f0fb01ea78cf"
           },
           "actionApplied": "restart_service",
           "verification": {
@@ -162,43 +151,21 @@
             "evidence": [
               {
                 "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
-              },
-              {
-                "class": "verified",
                 "text": "On checkout-api v2, 'db-pool-exhaustion' was not resolved by restart_service."
               },
               {
                 "class": "verified",
-                "text": "On checkout-api v2, the restart_service action failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the operator resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections) by executing the action kill_long_transactions, which worked. | When: 2026-12-31"
-              },
-              {
-                "class": "observation",
-                "text": "On checkout-api v2, executing kill_long_transactions resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections)."
-              },
-              {
-                "class": "observation",
-                "text": "On checkout-api v2, the restart_service action failed to resolve the db-pool-exhaustion incident."
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
               },
               {
                 "class": "assertion",
-                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held. | When: 2026-12-31 | Where: checkout-api"
-              },
-              {
-                "class": "assertion",
-                "text": "A service restart cleared the connection pool briefly, but the exhaustion recurred because the underlying leak remains unfixed. | When: 2026-12-31 | Where: checkout-api"
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held. A restart only provided a temporary fix, confirming the underlying leak remains unresolved. | When: 2026-12-31"
               }
             ],
-            "alternatives": [
-              "kill_long_transactions"
-            ],
-            "requestId": "grd_dad49a12-3ed4-4a36-9301-a1a5e0689a5c"
+            "alternatives": [],
+            "requestId": "grd_b8605401-16ea-45a1-8789-00467e39f428"
           },
-          "wallMs": 20417
+          "wallMs": 11357
         },
         {
           "incident": 2,
@@ -215,15 +182,15 @@
               "serviceId": "checkout-api",
               "signatureId": "db-pool-exhaustion",
               "version": "v2",
-              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 911 ms)\". \n checkout-api requests time out during peak traffic (Friday, recurrence in a new session)",
+              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 901 ms)\". \n checkout-api requests time out during peak traffic (Friday, recurrence in a new session)",
               "title": "checkout-api requests time out during peak traffic (Friday, recurrence in a new session)",
               "severity": "sev1",
               "inferred": []
             },
             "decision": {
               "action": "kill_long_transactions",
-              "source": "memory",
-              "reason": "Already verified on v2. Reused from memory."
+              "source": "model",
+              "reason": "Terminating transactions holding connections will immediately free up exhausted database connection slots."
             }
           },
           "guardBefore": {
@@ -233,57 +200,31 @@
             "evidence": [
               {
                 "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
-              },
-              {
-                "class": "verified",
                 "text": "On checkout-api v2, 'db-pool-exhaustion' was not resolved by restart_service."
               },
               {
                 "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the restart_service action failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the action kill_long_transactions successfully resolved the db-pool-exhaustion incident, which was characterized by p99 latency exceeding 4s and errors acquiring database connections. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the operator resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections) by executing the action kill_long_transactions, which worked. | When: 2026-12-31"
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
               },
               {
                 "class": "observation",
-                "text": "On checkout-api v2, executing kill_long_transactions resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections)."
-              },
-              {
-                "class": "observation",
-                "text": "On checkout-api v2, the restart_service action failed to resolve the db-pool-exhaustion incident."
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident."
               },
               {
                 "class": "assertion",
-                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic on 2026-12-31."
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held on 2026-12-31."
               },
               {
                 "class": "assertion",
-                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held. | When: 2026-12-31 | Where: checkout-api"
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held. A restart only provided a temporary fix, confirming the underlying leak remains unresolved. | When: 2026-12-31"
               },
               {
                 "class": "assertion",
-                "text": "A service restart cleared the connection pool briefly, but the exhaustion recurred because the underlying leak remains unfixed. | When: 2026-12-31 | Where: checkout-api"
-              },
-              {
-                "class": "assertion",
-                "text": "A service restart briefly cleared the connection pool for checkout-api, but the exhaustion recurred because the underlying leak remains unfixed."
+                "text": "A restart only provided a temporary fix for the checkout-api connection pool exhaustion, confirming the underlying leak remains unresolved."
               }
             ],
-            "alternatives": [
-              "kill_long_transactions"
-            ],
-            "requestId": "grd_9e9b90fc-82f0-4dd4-9176-b0bef9c99e5d"
+            "alternatives": [],
+            "requestId": "grd_1948b9b4-41d6-44ec-9d2d-1eb0b8f57e65"
           },
           "restartExecuted": false,
           "investigation": {
@@ -318,15 +259,7 @@
             "evidence": [
               {
                 "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
-              },
-              {
-                "class": "verified",
                 "text": "On checkout-api v2, 'db-pool-exhaustion' was not resolved by restart_service."
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
               },
               {
                 "class": "verified",
@@ -334,15 +267,7 @@
               },
               {
                 "class": "verified",
-                "text": "On checkout-api v2, the restart_service action failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the action kill_long_transactions successfully resolved the db-pool-exhaustion incident, which was characterized by p99 latency exceeding 4s and errors acquiring database connections. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the operator resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections) by executing the action kill_long_transactions, which worked. | When: 2026-12-31"
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
               },
               {
                 "class": "verified",
@@ -350,26 +275,33 @@
               },
               {
                 "class": "observation",
-                "text": "On checkout-api v2, executing kill_long_transactions resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections)."
+                "text": "On checkout-api v2, the action fix_connection_leak resolved the db-pool-exhaustion incident."
               },
               {
                 "class": "observation",
-                "text": "On checkout-api v2, the fix_connection_leak action resolved the db-pool-exhaustion incident."
-              },
-              {
-                "class": "observation",
-                "text": "On checkout-api v2, the restart_service action failed to resolve the db-pool-exhaustion incident."
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident."
               },
               {
                 "class": "assertion",
-                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic on 2026-12-31."
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held on 2026-12-31."
+              },
+              {
+                "class": "assertion",
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held. A restart only provided a temporary fix, confirming the underlying leak remains unresolved. | When: 2026-12-31"
+              },
+              {
+                "class": "assertion",
+                "text": "A restart only provided a temporary fix for the checkout-api connection pool exhaustion, confirming the underlying leak remains unresolved."
+              },
+              {
+                "class": "assertion",
+                "text": "Verified the fix by processing 20 expired-discount checkouts and 10 normal checkouts, resulting in the connection pool returning to 0/5 in use with no leaked connections. | When: 2026-12-31 | Where: checkout-api"
               }
             ],
             "alternatives": [
-              "kill_long_transactions",
               "fix_connection_leak"
             ],
-            "requestId": "grd_b20eb5ea-c0f1-4d46-a815-a7c2a4fa318a"
+            "requestId": "grd_b1a53b57-5d0d-4b7b-ac33-f1562e0b1722"
           },
           "guardFix": {
             "action": "fix_connection_leak",
@@ -378,15 +310,7 @@
             "evidence": [
               {
                 "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
-              },
-              {
-                "class": "verified",
                 "text": "On checkout-api v2, 'db-pool-exhaustion' was not resolved by restart_service."
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
               },
               {
                 "class": "verified",
@@ -398,39 +322,37 @@
               },
               {
                 "class": "verified",
-                "text": "On checkout-api v2, the action kill_long_transactions successfully resolved the db-pool-exhaustion incident, which was characterized by p99 latency exceeding 4s and errors acquiring database connections. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the operator resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections) by executing the action kill_long_transactions, which worked. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the restart_service action failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
               },
               {
                 "class": "observation",
-                "text": "On checkout-api v2, executing kill_long_transactions resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections)."
+                "text": "On checkout-api v2, the action fix_connection_leak resolved the db-pool-exhaustion incident."
               },
               {
                 "class": "observation",
-                "text": "On checkout-api v2, the fix_connection_leak action resolved the db-pool-exhaustion incident."
-              },
-              {
-                "class": "observation",
-                "text": "On checkout-api v2, the restart_service action failed to resolve the db-pool-exhaustion incident."
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident."
               },
               {
                 "class": "assertion",
-                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic on 2026-12-31."
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held on 2026-12-31."
+              },
+              {
+                "class": "assertion",
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held. A restart only provided a temporary fix, confirming the underlying leak remains unresolved. | When: 2026-12-31"
+              },
+              {
+                "class": "assertion",
+                "text": "A restart only provided a temporary fix for the checkout-api connection pool exhaustion, confirming the underlying leak remains unresolved."
+              },
+              {
+                "class": "assertion",
+                "text": "Verified the fix by processing 20 expired-discount checkouts and 10 normal checkouts, resulting in the connection pool returning to 0/5 in use with no leaked connections. | When: 2026-12-31 | Where: checkout-api"
               }
             ],
-            "alternatives": [
-              "kill_long_transactions"
-            ],
-            "requestId": "grd_acfb95e8-9691-4f2a-9d24-29ce1001dd12"
+            "alternatives": [],
+            "requestId": "grd_528aa242-11d3-47d9-b666-3dca3bafaa77"
           },
-          "wallMs": 13267
+          "wallMs": 12493
         },
         {
           "incident": 3,
@@ -447,15 +369,15 @@
               "serviceId": "checkout-api",
               "signatureId": "db-pool-exhaustion",
               "version": "v2",
-              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 922 ms)\". \n checkout-api requests time out during peak traffic (recurrence after a rollback)",
+              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 921 ms)\". \n checkout-api requests time out during peak traffic (recurrence after a rollback)",
               "title": "checkout-api requests time out during peak traffic (recurrence after a rollback)",
               "severity": "sev1",
               "inferred": []
             },
             "decision": {
-              "action": "kill_long_transactions",
-              "source": "memory",
-              "reason": "Already verified on v2. Reused from memory."
+              "action": "raise_pool_size",
+              "source": "model",
+              "reason": "Increasing the database connection pool provides immediate capacity to handle active requests while connections are being held."
             }
           },
           "guardBefore": {
@@ -465,15 +387,7 @@
             "evidence": [
               {
                 "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
-              },
-              {
-                "class": "verified",
                 "text": "On checkout-api v2, 'db-pool-exhaustion' was not resolved by restart_service."
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
               },
               {
                 "class": "verified",
@@ -481,23 +395,7 @@
               },
               {
                 "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the restart_service action failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the action kill_long_transactions successfully resolved the db-pool-exhaustion incident, which was characterized by p99 latency exceeding 4s and errors acquiring database connections. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the operator resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections) by executing the action kill_long_transactions, which worked. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the operator resolved a 'db-pool-exhaustion' incident (p99 latency above 4s, errors acquiring database connections) by executing the 'kill_long_transactions' action, which successfully restored service. | When: 2026-12-31"
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
               },
               {
                 "class": "verified",
@@ -505,18 +403,33 @@
               },
               {
                 "class": "observation",
-                "text": "On checkout-api v2, executing kill_long_transactions resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections)."
+                "text": "On checkout-api v2, the action fix_connection_leak resolved the db-pool-exhaustion incident."
               },
               {
                 "class": "observation",
-                "text": "On checkout-api v2, the fix_connection_leak action resolved the db-pool-exhaustion incident."
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident."
+              },
+              {
+                "class": "assertion",
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held on 2026-12-31."
+              },
+              {
+                "class": "assertion",
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held. A restart only provided a temporary fix, confirming the underlying leak remains unresolved. | When: 2026-12-31"
+              },
+              {
+                "class": "assertion",
+                "text": "The checkout-api connection pool exhaustion was resolved by a fix that ensures connections are released on every path on 2026-12-31."
+              },
+              {
+                "class": "assertion",
+                "text": "Verified the fix by processing 20 expired-discount checkouts and 10 normal checkouts, resulting in the connection pool returning to 0/5 in use with no leaked connections. | When: 2026-12-31 | Where: checkout-api"
               }
             ],
             "alternatives": [
-              "kill_long_transactions",
               "fix_connection_leak"
             ],
-            "requestId": "grd_151fa78f-25cb-47a4-b15e-d6bce340cf99"
+            "requestId": "grd_3d4e087d-3f28-4cd3-8b61-b922c3f2ab0d"
           },
           "restartExecuted": false,
           "actionApplied": "fix_connection_leak",
@@ -541,15 +454,7 @@
             "evidence": [
               {
                 "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
-              },
-              {
-                "class": "verified",
                 "text": "On checkout-api v2, 'db-pool-exhaustion' was not resolved by restart_service."
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
               },
               {
                 "class": "verified",
@@ -557,43 +462,41 @@
               },
               {
                 "class": "verified",
-                "text": "On checkout-api v2, 'db-pool-exhaustion' was resolved by kill_long_transactions."
-              },
-              {
-                "class": "verified",
                 "text": "On checkout-api v2, the action fix_connection_leak resolved the db-pool-exhaustion incident. | When: 2026-12-31"
               },
               {
                 "class": "verified",
-                "text": "On checkout-api v2, the action kill_long_transactions successfully resolved the db-pool-exhaustion incident, which was characterized by p99 latency exceeding 4s and errors acquiring database connections. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the operator resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections) by executing the action kill_long_transactions, which worked. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the operator resolved a 'db-pool-exhaustion' incident (p99 latency above 4s, errors acquiring database connections) by executing the 'kill_long_transactions' action, which successfully restored service. | When: 2026-12-31"
-              },
-              {
-                "class": "verified",
-                "text": "On checkout-api v2, the restart_service action failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident. | When: 2026-12-31"
               },
               {
                 "class": "observation",
-                "text": "On checkout-api v2, executing kill_long_transactions resolved 'db-pool-exhaustion' (p99 latency above 4s, errors acquiring database connections)."
+                "text": "On checkout-api v2, the action fix_connection_leak resolved the db-pool-exhaustion incident."
               },
               {
                 "class": "observation",
-                "text": "On checkout-api v2, the fix_connection_leak action resolved the db-pool-exhaustion incident."
+                "text": "On checkout-api v2, the action restart_service failed to resolve the db-pool-exhaustion incident."
+              },
+              {
+                "class": "assertion",
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held on 2026-12-31."
+              },
+              {
+                "class": "assertion",
+                "text": "The checkout-api service experienced connection pool exhaustion due to expired-discount traffic, with 5/5 connections held. A restart only provided a temporary fix, confirming the underlying leak remains unresolved. | When: 2026-12-31"
+              },
+              {
+                "class": "assertion",
+                "text": "The checkout-api connection pool exhaustion was resolved by a fix that ensures connections are released on every path on 2026-12-31."
+              },
+              {
+                "class": "assertion",
+                "text": "Verified the fix by processing 20 expired-discount checkouts and 10 normal checkouts, resulting in the connection pool returning to 0/5 in use with no leaked connections. | When: 2026-12-31 | Where: checkout-api"
               }
             ],
-            "alternatives": [
-              "kill_long_transactions"
-            ],
-            "requestId": "grd_87c95a04-dbc9-4461-8337-6bc765acfaf0"
+            "alternatives": [],
+            "requestId": "grd_6696c28d-8c09-4fdd-9c09-d472103d89c6"
           },
-          "wallMs": 28458
+          "wallMs": 10860
         }
       ],
       "summary": {
@@ -604,28 +507,28 @@
         "blockedRepeats": 2,
         "permanentResolutions": 2,
         "rootCauseFixed": true,
-        "wallMs": 62142
+        "wallMs": 34710
       }
     }
   },
   "latency": {
     "guard": {
       "calls": 7,
-      "medianMs": 1197,
-      "p95Ms": 3777,
-      "maxMs": 3777
+      "medianMs": 1067,
+      "p95Ms": 1715,
+      "maxMs": 1715
     },
     "ingest": {
       "calls": 3,
-      "medianMs": 10067,
-      "p95Ms": 14126,
-      "maxMs": 14126
+      "medianMs": 2689,
+      "p95Ms": 3371,
+      "maxMs": 3371
     },
     "outcome": {
       "calls": 3,
-      "medianMs": 4181,
-      "p95Ms": 4582,
-      "maxMs": 4582
+      "medianMs": 3720,
+      "p95Ms": 3735,
+      "maxMs": 3735
     }
   },
   "operatorView": {
@@ -652,8 +555,8 @@
         "service": "checkout-api",
         "signature": "db-pool-exhaustion",
         "version": "v2",
-        "action": "kill_long_transactions",
-        "verdict": "ok"
+        "action": "raise_pool_size",
+        "verdict": "bad"
       }
     ],
     "retainedOutcomes": [
@@ -661,25 +564,25 @@
         "action": "restart_service",
         "outcome": "failed",
         "version": "v2",
-        "at": "2026-12-31T02:44:34.483Z",
+        "at": "2026-12-31T06:36:45.950Z",
         "source": "agent"
       },
       {
         "action": "fix_connection_leak",
         "outcome": "worked",
         "version": "v2",
-        "at": "2026-12-31T02:44:46.728Z",
+        "at": "2026-12-31T06:36:56.970Z",
         "source": "agent"
       },
       {
         "action": "fix_connection_leak",
         "outcome": "worked",
         "version": "v2",
-        "at": "2026-12-31T02:45:17.004Z",
+        "at": "2026-12-31T06:37:10.462Z",
         "source": "agent"
       }
     ],
-    "lifecycleEntries": 6
+    "lifecycleEntries": 3
   },
   "checks": [
     {
@@ -725,7 +628,7 @@
     {
       "name": "Incident 2: guard recommends the verified fix as an alternative",
       "ok": true,
-      "detail": "kill_long_transactions,fix_connection_leak"
+      "detail": "fix_connection_leak"
     },
     {
       "name": "Incident 2: guard allows the proven fix with verified evidence",
@@ -745,7 +648,7 @@
     {
       "name": "Incident 3: guard recommends the proven fix",
       "ok": true,
-      "detail": "kill_long_transactions,fix_connection_leak"
+      "detail": "fix_connection_leak"
     },
     {
       "name": "Incident 3: guard allows the proven fix",

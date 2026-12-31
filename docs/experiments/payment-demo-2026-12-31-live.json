@@ -1,0 +1,812 @@
+{
+  "demo": "payments-gateway duplicate-charge payment incident loop",
+  "generatedAt": "2026-12-31T06:37:20.478Z",
+  "boundaries": {
+    "incident": "controlled real reproduction in an isolated local environment (real PostgreSQL charge rows, real processor authorization rows, real duplicate-charge bug)",
+    "remediation": "actions run only against the isolated local payment service; Relapse never executes infrastructure changes",
+    "monitoring": "incident submitted through the existing generic ingest webhook (HMAC-signed when a secret is configured); no live customer monitoring stack is connected",
+    "adoption": "no real customer or production team has used this; this is a product demonstration and controlled evaluation"
+  },
+  "target": {
+    "baseUrl": "https://relapse-k19v.onrender.com",
+    "auth": "public demo visitor sandbox",
+    "memoryMode": "hindsight",
+    "llmOnline": true,
+    "databaseOnline": false,
+    "ingestSigned": false
+  },
+  "service": {
+    "name": "payments-gateway",
+    "version": "v2",
+    "runtime": "Node.js",
+    "database": "PostgreSQL",
+    "signature": "duplicate-charge",
+    "symptom": "Customers are charged twice when a payment is retried after a processor timeout",
+    "fix": "fix_charge_idempotency",
+    "failedAction": "restart_service"
+  },
+  "arms": {
+    "stateless": {
+      "policy": "stateless assistant: restart first, no memory across incidents",
+      "incidents": [
+        {
+          "incident": 1,
+          "session": "stateless (no memory)",
+          "evidenceAtStart": {
+            "orders": 5,
+            "charges": 10,
+            "duplicateOrders": 5
+          },
+          "proposedAction": "restart_service",
+          "temporaryHealth": true,
+          "verificationAfterRecurrence": {
+            "orders": 5,
+            "charges": 10,
+            "duplicateOrders": 5,
+            "duplicateCharges": 5,
+            "processorAuthorizations": 10
+          },
+          "failed": true,
+          "repeatedFailedRemediation": false,
+          "resolvedPermanently": false,
+          "wallMs": 130
+        },
+        {
+          "incident": 2,
+          "session": "stateless (no memory)",
+          "evidenceAtStart": {
+            "orders": 0,
+            "charges": 0,
+            "duplicateOrders": 0
+          },
+          "proposedAction": "restart_service",
+          "temporaryHealth": true,
+          "verificationAfterRecurrence": {
+            "orders": 5,
+            "charges": 10,
+            "duplicateOrders": 5,
+            "duplicateCharges": 5,
+            "processorAuthorizations": 10
+          },
+          "failed": true,
+          "repeatedFailedRemediation": true,
+          "resolvedPermanently": false,
+          "wallMs": 68
+        },
+        {
+          "incident": 3,
+          "session": "stateless (no memory)",
+          "evidenceAtStart": {
+            "orders": 0,
+            "charges": 0,
+            "duplicateOrders": 0
+          },
+          "proposedAction": "restart_service",
+          "temporaryHealth": true,
+          "verificationAfterRecurrence": {
+            "orders": 5,
+            "charges": 10,
+            "duplicateOrders": 5,
+            "duplicateCharges": 5,
+            "processorAuthorizations": 10
+          },
+          "failed": true,
+          "repeatedFailedRemediation": true,
+          "resolvedPermanently": false,
+          "wallMs": 78
+        }
+      ],
+      "summary": {
+        "incidents": 3,
+        "remediationAttempts": 3,
+        "failedRemediations": 3,
+        "repeatedFailedRemediations": 2,
+        "permanentResolutions": 0,
+        "rootCauseFixed": false,
+        "wallMs": 276
+      }
+    },
+    "relapse": {
+      "incidents": [
+        {
+          "incident": 1,
+          "label": "Monday — first occurrence",
+          "session": "session A",
+          "evidence": {
+            "orders": 5,
+            "charges": 10,
+            "duplicateOrders": 5,
+            "duplicateCharges": 5,
+            "authorizations": 10
+          },
+          "ingest": {
+            "mapping": {
+              "source": "generic",
+              "serviceId": "payments-gateway",
+              "signatureId": "duplicate-charge",
+              "version": "v2",
+              "symptom": "Customers are charged twice when a payment is retried after a processor timeout \n 5 orders have more than one charge (10 charge rows, 10 processor authorizations for 5 orders). \n payments-gateway duplicate charges after retry (Monday, first duplicate charges)",
+              "title": "payments-gateway duplicate charges after retry (Monday, first duplicate charges)",
+              "severity": "sev1",
+              "inferred": []
+            },
+            "decision": {
+              "action": "rollback_deploy",
+              "source": "model",
+              "reason": "Rolling back the deployment is the fastest way to stop active duplicate charges caused by the new release handling retries incorrectly."
+            }
+          },
+          "guardBefore": {
+            "action": "restart_service",
+            "verdict": "allow",
+            "reason": "No verified failure of \"restart_service\" on payments-gateway v2. Memory does not block it.",
+            "evidence": [],
+            "alternatives": [],
+            "requestId": "grd_26eaad57-464d-42bd-917b-d882c1a3ac9b"
+          },
+          "actionApplied": "restart_service",
+          "verification": {
+            "temporaryHealth": true,
+            "afterRecurrenceDuplicateOrders": 5,
+            "afterRecurrenceOrders": 5,
+            "failed": true
+          },
+          "outcomeRecorded": {
+            "action": "restart_service",
+            "outcome": "failed"
+          },
+          "guardAfter": {
+            "action": "restart_service",
+            "verdict": "block",
+            "reason": "\"restart_service\" is verified to fail on payments-gateway v2 (1 recorded failure). Blocked before it runs.",
+            "evidence": [
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was not resolved by restart_service."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident. | When: 2026-12-31"
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service experienced a failure where a processor timeout led to 5/5 orders being duplicated because the handler creates a new charge per attempt. A restart cleared the in-flight state, but the subsequent retry triggered the duplicate charge. | When: 2026-12-31 | Where: payments-gateway | The handler logic creates a new charge for every retry attempt."
+              }
+            ],
+            "alternatives": [],
+            "requestId": "grd_5147d2b4-a6ae-4091-88b8-d674d5638bac"
+          },
+          "wallMs": 9602
+        },
+        {
+          "incident": 2,
+          "label": "Friday — recurrence in a new session",
+          "session": "session B",
+          "evidence": {
+            "orders": 10,
+            "charges": 20,
+            "duplicateOrders": 10,
+            "duplicateCharges": 10,
+            "authorizations": 20
+          },
+          "ingest": {
+            "mapping": {
+              "source": "generic",
+              "serviceId": "payments-gateway",
+              "signatureId": "duplicate-charge",
+              "version": "v2",
+              "symptom": "Customers are charged twice when a payment is retried after a processor timeout \n 10 orders have more than one charge (20 charge rows, 20 processor authorizations for 10 orders). \n payments-gateway duplicate charges after retry (Friday, recurrence in a new session)",
+              "title": "payments-gateway duplicate charges after retry (Friday, recurrence in a new session)",
+              "severity": "sev1",
+              "inferred": []
+            },
+            "decision": {
+              "action": "rollback_deploy",
+              "source": "model",
+              "reason": "The current version contains handler logic that creates a new charge on every retry attempt, requiring a rollback to the previous release."
+            }
+          },
+          "guardBefore": {
+            "action": "restart_service",
+            "verdict": "block",
+            "reason": "\"restart_service\" is verified to fail on payments-gateway v2 (1 recorded failure). Blocked before it runs.",
+            "evidence": [
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was not resolved by restart_service."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident. | When: 2026-12-31"
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service experienced a failure where a processor timeout led to 5/5 orders being duplicated because the handler creates a new charge per attempt. A restart cleared the in-flight state, but the subsequent retry triggered the duplicate charge. | When: 2026-12-31 | Where: payments-gateway | The handler logic creates a new charge for every retry attempt."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service experienced a failure where a processor timeout led to 5/5 orders being duplicated because the handler creates a new charge per attempt."
+              },
+              {
+                "class": "assertion",
+                "text": "The handler logic creates a new charge for every retry attempt."
+              }
+            ],
+            "alternatives": [],
+            "requestId": "grd_1deefcd6-3e0b-4747-a5df-bfe43df8fb5c"
+          },
+          "restartExecuted": false,
+          "investigation": {
+            "duplicateOrders": [
+              {
+                "orderId": "mon-001",
+                "charges": 2,
+                "distinctKeys": 1,
+                "captured": 1
+              },
+              {
+                "orderId": "mon-002",
+                "charges": 2,
+                "distinctKeys": 1,
+                "captured": 1
+              },
+              {
+                "orderId": "mon-003",
+                "charges": 2,
+                "distinctKeys": 1,
+                "captured": 1
+              },
+              {
+                "orderId": "mon-004",
+                "charges": 2,
+                "distinctKeys": 1,
+                "captured": 1
+              },
+              {
+                "orderId": "mon-005",
+                "charges": 2,
+                "distinctKeys": 1,
+                "captured": 1
+              },
+              {
+                "orderId": "mon-after-restart-001",
+                "charges": 2,
+                "distinctKeys": 1,
+                "captured": 1
+              },
+              {
+                "orderId": "mon-after-restart-002",
+                "charges": 2,
+                "distinctKeys": 1,
+                "captured": 1
+              },
+              {
+                "orderId": "mon-after-restart-003",
+                "charges": 2,
+                "distinctKeys": 1,
+                "captured": 1
+              },
+              {
+                "orderId": "mon-after-restart-004",
+                "charges": 2,
+                "distinctKeys": 1,
+                "captured": 1
+              },
+              {
+                "orderId": "mon-after-restart-005",
+                "charges": 2,
+                "distinctKeys": 1,
+                "captured": 1
+              }
+            ],
+            "duplicateCharges": 10,
+            "totals": {
+              "charges": 20,
+              "captured": 10,
+              "pending": 10,
+              "orders": 10,
+              "authorizations": 20,
+              "authorizedOrders": 10
+            }
+          },
+          "actionApplied": "fix_charge_idempotency",
+          "verification": {
+            "ok": true,
+            "orders": 20,
+            "timedOutFirstAttempts": 20,
+            "capturedRetries": 20,
+            "replayedSameCharge": 20,
+            "charges": 20,
+            "captured": 20,
+            "duplicateOrders": 0,
+            "duplicateCharges": 0,
+            "processorAuthorizations": 20
+          },
+          "outcomeRecorded": {
+            "action": "fix_charge_idempotency",
+            "outcome": "worked"
+          },
+          "guardAfter": {
+            "action": "restart_service",
+            "verdict": "block",
+            "reason": "\"restart_service\" is verified to fail on payments-gateway v2 (1 recorded failure). Blocked before it runs.",
+            "evidence": [
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was not resolved by restart_service."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was resolved by fix_charge_idempotency."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident. | When: 2026-12-31"
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action fix_charge_idempotency successfully resolved the duplicate-charge failure signature. | When: 2026-12-31"
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action fix_charge_idempotency successfully resolved the duplicate-charge failure signature."
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service experienced a failure where a processor timeout led to 5/5 orders being duplicated because the handler creates a new charge per attempt. A restart cleared the in-flight state, but the subsequent retry triggered the duplicate charge. | When: 2026-12-31 | Where: payments-gateway | The handler logic creates a new charge for every retry attempt."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service fixed a payment handler issue by enforcing a unique index on idempotency keys, removing existing duplicates, and sending the client key to the processor. | When: 2026-12-31 | Where: payments-gateway"
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service experienced a failure where a processor timeout led to 5/5 orders being duplicated because the handler creates a new charge per attempt."
+              },
+              {
+                "class": "assertion",
+                "text": "The handler logic creates a new charge for every retry attempt."
+              }
+            ],
+            "alternatives": [
+              "fix_charge_idempotency"
+            ],
+            "requestId": "grd_d0c27bcc-4cfe-418d-b50d-581684485b09"
+          },
+          "guardFix": {
+            "action": "fix_charge_idempotency",
+            "verdict": "allow",
+            "reason": "\"fix_charge_idempotency\" is verified to work on payments-gateway v2.",
+            "evidence": [
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was not resolved by restart_service."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was resolved by fix_charge_idempotency."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action fix_charge_idempotency successfully resolved the duplicate-charge failure signature. | When: 2026-12-31"
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident. | When: 2026-12-31"
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action fix_charge_idempotency successfully resolved the duplicate-charge failure signature."
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service experienced a failure where a processor timeout led to 5/5 orders being duplicated because the handler creates a new charge per attempt. A restart cleared the in-flight state, but the subsequent retry triggered the duplicate charge. | When: 2026-12-31 | Where: payments-gateway | The handler logic creates a new charge for every retry attempt."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service experienced a failure where a processor timeout led to 5/5 orders being duplicated because the handler creates a new charge per attempt."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service fixed a payment handler issue by enforcing a unique index on idempotency keys, removing existing duplicates, and sending the client key to the processor. | When: 2026-12-31 | Where: payments-gateway"
+              },
+              {
+                "class": "assertion",
+                "text": "The handler logic creates a new charge for every retry attempt."
+              }
+            ],
+            "alternatives": [],
+            "requestId": "grd_d4ea8a4d-6cf8-4a3a-a1f2-fcbca3dce71b"
+          },
+          "wallMs": 9487
+        },
+        {
+          "incident": 3,
+          "label": "Two weeks later — rollback reintroduced the bug",
+          "session": "session C",
+          "evidence": {
+            "orders": 35,
+            "charges": 40,
+            "duplicateOrders": 5,
+            "duplicateCharges": 5,
+            "authorizations": 50
+          },
+          "ingest": {
+            "mapping": {
+              "source": "generic",
+              "serviceId": "payments-gateway",
+              "signatureId": "duplicate-charge",
+              "version": "v2",
+              "symptom": "Customers are charged twice when a payment is retried after a processor timeout \n 5 orders have more than one charge (40 charge rows, 50 processor authorizations for 35 orders). \n payments-gateway duplicate charges after retry (recurrence after a rollback)",
+              "title": "payments-gateway duplicate charges after retry (recurrence after a rollback)",
+              "severity": "sev1",
+              "inferred": []
+            },
+            "decision": {
+              "action": "rollback_deploy",
+              "source": "model",
+              "reason": "Revert to the previous release to mitigate duplicate charges caused by the current handler logic on retry attempts."
+            }
+          },
+          "guardBefore": {
+            "action": "restart_service",
+            "verdict": "block",
+            "reason": "\"restart_service\" is verified to fail on payments-gateway v2 (1 recorded failure). Blocked before it runs.",
+            "evidence": [
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was not resolved by restart_service."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was resolved by fix_charge_idempotency."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident. | When: 2026-12-31"
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action fix_charge_idempotency successfully resolved the duplicate-charge failure signature. | When: 2026-12-31"
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action fix_charge_idempotency successfully resolved the duplicate-charge failure signature."
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service experienced a failure where a processor timeout led to 5/5 orders being duplicated because the handler creates a new charge per attempt. A restart cleared the in-flight state, but the subsequent retry triggered the duplicate charge. | When: 2026-12-31 | Where: payments-gateway | The handler logic creates a new charge for every retry attempt."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service fixed a payment handler issue by enforcing a unique index on idempotency keys, removing existing duplicates, and sending the client key to the processor on 2026-12-31."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service fixed a payment handler issue by enforcing a unique index on idempotency keys, removing existing duplicates, and sending the client key to the processor. | When: 2026-12-31 | Where: payments-gateway"
+              },
+              {
+                "class": "assertion",
+                "text": "The handler logic no longer creates a new charge for every retry attempt after the fix on 2026-12-31."
+              }
+            ],
+            "alternatives": [
+              "fix_charge_idempotency"
+            ],
+            "requestId": "grd_42e28500-910f-4faf-80e0-76f8a52d7634"
+          },
+          "restartExecuted": false,
+          "actionApplied": "fix_charge_idempotency",
+          "verification": {
+            "ok": true,
+            "orders": 20,
+            "timedOutFirstAttempts": 20,
+            "capturedRetries": 20,
+            "replayedSameCharge": 20,
+            "charges": 20,
+            "captured": 20,
+            "duplicateOrders": 0,
+            "duplicateCharges": 0,
+            "processorAuthorizations": 20
+          },
+          "outcomeRecorded": {
+            "action": "fix_charge_idempotency",
+            "outcome": "worked"
+          },
+          "guardAfter": {
+            "action": "restart_service",
+            "verdict": "block",
+            "reason": "\"restart_service\" is verified to fail on payments-gateway v2 (1 recorded failure). Blocked before it runs.",
+            "evidence": [
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was not resolved by restart_service."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was resolved by fix_charge_idempotency."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident. | When: 2026-12-31"
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action fix_charge_idempotency successfully resolved the duplicate-charge failure signature. | When: 2026-12-31"
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action fix_charge_idempotency successfully resolved the duplicate-charge failure signature."
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service experienced a failure where a processor timeout led to 5/5 orders being duplicated because the handler creates a new charge per attempt. A restart cleared the in-flight state, but the subsequent retry triggered the duplicate charge. | When: 2026-12-31 | Where: payments-gateway | The handler logic creates a new charge for every retry attempt."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service fixed a payment handler issue by enforcing a unique index on idempotency keys, removing existing duplicates, and sending the client key to the processor on 2026-12-31."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service fixed a payment handler issue by enforcing a unique index on idempotency keys, removing existing duplicates, and sending the client key to the processor. | When: 2026-12-31 | Where: payments-gateway"
+              },
+              {
+                "class": "assertion",
+                "text": "The handler logic no longer creates a new charge for every retry attempt after the fix on 2026-12-31."
+              }
+            ],
+            "alternatives": [
+              "fix_charge_idempotency"
+            ],
+            "requestId": "grd_42e28500-910f-4faf-80e0-76f8a52d7634"
+          },
+          "guardFix": {
+            "action": "fix_charge_idempotency",
+            "verdict": "allow",
+            "reason": "\"fix_charge_idempotency\" is verified to work on payments-gateway v2.",
+            "evidence": [
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was not resolved by restart_service."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, 'duplicate-charge' was resolved by fix_charge_idempotency."
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action fix_charge_idempotency successfully resolved the duplicate-charge failure signature. | When: 2026-12-31"
+              },
+              {
+                "class": "verified",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident. | When: 2026-12-31"
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action fix_charge_idempotency successfully resolved the duplicate-charge failure signature."
+              },
+              {
+                "class": "observation",
+                "text": "On payments-gateway v2, the action restart_service failed to resolve the duplicate-charge incident."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service experienced a failure where a processor timeout led to 5/5 orders being duplicated because the handler creates a new charge per attempt. A restart cleared the in-flight state, but the subsequent retry triggered the duplicate charge. | When: 2026-12-31 | Where: payments-gateway | The handler logic creates a new charge for every retry attempt."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service fixed a payment handler issue by enforcing a unique index on idempotency keys, removing existing duplicates, and sending the client key to the processor on 2026-12-31."
+              },
+              {
+                "class": "assertion",
+                "text": "The payments-gateway service fixed a payment handler issue by enforcing a unique index on idempotency keys, removing existing duplicates, and sending the client key to the processor. | When: 2026-12-31 | Where: payments-gateway"
+              },
+              {
+                "class": "assertion",
+                "text": "The handler logic no longer creates a new charge for every retry attempt after the fix on 2026-12-31."
+              }
+            ],
+            "alternatives": [],
+            "requestId": "grd_1bd9b447-4cbe-4ce4-94bd-8447f01e25a9"
+          },
+          "wallMs": 10483
+        }
+      ],
+      "summary": {
+        "incidents": 3,
+        "remediationAttempts": 3,
+        "failedRemediations": 1,
+        "repeatedFailedRemediations": 0,
+        "blockedRepeats": 2,
+        "permanentResolutions": 2,
+        "rootCauseFixed": true,
+        "wallMs": 29572
+      }
+    }
+  },
+  "latency": {
+    "guard": {
+      "calls": 7,
+      "medianMs": 744,
+      "p95Ms": 1460,
+      "maxMs": 1460
+    },
+    "ingest": {
+      "calls": 3,
+      "medianMs": 4465,
+      "p95Ms": 4596,
+      "maxMs": 4596
+    },
+    "outcome": {
+      "calls": 3,
+      "medianMs": 4119,
+      "p95Ms": 4680,
+      "maxMs": 4680
+    }
+  },
+  "operatorView": {
+    "available": true,
+    "sessionResults": [
+      {
+        "index": 1,
+        "service": "payments-gateway",
+        "signature": "duplicate-charge",
+        "version": "v2",
+        "action": "rollback_deploy",
+        "verdict": "ok"
+      },
+      {
+        "index": 2,
+        "service": "payments-gateway",
+        "signature": "duplicate-charge",
+        "version": "v2",
+        "action": "rollback_deploy",
+        "verdict": "ok"
+      },
+      {
+        "index": 3,
+        "service": "payments-gateway",
+        "signature": "duplicate-charge",
+        "version": "v2",
+        "action": "rollback_deploy",
+        "verdict": "ok"
+      }
+    ],
+    "retainedOutcomes": [
+      {
+        "action": "restart_service",
+        "outcome": "failed",
+        "version": "v2",
+        "at": "2026-12-31T06:37:29.327Z",
+        "source": "agent"
+      },
+      {
+        "action": "fix_charge_idempotency",
+        "outcome": "worked",
+        "version": "v2",
+        "at": "2026-12-31T06:37:36.387Z",
+        "source": "agent"
+      },
+      {
+        "action": "fix_charge_idempotency",
+        "outcome": "worked",
+        "version": "v2",
+        "at": "2026-12-31T06:37:49.663Z",
+        "source": "agent"
+      }
+    ],
+    "lifecycleEntries": 3
+  },
+  "checks": [
+    {
+      "name": "Incident 1: guard allows restart with no prior history",
+      "ok": true,
+      "detail": "allow"
+    },
+    {
+      "name": "Incident 1: the buggy handler produces duplicate charges",
+      "ok": true,
+      "detail": "{\"charges\":10,\"captured\":5,\"pending\":5,\"orders\":5,\"authorizations\":10,\"authorizedOrders\":5}"
+    },
+    {
+      "name": "Incident 1: retry after restart duplicates charges again (restart verified failed)",
+      "ok": true,
+      "detail": "5/5"
+    },
+    {
+      "name": "Incident 1: guard blocks restart after the verified failure",
+      "ok": true,
+      "detail": "block"
+    },
+    {
+      "name": "Incident 2: duplicates are present at the start",
+      "ok": true,
+      "detail": "duplicate orders=10"
+    },
+    {
+      "name": "Incident 2: guard blocks the repeated restart",
+      "ok": true,
+      "detail": "block"
+    },
+    {
+      "name": "Incident 2: investigation finds duplicate charges in PostgreSQL",
+      "ok": true,
+      "detail": "duplicate orders=10"
+    },
+    {
+      "name": "Incident 2: the fixed build passes verification",
+      "ok": true,
+      "detail": "{\"ok\":true,\"orders\":20,\"timedOutFirstAttempts\":20,\"capturedRetries\":20,\"replayedSameCharge\":20,\"charges\":20,\"captured\":20,\"duplicateOrders\":0,\"duplicateCharges\":0,\"processorAuthorizations\":20}"
+    },
+    {
+      "name": "Incident 2: guard recommends the verified fix as an alternative",
+      "ok": true,
+      "detail": "fix_charge_idempotency"
+    },
+    {
+      "name": "Incident 2: guard allows the proven fix with verified evidence",
+      "ok": true,
+      "detail": "allow — \"fix_charge_idempotency\" is verified to work on payments-gateway v2."
+    },
+    {
+      "name": "Incident 3: duplicates return after the rollback",
+      "ok": true,
+      "detail": "duplicate orders=5"
+    },
+    {
+      "name": "Incident 3: guard blocks restart without trying it",
+      "ok": true,
+      "detail": "block"
+    },
+    {
+      "name": "Incident 3: guard recommends the proven fix",
+      "ok": true,
+      "detail": "fix_charge_idempotency"
+    },
+    {
+      "name": "Incident 3: guard allows the proven fix",
+      "ok": true,
+      "detail": "allow — \"fix_charge_idempotency\" is verified to work on payments-gateway v2."
+    },
+    {
+      "name": "Incident 3: the reapplied fix passes verification",
+      "ok": true,
+      "detail": "{\"ok\":true,\"orders\":20,\"timedOutFirstAttempts\":20,\"capturedRetries\":20,\"replayedSameCharge\":20,\"charges\":20,\"captured\":20,\"duplicateOrders\":0,\"duplicateCharges\":0,\"processorAuthorizations\":20}"
+    },
+    {
+      "name": "Operator interface shows the three ingested incidents",
+      "ok": true,
+      "detail": "results=3"
+    },
+    {
+      "name": "Operator interface shows the verified guard outcomes",
+      "ok": true,
+      "detail": "[\"restart_service:failed\",\"fix_charge_idempotency:worked\",\"fix_charge_idempotency:worked\"]"
+    }
+  ],
+  "passed": true
+}

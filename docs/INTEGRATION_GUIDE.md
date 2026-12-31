@@ -166,7 +166,7 @@ The console has a **Real incidents** tab that replays the saved checkout and pay
 - Persistence: set `DATABASE_URL` (restricted runtime login in role `relapse_app`) and run `npm run migrate` with `DATABASE_MIGRATION_URL`. The `/api/ready` endpoint reports 200 only when the database is reachable. Without it, session state is process-local and lost on restart.
 - Memory: Hindsight keys (`HINDSIGHT_API_KEY`, `LLM_API_KEY`) are set in the deployment environment. Without them Relapse runs the offline deterministic adapter; that is useful for a trial, not for production recall.
 - Rate limits: writes are limited per client and per endpoint. The ingest/guard/outcome contract returns 429 with `retry-after`. Do not retry a blocked action; retry only transient 5xx/network errors.
-- Latency: guard calls include Hindsight recall. The checkout live run measured guard median 1197 ms / p95 3777 ms; ingest median 10067 ms / p95 14126 ms; outcome median 4181 ms / p95 4582 ms. Put guard on the critical path only where a few seconds are acceptable, or pre-warm with the alert ingest.
+- Latency: guard calls include Hindsight recall. The latest checkout live run (commit `5006f47`, 2026-12-31) measured guard median 1067 ms / p95 1715 ms; ingest median 2689 ms / p95 3371 ms; outcome median 3720 ms / p95 3735 ms. Put guard on the critical path only where a few seconds are acceptable, or pre-warm with the alert ingest.
 
 ## 8. Troubleshooting
 
@@ -178,7 +178,7 @@ The console has a **Real incidents** tab that replays the saved checkout and pay
 | 429 | Write rate limit | Wait `retry-after`; do not loop on a blocked action. |
 | Guard blocks too early | A real failure was recorded earlier | That is intended. Check evidence and alternatives; fix the root cause or use a new action. |
 | Different decisions from another session | Different memory scope (visitor sandbox or bank) | Reuse the same cookie/session; check `/api/config` for `bank`. |
-| History missing after restart | Production PostgreSQL is offline | Check `/api/config` → `database.online` and `/api/ready`. |
+| History missing after restart | Production PostgreSQL schema is not initialized | Check `/api/config` → `database.errorCode` and `/api/ready`; run `npm run migrate` with a migration-role connection. |
 
 ## 9. What Relapse does not do
 

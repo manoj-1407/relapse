@@ -2,6 +2,8 @@
 
 Date: 2026-12-31. Status: **product demonstration with a controlled real reproduction**. No customer has adopted Relapse yet.
 
+See also: the [second practical scenario](PAYMENT_IDEMPOTENCY_DEMO.md) (payment duplicate charges, a different failure type and fix), the [integration guide](INTEGRATION_GUIDE.md), and the **Real incidents** console tab, which replays both saved experiments as a labelled recorded walkthrough.
+
 ## The customer and the problem
 
 A small e-commerce company runs a Node.js checkout API, PostgreSQL, Redis, Docker and a hosting provider (Render or AWS). The team has five developers and no dedicated SRE.
@@ -204,12 +206,34 @@ This is the narrow claim. Whether teams pay for it is still unproven; the next s
 
 **What happens when PostgreSQL is offline?** In the live run the guard still worked from Hindsight and in-process memory, but durable incident history was unavailable (`database.online: false`). Persistence across restarts remains blocked on the production database provisioning described in [HUMAN_TODO.md](HUMAN_TODO.md).
 
+## Console walkthrough and browser verification
+
+The operator console has a **Real incidents** tab (`web/src/components/console/RealIncidents.tsx`). It loads the saved report through `GET /api/experiments/checkout` (and `GET /api/experiments/payment` for the second case) and shows:
+
+- a labelled recorded header with the report file, date, target and check count;
+- the boundaries (controlled reproduction, no infrastructure remediation, no customer, scripted comparison);
+- the ten-step walkthrough with the saved evidence for each step, play/pause and step controls;
+- the three incidents at a glance (guard verdict, action applied, recorded outcome, verification);
+- the stateless-versus-Relapse table and the measured latency table.
+
+It makes no live calls and does not claim human time savings.
+
+Browser check on a local build (`PORT=3000`, offline memory, built `web/dist`):
+
+- the tab rendered the checkout case from `checkout-demo-2026-12-31-live.json` and the payment case from `payment-demo-2026-12-31-local.json`;
+- the walkthrough advanced to the saved evidence for both cases;
+- screenshots: [checkout](screenshots/real-incidents-checkout.png), [payment](screenshots/real-incidents-payment.png);
+- Watch Story (Judge tour) was rechecked in the same browser: recorded mode showed all five recorded steps with the `Recorded` banner and no live calls; live mode ran all five steps offline (first result in about 1 s, final Live proof at 5/5) with no error or skip ([screenshot](screenshots/watch-story-live-proof.png)).
+
+This verifies the local build, not the production deployment. PR #43 is still open and not deployed.
+
 ## Reproduce
 
 ```bash
 npm ci
 npm run demo:checkout -- --report docs/experiments/checkout-demo-2026-12-31-local.json
 npm run demo:checkout -- --base https://relapse-k19v.onrender.com --report docs/experiments/checkout-demo-2026-12-31-live.json
+npm run demo:payment -- --report docs/experiments/payment-demo-2026-12-31-local.json
 ```
 
-The live run writes to a fresh public-demo visitor sandbox. It needs no credentials and does not touch the operator account.
+The live checkout run writes to a fresh public-demo visitor sandbox. It needs no credentials and does not touch the operator account. The payment live run needs the new `duplicate-charge` signature from this branch; it is documented in [PAYMENT_IDEMPOTENCY_DEMO.md](PAYMENT_IDEMPOTENCY_DEMO.md).

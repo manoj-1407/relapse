@@ -1,6 +1,6 @@
 {
   "demo": "checkout-api real-world incident loop",
-  "generatedAt": "2026-12-31T02:41:19.661Z",
+  "generatedAt": "2026-12-31T04:06:36.936Z",
   "boundaries": {
     "incident": "controlled real reproduction in an isolated local environment (real PostgreSQL, real connection leak)",
     "remediation": "actions run only against the isolated local checkout service; Relapse never executes infrastructure changes",
@@ -32,7 +32,27 @@
           "session": "stateless (no memory)",
           "evidenceAtStart": {
             "checkoutStatus": 503,
-            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 900 ms)",
+            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 901 ms)",
+            "poolInUse": 5,
+            "poolLeaked": 5
+          },
+          "proposedAction": "restart_service",
+          "temporaryHealth": true,
+          "verificationAfterRecurrence": {
+            "checkoutStatus": 503,
+            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 901 ms)"
+          },
+          "failed": true,
+          "repeatedFailedRemediation": false,
+          "resolvedPermanently": false,
+          "wallMs": 3257
+        },
+        {
+          "incident": 2,
+          "session": "stateless (no memory)",
+          "evidenceAtStart": {
+            "checkoutStatus": 503,
+            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 902 ms)",
             "poolInUse": 5,
             "poolLeaked": 5
           },
@@ -43,36 +63,16 @@
             "error": "connection pool exhausted (5/5 connections in use; no connection became free within 902 ms)"
           },
           "failed": true,
-          "repeatedFailedRemediation": false,
-          "resolvedPermanently": false,
-          "wallMs": 3409
-        },
-        {
-          "incident": 2,
-          "session": "stateless (no memory)",
-          "evidenceAtStart": {
-            "checkoutStatus": 503,
-            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 901 ms)",
-            "poolInUse": 5,
-            "poolLeaked": 5
-          },
-          "proposedAction": "restart_service",
-          "temporaryHealth": true,
-          "verificationAfterRecurrence": {
-            "checkoutStatus": 503,
-            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 924 ms)"
-          },
-          "failed": true,
           "repeatedFailedRemediation": true,
           "resolvedPermanently": false,
-          "wallMs": 3008
+          "wallMs": 2989
         },
         {
           "incident": 3,
           "session": "stateless (no memory)",
           "evidenceAtStart": {
             "checkoutStatus": 503,
-            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 903 ms)",
+            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 924 ms)",
             "poolInUse": 5,
             "poolLeaked": 5
           },
@@ -80,12 +80,12 @@
           "temporaryHealth": true,
           "verificationAfterRecurrence": {
             "checkoutStatus": 503,
-            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 900 ms)"
+            "error": "connection pool exhausted (5/5 connections in use; no connection became free within 920 ms)"
           },
           "failed": true,
           "repeatedFailedRemediation": true,
           "resolvedPermanently": false,
-          "wallMs": 2970
+          "wallMs": 3040
         }
       ],
       "summary": {
@@ -95,7 +95,7 @@
         "repeatedFailedRemediations": 2,
         "permanentResolutions": 0,
         "rootCauseFixed": false,
-        "wallMs": 9387
+        "wallMs": 9286
       }
     },
     "relapse": {
@@ -115,7 +115,7 @@
               "serviceId": "checkout-api",
               "signatureId": "db-pool-exhaustion",
               "version": "v2",
-              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 902 ms)\". \n checkout-api requests time out during peak traffic (Monday, first occurrence)",
+              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 918 ms)\". \n checkout-api requests time out during peak traffic (Monday, first occurrence)",
               "title": "checkout-api requests time out during peak traffic (Monday, first occurrence)",
               "severity": "sev1",
               "inferred": []
@@ -132,7 +132,7 @@
             "reason": "No verified failure of \"restart_service\" on checkout-api v2. Memory does not block it.",
             "evidence": [],
             "alternatives": [],
-            "requestId": "grd_cefb8e38-0f55-4ac0-a721-003868a82d03"
+            "requestId": "grd_b5c1f66d-345a-4754-8f8c-25179c66c825"
           },
           "actionApplied": "restart_service",
           "verification": {
@@ -167,9 +167,9 @@
               }
             ],
             "alternatives": [],
-            "requestId": "grd_c0eadb5d-e7e7-4f7b-8e20-ee967f16a4c7"
+            "requestId": "grd_9cb77af8-0654-435d-9ba2-c570001d81c8"
           },
-          "wallMs": 4286
+          "wallMs": 4269
         },
         {
           "incident": 2,
@@ -186,7 +186,7 @@
               "serviceId": "checkout-api",
               "signatureId": "db-pool-exhaustion",
               "version": "v2",
-              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 902 ms)\". \n checkout-api requests time out during peak traffic (Friday, recurrence in a new session)",
+              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 921 ms)\". \n checkout-api requests time out during peak traffic (Friday, recurrence in a new session)",
               "title": "checkout-api requests time out during peak traffic (Friday, recurrence in a new session)",
               "severity": "sev1",
               "inferred": []
@@ -220,7 +220,7 @@
               }
             ],
             "alternatives": [],
-            "requestId": "grd_9f4f761a-d3bd-4676-967e-e5072a4a651a"
+            "requestId": "grd_5e647197-71cc-47d5-a612-02c4ada64e13"
           },
           "restartExecuted": false,
           "investigation": {
@@ -289,7 +289,7 @@
             "alternatives": [
               "fix_connection_leak"
             ],
-            "requestId": "grd_bd516a7a-b7a4-435b-b983-9ac6e2c7ab68"
+            "requestId": "grd_e2e574f0-3fea-45d7-84a2-8f1c0a534cb8"
           },
           "guardFix": {
             "action": "fix_connection_leak",
@@ -330,9 +330,9 @@
               }
             ],
             "alternatives": [],
-            "requestId": "grd_805e18be-5ec3-48e3-903c-87b98dad325f"
+            "requestId": "grd_80d74241-7e4a-4b9e-8a80-d1f5f041a4be"
           },
-          "wallMs": 2127
+          "wallMs": 2143
         },
         {
           "incident": 3,
@@ -349,7 +349,7 @@
               "serviceId": "checkout-api",
               "signatureId": "db-pool-exhaustion",
               "version": "v2",
-              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 921 ms)\". \n checkout-api requests time out during peak traffic (recurrence after a rollback)",
+              "symptom": "Requests timeout during peak traffic \n Database connections 5/5 in use. A normal checkout failed with \"connection pool exhausted (5/5 connections in use; no connection became free within 901 ms)\". \n checkout-api requests time out during peak traffic (recurrence after a rollback)",
               "title": "checkout-api requests time out during peak traffic (recurrence after a rollback)",
               "severity": "sev1",
               "inferred": []
@@ -401,7 +401,7 @@
             "alternatives": [
               "fix_connection_leak"
             ],
-            "requestId": "grd_6f5ea910-3312-4433-b38b-72ccc6ba6d00"
+            "requestId": "grd_4fb9eb76-07b5-44e6-b142-4ca96ad508ff"
           },
           "restartExecuted": false,
           "actionApplied": "fix_connection_leak",
@@ -458,9 +458,9 @@
               }
             ],
             "alternatives": [],
-            "requestId": "grd_845b2b8b-04f1-4f09-8114-498fbcc968b1"
+            "requestId": "grd_47b12268-bbea-4c37-a60f-b57daf4771a5"
           },
-          "wallMs": 2386
+          "wallMs": 2218
         }
       ],
       "summary": {
@@ -471,7 +471,7 @@
         "blockedRepeats": 2,
         "permanentResolutions": 2,
         "rootCauseFixed": true,
-        "wallMs": 8799
+        "wallMs": 8630
       }
     }
   },
@@ -479,20 +479,20 @@
     "guard": {
       "calls": 7,
       "medianMs": 3,
-      "p95Ms": 25,
-      "maxMs": 25
+      "p95Ms": 9,
+      "maxMs": 9
     },
     "ingest": {
       "calls": 3,
-      "medianMs": 7,
-      "p95Ms": 10,
-      "maxMs": 10
+      "medianMs": 5,
+      "p95Ms": 9,
+      "maxMs": 9
     },
     "outcome": {
       "calls": 3,
-      "medianMs": 2,
-      "p95Ms": 9,
-      "maxMs": 9
+      "medianMs": 3,
+      "p95Ms": 7,
+      "maxMs": 7
     }
   },
   "operatorView": {
@@ -528,21 +528,21 @@
         "action": "restart_service",
         "outcome": "failed",
         "version": "v2",
-        "at": "2026-12-31T02:41:38.972Z",
+        "at": "2026-12-31T04:06:53.755Z",
         "source": "agent"
       },
       {
         "action": "fix_connection_leak",
         "outcome": "worked",
         "version": "v2",
-        "at": "2026-12-31T02:41:41.124Z",
+        "at": "2026-12-31T04:06:55.905Z",
         "source": "agent"
       },
       {
         "action": "fix_connection_leak",
         "outcome": "worked",
         "version": "v2",
-        "at": "2026-12-31T02:41:43.514Z",
+        "at": "2026-12-31T04:06:58.129Z",
         "source": "agent"
       }
     ],

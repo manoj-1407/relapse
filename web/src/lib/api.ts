@@ -6,6 +6,8 @@ import type {
   Directive,
   DigestResponse,
   DigestSlackResult,
+  CheckoutReport,
+  PaymentReport,
   FirewallReport,
   FirewallSample,
   Graph,
@@ -203,6 +205,8 @@ export const api = {
     request<ScenarioJobSnapshot>('/api/demo/jobs', { method: 'POST', body: JSON.stringify({ scenarioId }) }, 30_000),
   scenarioJob: (jobId: string) => get<ScenarioJobSnapshot>(`/api/scenario/jobs/${encodeURIComponent(jobId)}`),
   tourRecording: () => get<TourRecording>('/api/tour/recording'),
+  experimentsCheckout: () => get<CheckoutReport>('/api/experiments/checkout'),
+  experimentsPayment: () => get<PaymentReport>('/api/experiments/payment'),
   defineDirective: (body: { name: string; content: string; priority?: number }) =>
     post<Directive>('/api/directives', body),
   publishRunbook: (body: { serviceId: string; signatureId?: string }) =>

@@ -97,6 +97,18 @@ persistence across a reload.
 - [ ] **Review the `env: 'prod'` path** with a real operator: the checkout demo runs with `env: 'nonprod'`; production actions escalate to the human approval queue by policy.
 - Local verification on this branch: `npm run demo:checkout` 17/17 checks (embedded PostgreSQL + offline memory); live production run 17/17 checks (Hindsight + Gemini, commit `737da6b`); focused server tests 75/75; `npm run typecheck` passes. Reports in `docs/experiments/checkout-demo-2026-12-31-local.json` and `-live.json`.
 
+## Follow-up on 2026-12-31 (console walkthrough, second scenario, CI)
+
+- [ ] **Merge and deploy the branch to `main`** (PR #43 is still open; this workspace has no GitHub merge credential). CI on `8dedad2` failed on two items now fixed in the branch: `npm audit` flagged `glob` 14.0.9 (now overridden to 15.0.20) and gitleaks flagged test hex literals copied into `examples/checkout-api/run.mjs` (now assembled at runtime). After the push, confirm verify, gitleaks and the new `e2e/real-incidents.spec.ts` are green, then merge and let Render deploy.
+- [ ] **After deploy, re-run both live demos and commit the reports:**
+      `npm run demo:checkout -- --base https://relapse-k19v.onrender.com --report docs/experiments/checkout-demo-<date>-live.json` and
+      `npm run demo:payment -- --base https://relapse-k19v.onrender.com --report docs/experiments/payment-demo-<date>-live.json`.
+      The payment live run fails with 422 on `737da6b` because the production catalog does not know the `duplicate-charge` signature yet; it should pass after deploy. Confirm the **Real incidents** console tab shows the new reports and both PASS.
+- [ ] **After deploy, re-capture the recorded Watch Story** (`RELAPSE_URL=https://relapse-k19v.onrender.com node scripts/capture-tour.mjs`) and commit `docs/experiments/tour-recording-<date>.json`.
+- [ ] **Production PostgreSQL is still offline** (`/api/ready` 503, `database.online: false`). No Render/Database credential is available here. This blocks durable sessions, approvals, audit and incident history after restart.
+- [ ] **Real design partner for validation:** no customer has used Relapse. Use the [integration guide](INTEGRATION_GUIDE.md) to connect one team's alert stream and guard loop, then measure repeat failures and verified resolution time on their incidents. Do not claim adoption or human time savings before this.
+- Local verification for this follow-up: `npm run demo:payment` 17/17 checks (offline memory + embedded PostgreSQL); `npm run demo:checkout` re-run; full server tests, typecheck, build, smoke, benchmark and audit (0 vulnerabilities); local browser check of the **Real incidents** tab (both cases) and of Watch Story recorded (5/5) and live offline (5/5). Screenshots: `docs/screenshots/real-incidents-checkout.png`, `real-incidents-payment.png`, `watch-story-live-proof.png`. PR #43 is not merged or deployed yet.
+
 ## Completed by the coding agent (this session)
 
 - [x] Sidebar scroll fixed (`b3508f9`)

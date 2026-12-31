@@ -17,6 +17,7 @@ import { classifyDatabaseError } from './database.js';
 import type { ApprovalEntry } from './approvals.js';
 import { buildDigest, renderDigestMarkdown, slackText } from './digest.js';
 import { runIncident, runScenario, type ScenarioProgress } from './engine.js';
+import { loadExperiment } from './experiments.js';
 import { FIREWALL_SAMPLES, MAX_SCAN_LENGTH, scanFirewall } from './firewall.js';
 import { llmGateSnapshot } from './gate.js';
 import { buildGraph } from './graph.js';
@@ -2101,6 +2102,18 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
     const found = loadTourRecording();
     if (!found) return reply.code(404).send({ error: 'no tour walkthrough has been recorded on this deployment yet' });
     return { ...found.recording, file: tourRecordingFile(found.path) };
+  });
+
+  // ── Recorded real-world experiment reports (checkout-api, payments-gateway).
+  //    These are the saved JSON reports of actual runs. The console replays
+  //    them as a labelled recorded walkthrough and makes no live calls. ───────
+  app.get('/api/experiments/:name', async (req, reply) => {
+    const name = (req.params as { name?: string }).name ?? '';
+    const prefix = name === 'checkout' ? 'checkout' : name === 'payment' ? 'payment' : null;
+    if (!prefix) return reply.code(404).send({ error: 'unknown experiment' });
+    const report = loadExperiment(prefix);
+    if (!report) return reply.code(404).send({ error: `no saved ${name} experiment report is available on this deployment` });
+    return report;
   });
 
   app.get('/api/scenario/jobs/:id', async (req, reply) => {

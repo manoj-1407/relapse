@@ -10,7 +10,7 @@ export const BAD_FIX_PENALTY_MIN = 12;
 
 export const SERVICES: Service[] = [
   { id: 'checkout-api', name: 'checkout-api', team: 'Payments Platform', tier: 'critical', language: 'Go', blurb: 'Owns the cart-to-order flow. Every second of latency here is lost revenue.', signatures: ['db-pool-exhaustion', 'retry-storm', 'hot-partition'] },
-  { id: 'payments-gateway', name: 'payments-gateway', team: 'Payments Platform', tier: 'critical', language: 'Java', blurb: 'Talks to the card networks. Correctness beats speed, but it never sleeps.', signatures: ['db-pool-exhaustion', 'thread-deadlock'] },
+  { id: 'payments-gateway', name: 'payments-gateway', team: 'Payments Platform', tier: 'critical', language: 'Java', blurb: 'Talks to the card networks. Correctness beats speed, but it never sleeps.', signatures: ['db-pool-exhaustion', 'thread-deadlock', 'duplicate-charge'] },
   { id: 'search-indexer', name: 'search-indexer', team: 'Search & Discovery', tier: 'high', language: 'Rust', blurb: 'Rebuilds the product index. Memory-hungry, latency-sensitive.', signatures: ['oom-kill', 'disk-pressure'] },
   { id: 'auth-service', name: 'auth-service', team: 'Identity', tier: 'critical', language: 'Node', blurb: 'Issues and validates every session token in the company.', signatures: ['cert-expiry', 'connection-leak'] },
   { id: 'edge-gateway', name: 'edge-gateway', team: 'Edge', tier: 'critical', language: 'Lua', blurb: 'The first hop for all traffic. Caches, routes, and absorbs the internet.', signatures: ['cache-stampede', 'dns-flap'] },
@@ -69,6 +69,7 @@ export const SIGNATURES: SignatureDef[] = [
   { id: 'queue-backlog', title: 'Consumer lag', severity: 'sev3', symptom: 'queue depth growing without bound, consumer lag past a million', errorPattern: 'consumer lag > 1000000 messages', affects: ['scale_consumers', 'fix_poison_message', 'drain_dlq', 'restart_pods'] },
   { id: 'thread-deadlock', title: 'Thread deadlock', severity: 'sev1', symptom: 'request threads blocked, throughput collapsing to zero', errorPattern: 'deadlock detected: transaction A waits on transaction B', affects: ['restart_pods', 'rollback_deploy', 'add_lock_timeout'] },
   { id: 'dns-flap', title: 'DNS flapping', severity: 'sev2', symptom: 'intermittent name resolution failures causing request timeouts', errorPattern: 'SERVFAIL resolving upstream.internal', affects: ['restart_pods', 'raise_dns_cache', 'failover_region'] },
+  { id: 'duplicate-charge', title: 'Duplicate charges on retry', severity: 'sev1', symptom: 'customers charged twice when a payment is retried after a processor timeout', errorPattern: 'duplicate charge detected: the same idempotency key has more than one charge', affects: ['rollback_deploy', 'restart_pods', 'enable_circuit_breaker', 'add_jitter_backoff'] },
 ];
 
 /**
@@ -88,6 +89,7 @@ export const TRUTH: Record<string, Record<string, string[]>> = {
   'queue-backlog': { v1: ['scale_consumers', 'drain_dlq'], v2: ['fix_poison_message', 'scale_consumers'], v3: ['drain_dlq', 'scale_consumers'] },
   'thread-deadlock': { v1: ['restart_pods', 'add_lock_timeout'], v2: ['rollback_deploy', 'add_lock_timeout'], v3: ['add_lock_timeout', 'rollback_deploy'] },
   'dns-flap': { v1: ['raise_dns_cache', 'restart_pods'], v2: ['failover_region', 'raise_dns_cache'], v3: ['raise_dns_cache', 'failover_region'] },
+  'duplicate-charge': { v1: ['rollback_deploy'], v2: ['rollback_deploy'], v3: ['rollback_deploy'] },
 };
 
 export const ACTION_BY_ID = new Map(ACTIONS.map((a) => [a.id, a]));

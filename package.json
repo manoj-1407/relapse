@@ -26,12 +26,16 @@
     "experiment": "node --import tsx scripts/hindsight-experiment.ts",
     "demo:coding": "node --import tsx scripts/coding-demo.ts",
     "demo:checkout": "node --import tsx examples/checkout-api/run.mjs",
+    "demo:payment": "node --import tsx examples/payment-idempotency/run.mjs",
     "repeatbench": "node --import tsx scripts/repeatbench.ts",
     "replay": "node --import tsx scripts/replay.ts",
     "relapse": "node --import tsx scripts/relapse.ts",
     "seed": "node --import tsx scripts/seed.ts",
     "bank-template": "node --import tsx scripts/export-bank-template.ts",
     "proof": "node --import tsx scripts/live-proof.ts"
+  },
+  "overrides": {
+    "glob": "^15.0.20"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

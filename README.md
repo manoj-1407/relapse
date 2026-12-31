@@ -145,20 +145,24 @@ The scenarios use realistic synthetic service incidents. The application current
 
 For a focused walkthrough, see [the demo guide](docs/DEMO_GUIDE.md).
 
-## Real-world example: recurring checkout failure
+## Real-world examples: recurring checkout failure and payment duplicate charges
 
-A runnable e-commerce checkout service shows the complete operational loop with a **real PostgreSQL connection leak** in an isolated environment:
+Two runnable services show the complete operational loop with **real PostgreSQL failures** in isolated environments:
 
 ```bash
-npm run demo:checkout
+npm run demo:checkout   # e-commerce checkout: connection pool exhaustion
+npm run demo:payment    # payments-gateway: duplicate charges after a processor timeout
 ```
 
-The demo uses the shipped SDK for Agent Guard and the HMAC-signed generic ingest webhook for the incident. On the first occurrence, a restart clears the pool briefly and the failure returns. The verified failed outcome is recorded, so Agent Guard blocks the restart on recurrence. The worker finds the leaked connections in PostgreSQL, verifies the fixed build, and reuses the proven fix on the next incident. A stateless baseline (restart first, no memory) runs the same three incidents for comparison.
+Both use the shipped SDK for Agent Guard and the HMAC-signed generic ingest webhook for the incident. On the first occurrence, a restart clears the symptom briefly and the failure returns. The verified failed outcome is recorded, so Agent Guard blocks the restart on recurrence. The worker finds the real cause in PostgreSQL, verifies the fixed build, and reuses the proven fix on the next incident. A stateless baseline (restart first, no memory) runs the same three incidents for comparison.
 
-- [Real-world use case, measured results and boundaries](docs/REAL_WORLD_DEMO.md)
-- [Runnable example and integration guide](examples/checkout-api/README.md)
+- [Checkout use case, measured results and boundaries](docs/REAL_WORLD_DEMO.md) and [runnable example](examples/checkout-api/README.md)
+- [Payment use case and measured results](docs/PAYMENT_IDEMPOTENCY_DEMO.md) and [runnable example](examples/payment-idempotency/README.md)
+- [Integration guide for an existing engineering team](docs/INTEGRATION_GUIDE.md)
 
-This is a controlled real reproduction and a product demonstration. It is not customer adoption, a live monitoring connection, or infrastructure remediation by Relapse.
+The operator console has a **Real incidents** tab that replays both saved experiments as a labelled recorded walkthrough. It reads `GET /api/experiments/checkout` and `GET /api/experiments/payment`; it makes no live calls.
+
+These are controlled real reproductions and product demonstrations. They are not customer adoption, live monitoring connections, or infrastructure remediation by Relapse.
 
 ## Scenarios
 

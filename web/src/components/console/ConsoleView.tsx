@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { Activity, BookOpen, GitBranch, Lightbulb, Network, Newspaper, Repeat, TerminalSquare } from 'lucide-react'
+import { Activity, BookOpen, GitBranch, Lightbulb, Network, Newspaper, Repeat, ShoppingCart, TerminalSquare } from 'lucide-react'
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { cn } from '../../lib/format'
@@ -7,16 +7,18 @@ import type { Graph, ScenarioRun } from '../../lib/types'
 import { DigestSheet } from './DigestSheet'
 import { BankInspector, ReflectPanel, TeachPanel } from './Lessons'
 const MemoryGraph = lazy(() => import('./MemoryGraph').then((m) => ({ default: m.MemoryGraph })))
+import { RealIncidents } from './RealIncidents'
 import { ScenarioView } from './ScenarioView'
 import { Simulator } from './Simulator'
 import { Panel, Pill, Segmented } from '../ui/Primitives'
 import { SkeletonGraph } from '../ui/Skeleton'
 
-type Tab = 'simulate' | 'scenarios' | 'graph' | 'journal' | 'digest'
+type Tab = 'simulate' | 'scenarios' | 'incidents' | 'graph' | 'journal' | 'digest'
 
 const TABS: { value: Tab; label: string; icon: React.ReactNode; title: string }[] = [
   { value: 'simulate', label: 'Live test', icon: <TerminalSquare size={14} />, title: 'Compare the two agent decisions' },
   { value: 'scenarios', label: 'Scenarios', icon: <Repeat size={14} />, title: 'Replay a scripted incident timeline' },
+  { value: 'incidents', label: 'Real incidents', icon: <ShoppingCart size={14} />, title: 'Recorded real-world experiments: checkout and payment incidents' },
   { value: 'graph', label: 'Memory graph', icon: <Network size={14} />, title: 'Explore retained memories' },
   { value: 'journal', label: 'Learning journal', icon: <BookOpen size={14} />, title: 'Teach and inspect memory' },
   { value: 'digest', label: 'Weekly digest', icon: <Newspaper size={14} />, title: 'Digest and service scorecard from real counters' },
@@ -77,6 +79,7 @@ export function ConsoleView({ refreshKey, onCommitted }: { refreshKey: number; o
         <Simulator onCommitted={onCommitted} onReset={reset} />
       </div>
       {seen.has('scenarios') && <div className={cn(tab === 'scenarios' ? '' : 'hidden')}><ScenariosTab /></div>}
+      {seen.has('incidents') && <div className={cn(tab === 'incidents' ? '' : 'hidden')}><RealIncidents /></div>}
       {seen.has('graph') && <div className={cn(tab === 'graph' ? '' : 'hidden')}><GraphTab refreshKey={refreshKey} /></div>}
       {seen.has('journal') && <div className={cn(tab === 'journal' ? '' : 'hidden')}><JournalTab refreshKey={refreshKey} onCommitted={onCommitted} /></div>}
       {seen.has('digest') && <div className={cn(tab === 'digest' ? '' : 'hidden')}><DigestSheet refreshKey={refreshKey} /></div>}

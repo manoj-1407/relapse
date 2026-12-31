@@ -89,6 +89,14 @@ persistence across a reload.
 - [ ] **Re-capture the recorded walkthrough after PR #43 is live**: `RELAPSE_URL=https://relapse-k19v.onrender.com node scripts/capture-tour.mjs`, then commit the new `docs/experiments/tour-recording-<date>.json`. This replaces the zero-count Reflect/Proof values with the story's real retained memory.
 - [ ] **Run the Playwright e2e suite on a machine with browser libraries** (this workspace VM cannot launch Chromium: missing `libglib-2.0.so.0`, no root access).
 
+## Follow-up on 2026-12-31 (real-world checkout demo)
+
+- [ ] **Merge and deploy** the ingest fix (an inbound alert must not write a synthetic verified outcome; only `POST /api/outcome` can ban or promote), the SDK `cookies` option, and the `examples/checkout-api` demo. After deploy, re-run `npm run demo:checkout -- --base https://relapse-k19v.onrender.com --report docs/experiments/checkout-demo-<date>-live.json` and confirm 17/17 checks on the new commit.
+- [ ] **Real-world validation**: find a design partner team that runs an alert stream and a real on-call workflow, connect the generic (or Alertmanager/PagerDuty) ingest and the guard loop to their service, and measure repeat-failure and resolution outcomes on their incidents. No customer has used Relapse yet; do not claim adoption before this.
+- [ ] **Production monitoring integration** (optional): the demo uses the generic webhook. A live Alertmanager/PagerDuty connection needs a header-capable relay (the ingest route expects `x-relapse-signature`) and a shared secret set in Render.
+- [ ] **Review the `env: 'prod'` path** with a real operator: the checkout demo runs with `env: 'nonprod'`; production actions escalate to the human approval queue by policy.
+- Local verification on this branch: `npm run demo:checkout` 17/17 checks (embedded PostgreSQL + offline memory); live production run 17/17 checks (Hindsight + Gemini, commit `737da6b`); focused server tests 75/75; `npm run typecheck` passes. Reports in `docs/experiments/checkout-demo-2026-12-31-local.json` and `-live.json`.
+
 ## Completed by the coding agent (this session)
 
 - [x] Sidebar scroll fixed (`b3508f9`)

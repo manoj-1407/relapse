@@ -1580,7 +1580,10 @@ export async function buildServer(root: Context, options: { publicDemo?: boolean
       const offRuntime = { agent: ctx.agent, failed: new Set<string>(), index: ctx.session.index + 1 };
       const off = await runIncident(offRuntime, spec, false);
       const onRuntime = { agent: ctx.agent, failed: ctx.session.failed, index: ctx.session.index + 1 };
-      const on = await runIncident(onRuntime, spec, true);
+      // An inbound alert records the incident and gives a recommendation, but
+      // the catalog simulator's answer is NOT a verified outcome. Only the
+      // caller's real result via POST /api/outcome may ban or promote an action.
+      const on = await runIncident(onRuntime, spec, true, undefined, undefined, false);
 
       ctx.session.index += 1;
       ctx.session.add(on);

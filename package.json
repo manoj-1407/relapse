@@ -25,6 +25,7 @@
     "loadtest": "node scripts/loadtest.mjs",
     "experiment": "node --import tsx scripts/hindsight-experiment.ts",
     "demo:coding": "node --import tsx scripts/coding-demo.ts",
+    "demo:checkout": "node --import tsx examples/checkout-api/run.mjs",
     "repeatbench": "node --import tsx scripts/repeatbench.ts",
     "replay": "node --import tsx scripts/replay.ts",
     "relapse": "node --import tsx scripts/relapse.ts",

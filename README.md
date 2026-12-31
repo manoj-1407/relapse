@@ -145,6 +145,21 @@ The scenarios use realistic synthetic service incidents. The application current
 
 For a focused walkthrough, see [the demo guide](docs/DEMO_GUIDE.md).
 
+## Real-world example: recurring checkout failure
+
+A runnable e-commerce checkout service shows the complete operational loop with a **real PostgreSQL connection leak** in an isolated environment:
+
+```bash
+npm run demo:checkout
+```
+
+The demo uses the shipped SDK for Agent Guard and the HMAC-signed generic ingest webhook for the incident. On the first occurrence, a restart clears the pool briefly and the failure returns. The verified failed outcome is recorded, so Agent Guard blocks the restart on recurrence. The worker finds the leaked connections in PostgreSQL, verifies the fixed build, and reuses the proven fix on the next incident. A stateless baseline (restart first, no memory) runs the same three incidents for comparison.
+
+- [Real-world use case, measured results and boundaries](docs/REAL_WORLD_DEMO.md)
+- [Runnable example and integration guide](examples/checkout-api/README.md)
+
+This is a controlled real reproduction and a product demonstration. It is not customer adoption, a live monitoring connection, or infrastructure remediation by Relapse.
+
 ## Scenarios
 
 The repository includes two repeatable incident timelines:
@@ -241,7 +256,7 @@ See [Security and operator access](docs/SECURITY.md) for the session model, depl
 
 Relapse is a working hackathon build and a controlled demonstration of memory-backed incident reasoning. It is not yet a production SRE automation platform.
 
-- Incident inputs and remediation outcomes are simulated; there is no live Prometheus, Grafana, Datadog, PagerDuty, Kubernetes, or cloud control-plane integration.
+- The main product surfaces (scenarios, Incident lab, Watch Story) use simulated incident inputs and outcomes. The checkout demo at `examples/checkout-api` reproduces a real PostgreSQL connection leak in an isolated local service, but no live Prometheus, Grafana, Datadog, PagerDuty, Kubernetes, or cloud control-plane integration is connected.
 - The hosted deployment is not a multi-tenant SaaS service. The operator login is single-account; it does not provide per-user workspaces or tenant isolation.
 - Rate limits are process-local and are not distributed across multiple instances.
 - PostgreSQL persistence is implemented and tested, but is not enabled in the hosted deployment by default.
@@ -272,12 +287,14 @@ back to without them.
 | RepeatBench (`npm run repeatbench`) | Real agent harness, adapters, and scoring | Synthetic scenarios scored on the deterministic offline engine |
 | Weekly digest and service scorecard | Real counts over the retained ledger plus the committed RepeatBench total | Slack post is a dry run (returns the exact text) until `RELAPSE_SLACK_WEBHOOK` is set |
 | Voice notes | Real Web Speech API where the browser supports it; the transcript is still redacted and stored as an assertion | Clear fallback message when the browser exposes no speech recognition |
+| Real-world checkout demo (`npm run demo:checkout`) | Real PostgreSQL, real connection pool and real connection leak in an isolated local checkout service; remediation runs only against that local service; works against the live Hindsight deployment | Alert arrives through the generic ingest webhook; no customer monitoring stack; no real customer has used it |
 
 ## Project documentation
 
 - [Why Relapse is different](docs/DIFFERENTIATION.md)
 - [Agent Guard reference](docs/GUARD.md)
 - [Business narrative](docs/BUSINESS.md)
+- [Real-world use case: checkout connection exhaustion](docs/REAL_WORLD_DEMO.md)
 - [Integrations (stub)](docs/INTEGRATIONS.md)
 - [Demo walkthrough and narration](docs/DEMO_GUIDE.md)
 - [Benchmark methodology](docs/benchmarking.md)
